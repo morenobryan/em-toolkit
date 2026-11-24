@@ -62,6 +62,19 @@ def test_xmr_not_provisional_at_baseline_max():
     assert xmr(list(range(25))).provisional is False
 
 
+@pytest.mark.parametrize("v", [1 / 3, 0.1, 2 / 7, 1e9 / 3])
+def test_xmr_constant_non_dyadic_series_has_no_signals(v):
+    # final finding 8: float rounding of the mean must not flag every point of a flat series.
+    r = xmr([v] * 10)
+    assert r.signals == {}
+    assert r.upper == r.lower == r.centre
+
+
+def test_xmr_flat_baseline_then_real_departure_still_signals():
+    r = xmr([1 / 3] * 10 + [2.0], baseline_max=10)
+    assert r.signals == {10: ["beyond_limit"]}
+
+
 def test_spearman_perfect_and_ties():
     assert spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
     assert spearman([1, 1, 1], [1, 2, 3]) is None
