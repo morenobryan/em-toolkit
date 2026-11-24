@@ -361,7 +361,7 @@ def baseline_reset(
 def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                   json_out: JsonOpt = False) -> None:
     """Review status of each config section."""
-    out = {t.key: {s: t.section_status(s) for s in SECTIONS} for _, t in _team_files(config, team)}
+    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in _team_files(config, team)}
 
     def human(o):
         for key, secs in o.items():
@@ -374,19 +374,27 @@ def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data
 
 @config_app.command("set-status")
 def config_set_status(
-    section: Annotated[str, typer.Argument(help=f"One of: {', '.join(SECTIONS)}.")],
+    section: Annotated[str, typer.Argument(help=f"One of: {', '.join(SECTIONS)}, timezone.")],
     status: Annotated[str, typer.Argument(help="detected, confirmed or needs_review.")],
     team: TeamOpt = None,
     entry: Annotated[Optional[str], typer.Option("--entry", help="Repo name or person id (list sections).")] = None,
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
 ) -> None:
     """Set a section's (or one repo's/person's) review status."""
-    if section not in SECTIONS:
+    if section not in (*SECTIONS, "timezone"):
         _fail(f"unknown section: {section}")
     if status not in ("detected", "confirmed", "needs_review"):
         _fail(f"unknown status: {status}")
     touched = 0
     for path, t in _team_files(config, team):
+        if section == "timezone":
+            if entry is not None:
+                continue
+            t.timezone_review.status = status
+            save_team(t, path)
+            touched += 1
+            typer.echo(f"{t.key}: timezone -> {status}")
+            continue
         value = getattr(t, section)
         if isinstance(value, list):
             ids = [(e, e.id if section == "people" else e.name) for e in value]

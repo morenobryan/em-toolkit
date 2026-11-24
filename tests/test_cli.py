@@ -108,6 +108,21 @@ def test_cli_config_status_and_set_status(tmp_path):
     assert bad.exit_code != 0
 
 
+def test_cli_config_timezone_status_and_set_status(tmp_path):
+    config, data = setup(tmp_path, with_data=False)
+    path = config / "teams" / "exa.yaml"
+    t = load_team(path)
+    t.timezone_review.status = "needs_review"
+    save_team(t, path)
+    r = json.loads(runner.invoke(app, args(config, data, "config", "status", "--json")).stdout)
+    assert r["EXA"]["timezone"] == "needs_review"
+    out = runner.invoke(app, args(config, data, "config", "set-status", "timezone", "confirmed", "--team", "EXA"))
+    assert out.exit_code == 0, out.output
+    assert load_team(path).timezone_review.status == "confirmed"
+    r = json.loads(runner.invoke(app, args(config, data, "config", "status", "--json")).stdout)
+    assert r["EXA"]["timezone"] == "confirmed"
+
+
 def test_cli_forecast_how_many_and_when(tmp_path):
     config, data = setup(tmp_path)
     now = ["--now", NOW.isoformat()]
