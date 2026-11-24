@@ -1,0 +1,101 @@
+"""The sync -> compute -> cache -> run-log pipeline."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+from em.compute import BANDS_FILE, compute_all
+from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
+from em.runlog import RunRecord, append_run, last_success
+from em.sources import SyncResult
+from em.sources.github import GitHubClient, sync_github
+from em.sources.linear import LinearClient, sync_linear
+from em.store.jsonl import JsonlStore
+from em.store.sqlite import rebuild
+
+SOURCES = ("linear", "github")
+CURSORS_STATE = "cursors"
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)  # data_as_of for a source that never synced
+
+
+def load_config(config_dir: Path) -> tuple[list[TeamConfig], Catalogue, Path]:
+    config_dir = Path(config_dir)
+    return load_teams(config_dir / "teams"), load_catalogue(config_dir / "metrics.yaml"), config_dir / BANDS_FILE
+
+
+def data_as_of(last: dict[str, datetime]) -> dict[str, datetime]:
+    return {s: last.get(s, EPOCH) for s in SOURCES}
+
+
+def _merge(source: str, results: list[SyncResult]) -> SyncResult:
+    """One result per source across teams; the source failed if it failed for any team."""
+    records: dict[str, int] = {}
+    cursors: dict[str, str] = {}
+    for r in results:
+        for k, v in r.records.items():
+            records[k] = records.get(k, 0) + v
+        cursors.update(r.cursors)
+    errors = [r.error for r in results if not r.ok and r.error]
+    cursor = max((r.cursor for r in results if r.cursor), default=None)
+    return SyncResult(source, all(r.ok for r in results), records, cursor, "; ".join(errors) or None, cursors)
+
+
+def _sync_source(source: str, client, store: JsonlStore, teams: list[TeamConfig], cursors: dict,
+                 now: datetime) -> SyncResult:
+    if client is None:
+        return SyncResult(source, False, error="missing token")
+    results: list[SyncResult] = []
+    for team in teams:
+        if source == "linear":
+            res = sync_linear(client, store, team, cursors, now)
+            # Ruling R3: cursors persist only for successful results (key as read by sync_linear).
+            fresh = {f"linear:{team.linear_team_key}": res.cursor} if res.ok and res.cursor else {}
+        else:
+            res = sync_github(client, store, team, cursors, now)
+            fresh = dict(res.cursors) if res.ok else {}
+        if fresh:
+            cursors.update(fresh)
+            store.write_state(CURSORS_STATE, cursors)
+        results.append(res)
+    return _merge(source, results)
+
+
+def run(
+    config_dir: Path,
+    data_dir: Path,
+    now: datetime,
+    linear: LinearClient | None,
+    github: GitHubClient | None,
+    sources: set[str] = frozenset(SOURCES),  # type: ignore[assignment]
+    compute: bool = True,
+) -> RunRecord:
+    """Sync the requested sources (isolating failures), then compute, rebuild the SQLite
+    cache and append the run record. `compute=False` syncs and logs only."""
+    teams, catalogue, bands_path = load_config(config_dir)
+    store = JsonlStore(Path(data_dir))
+    cursors = dict(store.read_state(CURSORS_STATE))
+    clients = {"linear": linear, "github": github}
+    results = {s: _sync_source(s, clients[s], store, teams, cursors, now) for s in SOURCES if s in sources}
+
+    last = last_success(store)
+    last.update({s: now for s, r in results.items() if r.ok})
+    failed = {s for s, r in results.items() if not r.ok}
+    rows_changed, proposals = 0, []
+    if compute:
+        res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path)
+        rows_changed, proposals = res.rows_changed, res.proposals
+        rebuild(store, Path(data_dir) / "cache.sqlite")
+
+    if not failed:
+        status = "ok"
+    elif len(failed) == len(results):
+        status = "failed"
+    else:
+        status = "partial"
+    rec = RunRecord(
+        run_id=now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"), started_at=now, finished_at=now,
+        status=status, sources=results, rows_changed=rows_changed, proposals=proposals,
+    )
+    append_run(store, rec)
+    return rec
