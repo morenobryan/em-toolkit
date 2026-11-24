@@ -1,0 +1,126 @@
+"""Metric output rows and the context every metric computes against."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from em.config import Catalogue, MetricDef, TeamConfig
+from em.metrics.timeline import IssueTimeline
+from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, State
+from em.periods import Period
+
+Status = Literal["ok", "low_n", "not_configured", "insufficient_data", "source_stale"]
+
+
+class MetricRow(BaseModel):
+    metric_id: str
+    team: str
+    scope: str = "team"
+    segment: str | None = None
+    period_kind: Literal["week", "cycle", "window"]
+    period: str
+    period_start: datetime
+    value: float | None
+    n: int
+    coverage: float | None
+    method_version: int
+    data_as_of: datetime
+    computed_at: datetime
+    status: Status
+    extras: dict[str, float | str | bool | None] = Field(default_factory=dict)
+    centre: float | None = None
+    upper: float | None = None
+    lower: float | None = None
+    provisional: bool = False
+    signals: list[str] = Field(default_factory=list)
+    band: str | None = None
+
+    def key(self) -> tuple:
+        return (self.metric_id, self.team, self.scope, self.segment, self.period_kind,
+                self.period, self.method_version)
+
+    def content(self) -> dict:
+        """Serializable row without `computed_at` and `data_as_of`, for change detection:
+        a stored row is rewritten only when a value, limit, status or other field changes,
+        not merely because a newer sync re-confirmed it."""
+        return self.model_dump(mode="json", exclude=set(VOLATILE))
+
+
+VOLATILE = ("computed_at", "data_as_of")  # excluded from snapshot change detection
+
+
+@dataclass
+class ComputeContext:
+    team: TeamConfig
+    catalogue: Catalogue
+    issues: list[Issue]
+    events: list[IssueEvent]
+    cycles: list[Cycle]
+    states: list[State]
+    prs: list[PullRequest]
+    reviews: list[PrReview]
+    deploys: list[Deploy]
+    timelines: dict[str, IssueTimeline]
+    weeks: list[Period]
+    cycle_periods: list[Period]
+    now: datetime
+    data_as_of: dict[str, datetime]
+    # Ruling R7: stable per-area series start {area: week_id}; areas absent use all weeks.
+    # A None start means the area has no activity yet: no weekly rows.
+    series_start: dict[str, str | None] = field(default_factory=dict)
+
+    def area_weeks(self, area: str) -> list[Period]:
+        """`weeks` from the area's series start (Ruling R7) onwards."""
+        if area not in self.series_start:
+            return self.weeks
+        start = self.series_start[area]
+        return [] if start is None else [w for w in self.weeks if w.id >= start]
+
+    def source_as_of(self, defn: MetricDef) -> datetime:
+        """Freshness of a metric: the oldest sync time among the sources it reads."""
+        return min(self.data_as_of[s] for s in defn.sources)
+
+
+def make_row(
+    ctx: ComputeContext,
+    metric_id: str,
+    period: Period,
+    value: float | None,
+    n: int,
+    coverage: float | None,
+    segment: str | None = None,
+    extras: dict[str, float | str | bool | None] | None = None,
+) -> MetricRow:
+    """Build a row, applying catalogue gating: unconfigured sections null the value,
+    and fewer than `min_n` observations mark it `low_n` (value kept)."""
+    defn = ctx.catalogue.get(metric_id)  # KeyError: metrics must have a catalogue entry
+    if any(ctx.team.section_status(s) == "needs_review" for s in defn.requires):
+        status: Status = "not_configured"
+        value = None
+    elif n < defn.min_n:
+        status = "low_n"
+    else:
+        status = "ok"
+    out_extras = dict(extras or {})
+    if period.end > ctx.now:
+        out_extras["open_period"] = True  # Ruling R5: the period has not ended yet
+    return MetricRow(
+        metric_id=metric_id,
+        team=ctx.team.key,
+        segment=segment,
+        period_kind=period.kind,
+        period=period.id,
+        period_start=period.start,
+        value=value,
+        n=n,
+        coverage=coverage,
+        method_version=defn.method_version,
+        data_as_of=ctx.source_as_of(defn),
+        computed_at=ctx.now,
+        status=status,
+        extras=out_extras,
+    )

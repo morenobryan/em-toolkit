@@ -1,0 +1,464 @@
+"""The `em` command line. Human-readable output by default, `--json` (sorted keys) for skills."""
+
+import json
+import os
+import subprocess
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+from typing import Annotated, Optional
+from zoneinfo import ZoneInfo
+
+import typer
+
+from em.compute import ISSUE_AREAS, build_context, compute_all
+from em.config import (
+    SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
+)
+from em.datarepo import DataRepoError, pull, push
+from em.metrics.forecast import forecast_how_many, forecast_when
+from em.periods import week_id
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run, teams_dir
+from em.query import describe, rows
+from em.runlog import RunRecord, last_success
+from em.sources.github import GitHubClient
+from em.sources.linear import LinearClient
+from em.store.jsonl import JsonlStore
+from em.store.sqlite import rebuild
+from em.team import fit_ramp_curve
+
+app = typer.Typer(help="Engineering-manager toolkit: sync GitHub/Linear, compute metrics.",
+                  no_args_is_help=True, add_completion=False)
+data_app = typer.Typer(help="Sync the data directory with its git data branch.", no_args_is_help=True)
+forecast_app = typer.Typer(help="Monte Carlo forecasts from weekly throughput.", no_args_is_help=True)
+ramp_app = typer.Typer(help="Ramp-up curve.", no_args_is_help=True)
+baseline_app = typer.Typer(help="XmR baselines.", no_args_is_help=True)
+config_app = typer.Typer(help="Team configuration review status.", no_args_is_help=True)
+app.add_typer(data_app, name="data")
+app.add_typer(forecast_app, name="forecast")
+app.add_typer(ramp_app, name="ramp")
+app.add_typer(baseline_app, name="baseline")
+app.add_typer(config_app, name="config")
+
+ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
+DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
+NowOpt = Annotated[Optional[str], typer.Option("--now", help="Override the current time (ISO 8601); for tests.")]
+TeamOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (default: every team).")]
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _emit(obj, as_json: bool, human) -> None:
+    if as_json:
+        typer.echo(json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False, default=str))
+    else:
+        human(obj)
+
+
+def _fail(msg: str, code: int = 1):
+    typer.echo(f"error: {msg}", err=True)
+    raise typer.Exit(code)
+
+
+def _now(raw: str | None) -> datetime:
+    if raw is None:
+        return datetime.now(UTC)
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _team_files(config: Path, data: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
+    """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10),
+    else <config>/teams. Commands that change a team write back to the same path."""
+    out = [(p, load_team(p)) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
+    if team is not None:
+        out = [(p, t) for p, t in out if t.key == team]
+        if not out:
+            _fail(f"unknown team: {team}")
+    return out
+
+
+def _tokens(sources: set[str]):
+    linear = os.environ.get("LINEAR_API_KEY")
+    github = os.environ.get("GITHUB_TOKEN")
+    return (LinearClient(linear) if linear and "linear" in sources else None,
+            GitHubClient(github) if github and "github" in sources else None)
+
+
+def _contexts(config: Path, data: Path, now: datetime, team: str | None):
+    _, catalogue, _ = load_config(config, data)
+    store = JsonlStore(data)
+    freshness = data_as_of(last_success(store))
+    return store, [(t, build_context(store, t, catalogue, now, freshness))
+                   for _, t in _team_files(config, data, team)]
+
+
+def _record_dict(rec: RunRecord) -> dict:
+    return rec.to_dict()
+
+
+def _print_run(rec: dict) -> None:
+    typer.echo(f"run {rec['run_id']}: {rec['status']} (rows changed: {rec['rows_changed']})")
+    for name, res in rec["sources"].items():
+        detail = ", ".join(f"{k}={v}" for k, v in sorted(res["records"].items())) if res["ok"] else res["error"]
+        typer.echo(f"  {name}: {'ok' if res['ok'] else 'FAILED'}" + (f" ({detail})" if detail else ""))
+    for p in rec["proposals"]:
+        typer.echo(f"  proposed process change {p['date']}: {p['note']}")
+
+
+# --------------------------------------------------------------------- data
+
+
+def _storage(config: Path, data: Path):
+    return load_storage(config / "storage.yaml").model_copy(update={"local_path": data})
+
+
+@data_app.command("pull")
+def data_pull(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Clone or update the data branch into the data directory."""
+    try:
+        # EM_DATA_REMOTE overrides the remote URL (tests use a local bare repo).
+        path = pull(_storage(config, data), remote_url=os.environ.get("EM_DATA_REMOTE"))
+    except (subprocess.CalledProcessError, DataRepoError) as e:
+        _fail(f"data pull failed: {getattr(e, 'stderr', None) or e}")
+    typer.echo(f"data branch ready at {path}")
+
+
+@data_app.command("push")
+def data_push(
+    message: Annotated[str, typer.Option("-m", "--message", help="Commit message.")],
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+) -> None:
+    """Commit everything in the data directory and push it."""
+    try:
+        pushed = push(_storage(config, data), message)
+    except (subprocess.CalledProcessError, DataRepoError) as e:
+        _fail(f"data push failed: {e}")
+    typer.echo("pushed" if pushed else "nothing to push")
+
+
+# ------------------------------------------------------------ sync / compute / run
+
+
+@app.command()
+def sync(
+    source: Annotated[Optional[str], typer.Option("--source", help="linear or github (default: both).")] = None,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
+    if source is not None and source not in SOURCES:
+        _fail(f"unknown source: {source} (expected one of {', '.join(SOURCES)})")
+    wanted = {source} if source else set(SOURCES)
+    linear, github = _tokens(wanted)
+    rec = run(config, data, _now(now), linear, github, wanted, compute=False)
+    _emit(_record_dict(rec), json_out, _print_run)
+    raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
+
+
+@app.command()
+def compute(
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Compute metrics from the stored data and rebuild the query cache."""
+    teams, catalogue, bands = load_config(config, data)
+    store = JsonlStore(data)
+    last = last_success(store)
+    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands)
+    rebuild(store, data / "cache.sqlite")
+    out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
+
+    def human(o):
+        typer.echo(f"rows changed: {o['rows_changed']}")
+        for p in o["proposals"]:
+            typer.echo(f"proposed process change {p['date']}: {p['note']}")
+
+    _emit(out, json_out, human)
+
+
+@app.command("run")
+def run_cmd(
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Sync, compute, rebuild the cache and log the run. Exit code: 0 ok, 2 partial, 1 failed."""
+    linear, github = _tokens(set(SOURCES))
+    rec = run(config, data, _now(now), linear, github)
+    _emit(_record_dict(rec), json_out, _print_run)
+    raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
+
+
+# -------------------------------------------------------------------- query
+
+
+@app.command()
+def query(
+    metric: Annotated[Optional[str], typer.Argument(help="Metric id, e.g. flow.throughput.")] = None,
+    team: TeamOpt = None,
+    last: Annotated[int, typer.Option("--last", help="Number of most recent periods.")] = 12,
+    describe_: Annotated[bool, typer.Option("--describe", help="Show the metric's definition.")] = False,
+    list_: Annotated[bool, typer.Option("--list", help="List catalogue metrics.")] = False,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
+) -> None:
+    """Query computed metric rows, or describe/list catalogue metrics."""
+    catalogue = load_catalogue(config / "metrics.yaml")
+    if list_:
+        items = [{"id": m.id, "area": m.area, "unit": m.unit, "period_kind": m.period_kind,
+                  "cross_team_safe": m.cross_team_safe}
+                 for m in catalogue.metrics]
+        _emit(items, json_out, lambda xs: [typer.echo(f"{x['id']:40s} {x['unit']:10s} {x['period_kind']}")
+                                           for x in xs])
+        return
+    if describe_:
+        if not metric:
+            _fail("--describe needs a METRIC")
+        try:
+            info = describe(catalogue, metric)
+        except KeyError:
+            _fail(f"unknown metric: {metric}")
+        _emit(info, json_out, lambda d: [typer.echo(f"{k}: {v}") for k, v in sorted(d.items())])
+        return
+    store = JsonlStore(data)
+    db = data / "cache.sqlite"
+    rebuild(store, db)
+    result = rows(db, metric, team, last)
+
+    def human(rs):
+        for r in rs:
+            seg = f" [{r['segment']}]" if r["segment"] else ""
+            typer.echo(f"{r['metric_id']} {r['team']} {r['period']}{seg} value={r['value']} "
+                       f"n={r['n']} status={r['status']}")
+
+    _emit(result, json_out, human)
+
+
+# ----------------------------------------------------------------- forecast
+
+
+def _forecast(config, data, now, team, unit, json_out, fn) -> None:
+    if unit not in ("items", "points"):
+        _fail("--unit must be items or points")
+    _, ctxs = _contexts(config, data, _now(now), team)
+    out = {}
+    for t, ctx in ctxs:
+        try:
+            f = fn(ctx)
+        except ValueError as e:
+            _fail(f"{t.key}: cannot forecast ({e})")
+        out[t.key] = {"p50": f.p50, "p85": f.p85, "p95": f.p95, "unit": unit}
+
+    def human(o):
+        for key, f in o.items():
+            typer.echo(f"{key} ({f['unit']}): P50 {f['p50']:g}  P85 {f['p85']:g}  P95 {f['p95']:g}")
+
+    _emit(out, json_out, human)
+
+
+@forecast_app.command("how-many")
+def how_many_cmd(
+    weeks: Annotated[int, typer.Option("--weeks", help="Horizon in weeks.")],
+    unit: Annotated[str, typer.Option("--unit", help="items or points.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """How much will be done in N weeks (P85 = reached in 85% of trials)."""
+    _forecast(config, data, now, team, unit, json_out, lambda ctx: forecast_how_many(ctx, unit, weeks))
+
+
+@forecast_app.command("when")
+def when_cmd(
+    target: Annotated[float, typer.Option("--target", help="Amount of work to finish.")],
+    unit: Annotated[str, typer.Option("--unit", help="items or points.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """How many weeks until TARGET is done."""
+    _forecast(config, data, now, team, unit, json_out, lambda ctx: forecast_when(ctx, unit, target))
+
+
+# --------------------------------------------------------------------- ramp
+
+
+@ramp_app.command("fit")
+def ramp_fit(
+    team: TeamOpt = None,
+    write: Annotated[bool, typer.Option("--write", help="Write ramp.fitted and curve: fitted to the team YAML.")] = False,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Fit the ramp-up curve from joiners' completions (needs >= 4 joiners with 6 months of data)."""
+    store, ctxs = _contexts(config, data, _now(now), team)
+    paths = {t.key: p for p, t in _team_files(config, data, team)}
+    out: dict = {}
+    for t, ctx in ctxs:
+        by_linear = {p.linear_id: p.id for p in t.people if p.linear_id}
+        zone = ZoneInfo(t.timezone)
+        completions = [
+            (by_linear[tl.assignee_id], tl.done_at.astimezone(zone).date())
+            for tl in ctx.timelines.values()
+            if tl.done_at is not None and not tl.canceled and tl.assignee_id in by_linear
+        ]
+        curve = fit_ramp_curve(t, completions)
+        out[t.key] = {"fitted": curve, "written": False}
+        if curve is not None and write:
+            t.ramp.fitted = curve
+            t.ramp.curve = "fitted"
+            save_team(t, paths[t.key])
+            out[t.key]["written"] = True
+
+    def human(o):
+        for key, r in o.items():
+            if r["fitted"] is None:
+                typer.echo(f"{key}: not enough joiners to fit a curve")
+            else:
+                typer.echo(f"{key}: {', '.join(f'{x:.2f}' for x in r['fitted'])}"
+                           + (" (written)" if r["written"] else " (not written; use --write)"))
+
+    _emit(out, json_out, human)
+
+
+# ----------------------------------------------------------------- baseline
+
+
+@baseline_app.command("reset")
+def baseline_reset(
+    metric: Annotated[str, typer.Option("--metric", help="Metric id, or all.")],
+    from_: Annotated[str, typer.Option("--from", help="First date of the new regime (YYYY-MM-DD).")],
+    note: Annotated[str, typer.Option("--note", help="Why the process changed.")],
+    team: TeamOpt = None,
+    series_start: Annotated[bool, typer.Option(
+        "--series-start",
+        help="Also move the persisted series start of all areas of the team to the ISO week of "
+             "--from, so no rows are emitted before it (Ruling R7).")] = False,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+) -> None:
+    """Record a process change so XmR limits restart at --from."""
+    try:
+        day = date.fromisoformat(from_)
+    except ValueError:
+        _fail(f"--from must be YYYY-MM-DD, got {from_}")
+    if metric != "all":
+        catalogue = load_catalogue(config / "metrics.yaml")
+        try:
+            catalogue.get(metric)
+        except KeyError:
+            _fail(f"unknown metric: {metric}")
+    store = JsonlStore(data)
+    for path, t in _team_files(config, data, team):
+        t.process_changes.append(ProcessChange(date=day, note=note, metrics="all" if metric == "all" else [metric]))
+        save_team(t, path)
+        if series_start:
+            wk = week_id(datetime.combine(day, time(12), tzinfo=ZoneInfo(t.timezone)), t.timezone)
+            state = store.read_state("series_start")
+            state[t.key] = {**state.get(t.key, {}), **dict.fromkeys((*ISSUE_AREAS, "pr"), wk)}
+            store.write_state("series_start", state)
+        typer.echo(f"{t.key}: process change recorded at {day}" + (f", series start {wk}" if series_start else ""))
+
+
+# ------------------------------------------------------------------- config
+
+
+@config_app.command("status")
+def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                  json_out: JsonOpt = False) -> None:
+    """Review status of each config section."""
+    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in _team_files(config, data, team)}
+
+    def human(o):
+        for key, secs in o.items():
+            typer.echo(key)
+            for s, st in secs.items():
+                typer.echo(f"  {s:12s} {st}")
+
+    _emit(out, json_out, human)
+
+
+@config_app.command("set-status")
+def config_set_status(
+    section: Annotated[str, typer.Argument(help=f"One of: {', '.join(SECTIONS)}, timezone.")],
+    status: Annotated[str, typer.Argument(help="detected, confirmed or needs_review.")],
+    team: TeamOpt = None,
+    entry: Annotated[Optional[str], typer.Option("--entry", help="Repo name or person id (list sections).")] = None,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+) -> None:
+    """Set a section's (or one repo's/person's) review status."""
+    if section not in (*SECTIONS, "timezone"):
+        _fail(f"unknown section: {section}")
+    if status not in ("detected", "confirmed", "needs_review"):
+        _fail(f"unknown status: {status}")
+    touched = 0
+    for path, t in _team_files(config, data, team):
+        if section == "timezone":
+            if entry is not None:
+                continue
+            t.timezone_review.status = status
+            save_team(t, path)
+            touched += 1
+            typer.echo(f"{t.key}: timezone -> {status}")
+            continue
+        value = getattr(t, section)
+        if isinstance(value, list):
+            ids = [(e, e.id if section == "people" else e.name) for e in value]
+            targets = [e for e, eid in ids if entry is None or eid == entry]
+        elif entry is not None:
+            continue
+        else:
+            targets = [value]
+        for e in targets:
+            e.review.status = status
+        if targets:
+            save_team(t, path)
+            touched += 1
+            typer.echo(f"{t.key}: {section}{'/' + entry if entry else ''} -> {status}")
+    if not touched:
+        _fail("nothing matched" + (f" entry {entry}" if entry else ""))
+
+
+# ------------------------------------------------------------------- detect
+
+
+@app.command()
+def detect(
+    team_key: Annotated[str, typer.Option("--team-key", help="Linear team key, e.g. ENG.")],
+    write: Annotated[bool, typer.Option(
+        "--write", help="Write/merge the draft into <data>/config/teams/<key>.yaml (or --out).")] = False,
+    out: Annotated[Optional[Path], typer.Option(
+        "--out", help="Team YAML to write instead of the default (implies --write).")] = None,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Draft a team config from Linear and GitHub; confirmed sections are never overwritten.
+
+    Team files hold per-person data, so by default they are written to the DATA repo
+    (Ruling R10); publish them with `em data push`."""
+    from em.detect import detect_team, merge_team, review_items
+    from em.sources import SourceError
+
+    linear, github = _tokens({"linear", "github"})
+    if linear is None or github is None:
+        _fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
+    try:
+        cfg, todo = detect_team(linear, github, team_key, _now(now))
+    except SourceError as e:
+        _fail(str(e))
+    target = out if out is not None else (data / DATA_TEAMS / f"{cfg.key}.yaml" if write else None)
+    if target is not None:
+        # A team file kept in the code repo by an older setup is merged once, so its
+        # confirmations carry over to the data repo.
+        legacy = config / "teams" / f"{cfg.key}.yaml"
+        existing = target if target.exists() else legacy if out is None and legacy.exists() else None
+        if existing is not None:
+            cfg = merge_team(load_team(existing), cfg)
+            todo = review_items(cfg)
+        save_team(cfg, target)
+
+    def human(o):
+        typer.echo(f"wrote {o['path']}" if o["path"] else "draft not written (use --write)")
+        typer.echo(f"needs review ({len(o['needs_review'])}):")
+        for t in o["needs_review"]:
+            typer.echo(f"  - {t}")
+
+    _emit({"needs_review": sorted(todo), "path": str(target) if target else None}, json_out, human)

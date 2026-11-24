@@ -1,0 +1,2362 @@
+{
+ "data": {
+  "issues": {
+   "nodes": [
+    {
+     "id": "iss-101",
+     "identifier": "EXA-101",
+     "title": "Synthetic issue 101",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-21T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-02T10:41:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-102",
+     "identifier": "EXA-102",
+     "title": "Synthetic issue 102",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-22T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-03T10:42:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-103",
+     "identifier": "EXA-103",
+     "title": "Synthetic issue 103",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-23T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-04T10:43:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-104",
+     "identifier": "EXA-104",
+     "title": "Synthetic issue 104",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-24T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-05T10:44:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-105",
+     "identifier": "EXA-105",
+     "title": "Synthetic issue 105",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-25T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-06T10:45:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-106",
+     "identifier": "EXA-106",
+     "title": "Synthetic issue 106",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-26T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-07T10:46:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-107",
+     "identifier": "EXA-107",
+     "title": "Synthetic issue 107",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-27T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-08T10:47:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-108",
+     "identifier": "EXA-108",
+     "title": "Synthetic issue 108",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-01T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-09T10:48:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-109",
+     "identifier": "EXA-109",
+     "title": "Synthetic issue 109",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-02T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-10T10:49:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-110",
+     "identifier": "EXA-110",
+     "title": "Synthetic issue 110",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-03T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-11T10:50:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-111",
+     "identifier": "EXA-111",
+     "title": "Synthetic issue 111",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-04T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-12T10:51:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-112",
+     "identifier": "EXA-112",
+     "title": "Synthetic issue 112",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-05T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-13T10:52:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-113",
+     "identifier": "EXA-113",
+     "title": "Synthetic issue 113",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-06T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-14T10:53:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-114",
+     "identifier": "EXA-114",
+     "title": "Synthetic issue 114",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-07T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-15T10:54:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-115",
+     "identifier": "EXA-115",
+     "title": "Synthetic issue 115",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-08T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-16T10:55:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-116",
+     "identifier": "EXA-116",
+     "title": "Synthetic issue 116",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-09T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-17T10:56:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-117",
+     "identifier": "EXA-117",
+     "title": "Synthetic issue 117",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-10T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-18T10:57:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-118",
+     "identifier": "EXA-118",
+     "title": "Synthetic issue 118",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-11T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-19T10:58:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-119",
+     "identifier": "EXA-119",
+     "title": "Synthetic issue 119",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-12T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-20T10:59:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-120",
+     "identifier": "EXA-120",
+     "title": "Synthetic issue 120",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-13T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-01T10:00:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-121",
+     "identifier": "EXA-121",
+     "title": "Synthetic issue 121",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-14T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-02T10:01:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-122",
+     "identifier": "EXA-122",
+     "title": "Synthetic issue 122",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-15T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-03T10:02:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-123",
+     "identifier": "EXA-123",
+     "title": "Synthetic issue 123",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-16T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-04T10:03:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-124",
+     "identifier": "EXA-124",
+     "title": "Synthetic issue 124",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-17T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-05T10:04:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-125",
+     "identifier": "EXA-125",
+     "title": "Synthetic issue 125",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-18T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-06T10:05:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-126",
+     "identifier": "EXA-126",
+     "title": "Synthetic issue 126",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-19T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-07T10:06:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-127",
+     "identifier": "EXA-127",
+     "title": "Synthetic issue 127",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-20T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-08T10:07:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-128",
+     "identifier": "EXA-128",
+     "title": "Synthetic issue 128",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-21T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-09T10:08:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-129",
+     "identifier": "EXA-129",
+     "title": "Synthetic issue 129",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-22T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-10T10:09:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-130",
+     "identifier": "EXA-130",
+     "title": "Synthetic issue 130",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-23T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-11T10:10:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-131",
+     "identifier": "EXA-131",
+     "title": "Synthetic issue 131",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-24T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-12T10:11:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-132",
+     "identifier": "EXA-132",
+     "title": "Synthetic issue 132",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-25T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-13T10:12:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-133",
+     "identifier": "EXA-133",
+     "title": "Synthetic issue 133",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-26T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-14T10:13:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-134",
+     "identifier": "EXA-134",
+     "title": "Synthetic issue 134",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-27T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-15T10:14:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-135",
+     "identifier": "EXA-135",
+     "title": "Synthetic issue 135",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-01T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-16T10:15:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-136",
+     "identifier": "EXA-136",
+     "title": "Synthetic issue 136",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-02T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-17T10:16:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-137",
+     "identifier": "EXA-137",
+     "title": "Synthetic issue 137",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-03T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-18T10:17:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-138",
+     "identifier": "EXA-138",
+     "title": "Synthetic issue 138",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-04T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-19T10:18:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-139",
+     "identifier": "EXA-139",
+     "title": "Synthetic issue 139",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-05T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-20T10:19:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-140",
+     "identifier": "EXA-140",
+     "title": "Synthetic issue 140",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-06T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-01T10:20:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-141",
+     "identifier": "EXA-141",
+     "title": "Synthetic issue 141",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-07T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-02T10:21:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-142",
+     "identifier": "EXA-142",
+     "title": "Synthetic issue 142",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-08T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-03T10:22:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-143",
+     "identifier": "EXA-143",
+     "title": "Synthetic issue 143",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-09T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-04T10:23:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-144",
+     "identifier": "EXA-144",
+     "title": "Synthetic issue 144",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-10T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-05T10:24:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-145",
+     "identifier": "EXA-145",
+     "title": "Synthetic issue 145",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-11T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-06T10:25:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-146",
+     "identifier": "EXA-146",
+     "title": "Synthetic issue 146",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-12T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-07T10:26:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-147",
+     "identifier": "EXA-147",
+     "title": "Synthetic issue 147",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-13T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-08T10:27:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-148",
+     "identifier": "EXA-148",
+     "title": "Synthetic issue 148",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-14T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-09T10:28:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-149",
+     "identifier": "EXA-149",
+     "title": "Synthetic issue 149",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-15T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-10T10:29:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    },
+    {
+     "id": "iss-150",
+     "identifier": "EXA-150",
+     "title": "Synthetic issue 150",
+     "estimate": 3,
+     "priority": 2,
+     "createdAt": "2026-10-16T09:00:00.000Z",
+     "startedAt": null,
+     "completedAt": null,
+     "canceledAt": null,
+     "updatedAt": "2026-11-11T10:30:00.000Z",
+     "team": {
+      "id": "team-example-0001"
+     },
+     "project": {
+      "id": "proj-1"
+     },
+     "cycle": {
+      "id": "cyc-1"
+     },
+     "assignee": {
+      "id": "lin-alex"
+     },
+     "creator": {
+      "id": "lin-blake"
+     },
+     "parent": null,
+     "state": {
+      "id": "st-todo"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "feature"
+       }
+      ]
+     },
+     "relations": {
+      "nodes": []
+     },
+     "attachments": {
+      "nodes": []
+     },
+     "history": {
+      "nodes": []
+     }
+    }
+   ],
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": null
+   }
+  }
+ }
+}

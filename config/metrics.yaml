@@ -1,0 +1,512 @@
+params:
+  mc_trials: 10000
+  mc_window_weeks: 12
+  velocity_window: 6
+  xmr_baseline_max: 20
+  xmr_min_points: 8
+  estimation_window_weeks: 26
+  bootstrap_resamples: 2000
+  backtest_horizon_weeks: 2
+  composition_threshold: 0.20
+  backfill_months: 12
+  seed: 20261124
+metrics:
+  - id: flow.cycle_time
+    area: flow
+    definition: >-
+      Time from an item's first move into an active or waiting state to its final
+      completion, for items whose final completion falls in the week.
+    formula: >-
+      For each item with final done_at in the week: (done_at - first_active_at) in days.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = item count.
+    sources: [linear]
+    unit: days
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: true
+  - id: flow.lead_time
+    area: flow
+    definition: >-
+      Time from creation to final completion for items done in the week.
+    formula: >-
+      For each item with final done_at in the week: (done_at - created_at) in days. value = median; extras.p85; n = done items.
+    sources: [linear]
+    unit: days
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.throughput
+    area: flow
+    definition: >-
+      Count of items whose final completion falls in the week.
+    formula: >-
+      Count of items with done_at in the week.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.wip
+    area: flow
+    definition: >-
+      Items in an active or waiting state at the end of the week.
+    formula: >-
+      Count of items whose category at week end (or now, if earlier) is active or waiting.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.aging_wip
+    area: flow
+    definition: >-
+      Work in progress older than the trailing 12-week P85 cycle time.
+    formula: >-
+      Of WIP items, count with (week end or now - first_active_at) above P85 cycle time of items done in the 12 weeks ending at week end; extras.threshold_days. Null when no items were done in that window.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.efficiency
+    area: flow
+    definition: >-
+      Share of elapsed working time spent active rather than waiting.
+    formula: >-
+      sum(active) / sum(active + waiting) over items done in the week that have a start.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.distribution
+    area: flow
+    definition: >-
+      Mix of work types among items done in the week.
+    formula: >-
+      One row per work type (feature, defect, debt, risk): share of items done in the week.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, work_types]
+    cross_team_safe: false
+  - id: estimation.items_completed
+    area: estimation
+    definition: >-
+      Count of items done in the week, shown next to points.
+    formula: >-
+      Count of items with done_at in the week.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.points_completed
+    area: estimation
+    definition: >-
+      Estimated points of items done in the week.
+    formula: >-
+      Sum of points of estimated items with done_at in the week.
+    sources: [linear]
+    unit: points
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.points_per_item
+    area: estimation
+    definition: >-
+      Average points per estimated item done in the week.
+    formula: >-
+      points completed / estimated items done.
+    sources: [linear]
+    unit: points
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.coverage
+    area: estimation
+    definition: >-
+      Share of done items that carry an estimate.
+    formula: >-
+      estimated done items / done items.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.reestimation_rate
+    area: estimation
+    definition: >-
+      Share of done items whose estimate changed after work started.
+    formula: >-
+      done items with reestimated / done items.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.cycle_time_by_size
+    area: estimation
+    definition: >-
+      Cycle time per estimate size over a trailing window.
+    formula: >-
+      Per points value (segment): median cycle time in days of items done in the trailing estimation_window_weeks ending at the week end (clipped to the computed weeks); extras.p85, extras.iqr.
+    sources: [linear]
+    unit: days
+    period_kind: window
+    min_n: 5
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.signal_strength
+    area: estimation
+    definition: >-
+      How well estimates rank-order cycle time over a trailing window.
+    formula: >-
+      Spearman rho of points vs cycle time days for estimated done items in the trailing estimation_window_weeks (clipped to the computed weeks); extras.ci_low/ci_high from bootstrap.
+    sources: [linear]
+    unit: rho
+    period_kind: window
+    min_n: 20
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: true
+  - id: velocity.points
+    area: velocity
+    definition: >-
+      Points of items done in the period.
+    formula: >-
+      Sum of points of estimated items done in the period (cycles: items whose cycle at done_at is this cycle; weeks when cycles are off: done in the week). n = items done.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: velocity.rolling_mean
+    area: velocity
+    definition: >-
+      Mean velocity over the last velocity_window periods.
+    formula: >-
+      Mean of velocity.points over the last velocity_window periods including the current one. n = periods in window.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: velocity.cv
+    area: velocity
+    definition: >-
+      Variability of velocity over the last velocity_window periods.
+    formula: >-
+      Sample stdev (ddof=1) / mean of velocity.points over the window including the current period. Null with fewer than 2 periods or a zero mean.
+    sources: [linear]
+    unit: ratio
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: true
+  - id: commitment.say_do
+    area: commitment
+    definition: >-
+      Share of committed points completed by cycle end.
+    formula: >-
+      Committed = items in the cycle at its start, points at start. value = committed points done before cycle end / committed points; extras.committed_points, extras.completed_committed_points. n = committed items.
+    sources: [linear]
+    unit: fraction
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: true
+  - id: commitment.scope_added
+    area: commitment
+    definition: >-
+      Points of items that entered the cycle after it started.
+    formula: >-
+      Sum of points (at join time) of items not in the cycle at start that joined before end. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.scope_removed
+    area: commitment
+    definition: >-
+      Points of items that left the cycle before end without being done.
+    formula: >-
+      Sum of points (at leave time) of items in the cycle that left before end and were not done. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.carryover_points
+    area: commitment
+    definition: >-
+      Points still open in the cycle at its end.
+    formula: >-
+      Sum of points of items in the cycle just before its end and not done by end. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.carryover_items
+    area: commitment
+    definition: >-
+      Items still open in the cycle at its end.
+    formula: >-
+      Count of items in the cycle just before its end and not done by end.
+    sources: [linear]
+    unit: count
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: pr.time_to_first_review
+    area: pr
+    definition: >-
+      Time from PR creation to the first review by a non-author, non-bot, for team PRs merged in the week.
+    formula: >-
+      For each team PR merged in the week with a qualifying review: (first review - created_at) in hours.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = PRs with a review.
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.time_to_merge
+    area: pr
+    definition: >-
+      Time from PR creation to merge, for team PRs merged in the week.
+    formula: >-
+      (merged_at - created_at) in hours. value = median; extras.p85 = 85th percentile (numpy linear).
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.review_rounds
+    area: pr
+    definition: >-
+      Number of non-author, non-bot review submissions before merge, for team PRs merged in the week.
+    formula: >-
+      Count of qualifying reviews submitted at or before merged_at per PR. value = median; extras.p85.
+    sources: [github]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.size
+    area: pr
+    definition: >-
+      Lines changed (additions + deletions) of team PRs merged in the week.
+    formula: >-
+      additions + deletions per PR. value = median; extras.p85 = 85th percentile (numpy linear).
+    sources: [github]
+    unit: lines
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.unreviewed_share
+    area: pr
+    definition: >-
+      Share of team PRs merged in the week with no non-author, non-bot review.
+    formula: >-
+      PRs with zero qualifying reviews / merged PRs. Null when no PRs merged.
+    sources: [github]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: dora.deploy_frequency
+    area: dora
+    definition: >-
+      Non-baseline production deploys of the team's repos in the week. A deploy counts for the
+      team only if it ships at least one team PR, unless the repo is attributed whole_repo.
+    formula: >-
+      Count of non-baseline team deploys with deploy time in the week. Weeks before the first
+      deploy in the data are not emitted.
+    sources: [github]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.lead_time
+    area: dora
+    definition: >-
+      Lead time for changes: time from a PR's first commit to the first non-baseline team deploy
+      that ships its merge commit, for PRs shipped by deploys in the week.
+    formula: >-
+      For each team PR shipped by a deploy in the week: (deploy at - first_commit_at) in hours.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = shipped PRs with a first commit.
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.change_failure_rate
+    area: dora
+    definition: >-
+      Share of the week's non-baseline team deploys that caused a failure, attributed causally only:
+      a revert of something the deploy shipped, a hotfix linked to an issue whose PR it shipped, or an
+      incident linked (relation or PR link) to a change it shipped. Never by time window.
+    formula: >-
+      failed deploys / non-baseline team deploys in the week (by deploy week); extras.failed_deploys.
+      Null when there were no deploys.
+    sources: [github, linear]
+    unit: fraction
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.unattributed_failures
+    area: dora
+    definition: >-
+      Incidents detected in the week that have no causal link to a team deploy.
+    formula: >-
+      Count of incident issues created in the week with no relation or PR link to a shipped change;
+      extras.attribution_coverage = attributed incidents / all incidents created in the week (null when none).
+    sources: [github, linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.recovery_time
+    area: dora
+    definition: >-
+      Failed deployment recovery time: from detection of an attributed change failure to restoration,
+      for failures detected in the week.
+    formula: >-
+      Per attributed failure detected in the week: (restored_at - detected_at) in hours, where reverts and
+      hotfixes are detected at PR creation and restored when the fix deploys, and incidents run from
+      creation to completion. value = median; extras.p85; extras.unrestored = failures not yet restored
+      (excluded from the median). One outage can contribute two observations (e.g. an incident and the
+      revert that fixed it), since each failure source is counted separately.
+    sources: [github, linear]
+    unit: hours
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.rework_rate
+    area: dora
+    definition: >-
+      Share of the week's non-baseline team deploys that ship at least one revert or hotfix PR.
+    formula: >-
+      deploys shipping >=1 revert or hotfix PR / non-baseline team deploys in the week;
+      extras.rework_deploys. Null when there were no deploys. Only PRs attributed to the team are seen
+      (under linked_linear_team, a revert/hotfix PR without a team ticket key is not counted).
+    sources: [github]
+    unit: fraction
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: team.effective_engineers
+    area: team
+    definition: >-
+      Ramp- and allocation-weighted engineer count over the week.
+    formula: >-
+      Mean over the week's local calendar days of sum(allocation * ramp_weight) across people. extras.curve is assumed or fitted. n = people on the team.
+    sources: [linear]
+    unit: engineers
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [people]
+    cross_team_safe: false
+  - id: team.throughput_per_engineer
+    area: team
+    definition: >-
+      Items completed per effective engineer in the week.
+    formula: >-
+      flow throughput (items with done_at in the week) / team.effective_engineers. Null when effective engineers is zero. n = items done.
+    sources: [linear]
+    unit: items_per_engineer
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [people, workflow]
+    cross_team_safe: true
+  - id: forecast.backtest_calibration
+    area: forecast
+    definition: >-
+      How often the Monte Carlo P85 forecast was met or beaten in backtests.
+    formula: >-
+      Walk-forward over closed weeks: window mc_window_weeks of throughput forecasts the next backtest_horizon_weeks; share of windows where actual >= forecast P85. Segment items uses item counts, points uses completed points. n = windows. Null when fewer than window + horizon closed weeks.
+    sources: [linear]
+    unit: ratio
+    period_kind: window
+    min_n: 8
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: forecast.backtest_error
+    area: forecast
+    definition: >-
+      Median absolute percentage error of the Monte Carlo P50 forecast in backtests.
+    formula: >-
+      Walk-forward as forecast.backtest_calibration; median over windows with positive actuals of |P50 - actual| / actual. n = windows.
+    sources: [linear]
+    unit: ratio
+    period_kind: window
+    min_n: 8
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false

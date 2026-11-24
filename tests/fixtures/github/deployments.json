@@ -1,0 +1,14 @@
+[
+ {
+  "id": 2002,
+  "sha": "sha-b",
+  "environment": "production",
+  "created_at": "2026-11-11T10:00:00Z"
+ },
+ {
+  "id": 2001,
+  "sha": "sha-a",
+  "environment": "production",
+  "created_at": "2026-11-05T10:00:00Z"
+ }
+]

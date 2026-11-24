@@ -1,0 +1,231 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from em.model import Cycle, Issue, IssueEvent, LinearUser, Project, State, TeamSettings
+from em.sources import SourceError
+from em.sources.linear import LinearClient, fetch_settings, sync_linear
+from em.store.jsonl import JsonlStore
+from conftest import NOW, example_team
+
+FIX = Path(__file__).parent / "fixtures" / "linear"
+URL = "https://api.linear.app/graphql"
+P1 = "tests/fixtures/linear/issues_page1.json"
+P2 = "tests/fixtures/linear/issues_page2.json"
+
+
+def load(name):
+    return json.loads((FIX / name).read_text())
+
+
+def client(sleep=lambda s: None):
+    return LinearClient("key-123", sleep=sleep)
+
+
+def _route(r, issue_pages, tail=None):
+    settings = load("settings.json")
+    pages = [load(p) for p in issue_pages]
+    state = {"i": 0}
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=settings)
+        i = state["i"]
+        state["i"] += 1
+        if i < len(pages):
+            return httpx.Response(200, json=pages[i])
+        return tail(request)
+
+    r.post(URL).mock(side_effect=handler)
+
+
+def mock_linear_pages(r, *paths):
+    _route(r, [Path(p).name for p in paths])
+
+
+def mock_linear_page_then_429(r):
+    _route(r, ["issues_page1.json"], tail=lambda req: httpx.Response(429))
+
+
+def issue_calls():
+    return [c for c in respx.calls if "team(id" not in json.loads(c.request.content)["query"]]
+
+
+@respx.mock
+def test_sync_linear_paginates_and_maps_history(tmp_path):
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    assert r.ok and r.records["issues"] == 150
+    store = JsonlStore(tmp_path)
+    events = store.load(IssueEvent)
+    assert {e.kind for e in events} == {"state", "estimate", "cycle", "assignee"}
+    ids = {e.id for e in events}
+    assert {"h1:state", "h2:estimate", "h2:cycle", "h2:assignee"} <= ids
+    assert not any(e.id.startswith("h3") for e in events)
+    est = next(e for e in events if e.id == "h2:estimate")
+    assert (est.from_value, est.to_value) == (2, 3)
+    assert r.cursor == max(i.updated_at for i in store.load(Issue)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    first = next(i for i in store.load(Issue) if i.id == "iss-001")
+    assert first.key == "EXA-1" and first.labels == ["feature", "incident"]
+    assert first.pr_urls == ["https://github.com/example/repo/pull/12"]
+    assert first.relations[0].issue_id == "iss-002" and first.project_id == "proj-1"
+    assert len(store.load(Cycle)) == 1 and len(store.load(Project)) == 2
+    assert len(store.load(State)) == 3 and len(store.load(LinearUser)) == 2
+    assert store.load(TeamSettings)[0].cycle_duration_weeks == 2
+
+
+@respx.mock
+def test_uses_backfill_then_cursor_and_auth_header(tmp_path):
+    mock_linear_pages(respx, P1, P2)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    assert json.loads(issue_calls()[0].request.content)["variables"]["since"] == "2025-11-24T12:00:00Z"
+    assert issue_calls()[0].request.headers["Authorization"] == "key-123"
+    respx.reset()
+    mock_linear_pages(respx, P1, P2)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {"linear:EXA": "2026-11-01T00:00:00Z"}, NOW)
+    assert json.loads(issue_calls()[0].request.content)["variables"]["since"] == "2026-11-01T00:00:00Z"
+
+
+@respx.mock
+def test_rate_limit_mid_pagination_stores_nothing(tmp_path):
+    mock_linear_page_then_429(respx)
+    sleeps = []
+    r = sync_linear(client(sleep=sleeps.append), JsonlStore(tmp_path), example_team(),
+                    {"linear:EXA": "2026-11-01T00:00:00Z"}, NOW)
+    assert not r.ok and r.cursor == "2026-11-01T00:00:00Z" and r.error
+    assert not (tmp_path / "raw").exists()
+    assert sleeps == [1, 2, 4, 8, 16]
+
+
+@respx.mock
+def test_graphql_ratelimited_code_retries_then_succeeds():
+    calls = {"n": 0}
+
+    def h(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(200, json={"errors": [{"extensions": {"code": "RATELIMITED"}}]})
+        return httpx.Response(200, json={"data": {"ok": 1}})
+
+    respx.post(URL).mock(side_effect=h)
+    sleeps = []
+    assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
+    assert sleeps == [1]
+
+
+@respx.mock
+def test_other_graphql_error_raises():
+    respx.post(URL).mock(return_value=httpx.Response(200, json={"errors": [{"message": "boom"}]}))
+    with pytest.raises(SourceError):
+        client().query("q", {})
+
+
+@respx.mock
+def test_fetch_settings():
+    respx.post(URL).mock(return_value=httpx.Response(200, json=load("settings.json")))
+    ts, states, labels, users = fetch_settings(client(), "team-example-0001")
+    assert ts.estimation_type == "exponential" and ts.cycles_enabled
+    assert [s.type for s in states] == ["unstarted", "started", "completed"]
+    assert {u.name for u in users} == {"Alex Example", "Blake Sample"}
+    assert labels[0].team_id == "team-example-0001"
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@respx.mock
+def test_ratelimited_code_retried_at_any_status(status):
+    calls = {"n": 0}
+
+    def h(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(status, json={"errors": [{"extensions": {"code": "RATELIMITED"}}]})
+        return httpx.Response(200, json={"data": {"ok": 1}})
+
+    respx.post(URL).mock(side_effect=h)
+    sleeps = []
+    assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
+    assert sleeps == [1]
+
+
+def _cycle_node(n):
+    return {"id": f"cyc-{n}", "number": n, "startsAt": "2026-01-05T00:00:00.000Z",
+            "endsAt": "2026-01-19T00:00:00.000Z"}
+
+
+EMPTY_ISSUES = {"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+
+
+@respx.mock
+def test_team_sub_connections_paginated(tmp_path):
+    # final finding 4: 60 cycles over two pages; the second page is fetched by cursor.
+    settings = load("settings.json")
+    settings["data"]["team"]["cycles"] = {
+        "nodes": [_cycle_node(n) for n in range(1, 51)],
+        "pageInfo": {"hasNextPage": True, "endCursor": "cyc-cur-50"}}
+    page2 = {"data": {"team": {"cycles": {
+        "nodes": [_cycle_node(n) for n in range(51, 61)],
+        "pageInfo": {"hasNextPage": False, "endCursor": "cyc-cur-60"}}}}}
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        q, v = body["query"], body["variables"]
+        if "issues(" in q:
+            return httpx.Response(200, json=EMPTY_ISSUES)
+        if v.get("cursor") == "cyc-cur-50":
+            seen.append(q)
+            return httpx.Response(200, json=page2)
+        return httpx.Response(200, json=settings)
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    assert r.ok and r.records["cycles"] == 60
+    assert len(JsonlStore(tmp_path).load(Cycle)) == 60
+    assert len(seen) == 1 and "cycles(" in seen[0]
+
+
+def _hist(i):
+    return {"id": f"hx{i}", "createdAt": f"2026-11-0{i}T10:00:00.000Z", "fromStateId": "st-todo",
+            "toStateId": "st-prog", "fromEstimate": None, "toEstimate": None, "fromCycleId": None,
+            "toCycleId": None, "fromAssigneeId": None, "toAssigneeId": None}
+
+
+@respx.mock
+def test_issue_history_paginated(tmp_path):
+    # final finding 9: an issue with more history than one page gets follow-up queries.
+    page = load("issues_page1.json")
+    node = page["data"]["issues"]["nodes"][0]
+    node["history"] = {"nodes": [_hist(1)], "pageInfo": {"hasNextPage": True, "endCursor": "hc-1"}}
+    page["data"]["issues"]["nodes"] = [node]
+    page["data"]["issues"]["pageInfo"] = {"hasNextPage": False, "endCursor": None}
+    more = {"data": {"issue": {"history": {"nodes": [_hist(2)],
+                                           "pageInfo": {"hasNextPage": False, "endCursor": "hc-2"}}}}}
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        q, v = body["query"], body["variables"]
+        if "issues(" in q:
+            return httpx.Response(200, json=page)
+        if "issue(id" in q:
+            asked.append(v)
+            return httpx.Response(200, json=more)
+        return httpx.Response(200, json=load("settings.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    ids = {e.id for e in JsonlStore(tmp_path).load(IssueEvent)}
+    assert r.ok and {"hx1:state", "hx2:state"} <= ids
+    assert asked == [{"id": node["id"], "cursor": "hc-1"}]
+
+
+@pytest.mark.parametrize("status", [400, 500])
+@respx.mock
+def test_other_http_errors_raise(status):
+    respx.post(URL).mock(return_value=httpx.Response(status, json={"errors": [{"message": "bad"}]}))
+    with pytest.raises(SourceError):
+        client().query("q", {})

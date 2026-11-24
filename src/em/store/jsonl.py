@@ -1,0 +1,143 @@
+"""Deterministic, git-friendly JSONL store: raw/<SOURCE>/<ENTITY>/<partition>.jsonl."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from collections import defaultdict
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TypeVar
+
+from em.model import Record
+
+R = TypeVar("R", bound=Record)
+
+
+def dumps(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _line(rec: Record) -> str:
+    return dumps(rec.model_dump(mode="json"))
+
+
+def atomic_write(path: Path, text: str) -> None:
+    """Write `text` to a temp file in the same directory, then rename it over `path`, so a
+    crash never leaves a truncated partition or state file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class JsonlStore:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def _dir(self, cls: type[Record]) -> Path:
+        return self.root / "raw" / cls.SOURCE / cls.ENTITY
+
+    def _read_lines(self, path: Path) -> dict[str, str]:
+        """Map record id -> serialized line for one partition file."""
+        if not path.exists():
+            return {}
+        out: dict[str, str] = {}
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if line.strip():
+                out[json.loads(line)["id"]] = line
+        return out
+
+    def upsert(self, records: Iterable[Record]) -> int:
+        """Insert or replace records by id. A record whose partition field changed (e.g. a
+        rescheduled cycle) is removed from its old partition, so an id lives in one file."""
+        groups: dict[tuple[type[Record], str], dict[str, str]] = defaultdict(dict)
+        home: dict[type[Record], dict[str, str]] = defaultdict(dict)  # id -> partition
+        for rec in records:
+            cls, part = type(rec), rec.partition()
+            prev = home[cls].get(rec.id)
+            if prev is not None and prev != part:
+                del groups[(cls, prev)][rec.id]
+            home[cls][rec.id] = part
+            groups[(cls, part)][rec.id] = _line(rec)  # last write wins
+        for cls in sorted((c for c in home if c.PARTITION_FIELD is not None), key=lambda c: c.ENTITY):
+            self._drop_moved(cls, home[cls])
+        changed = 0
+        for (cls, part), incoming in sorted(groups.items(), key=lambda kv: (kv[0][0].ENTITY, kv[0][1])):
+            path = self._dir(cls) / f"{part}.jsonl"
+            current = self._read_lines(path)
+            diff = sum(1 for k, v in incoming.items() if current.get(k) != v)
+            if diff == 0:
+                continue
+            current.update(incoming)
+            atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
+            changed += diff
+        return changed
+
+    def _drop_moved(self, cls: type[Record], home: dict[str, str]) -> None:
+        """Remove ids from partitions other than their incoming one; drop emptied files."""
+        d = self._dir(cls)
+        if not d.exists():
+            return
+        for path in sorted(d.glob("*.jsonl")):
+            current = self._read_lines(path)
+            stale = [k for k in current if k in home and home[k] != path.stem]
+            if not stale:
+                continue
+            for k in stale:
+                del current[k]
+            if current:
+                atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
+            else:
+                path.unlink()
+
+    def load(self, model_cls: type[R]) -> list[R]:
+        """All records of a type. Ids are unique: should an id appear in several partitions
+        (a store written before partition moves were handled), the last partition wins."""
+        d = self._dir(model_cls)
+        if not d.exists():
+            return []
+        out: dict[str, R] = {}
+        for path in sorted(d.glob("*.jsonl")):
+            for line in path.read_text(encoding="utf-8").split("\n"):
+                if line.strip():
+                    rec = model_cls.model_validate_json(line)
+                    out[rec.id] = rec
+        return list(out.values())
+
+    def read_state(self, name: str) -> dict:
+        path = self.root / "state" / f"{name}.json"
+        if not path.exists():
+            return {}
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def write_state(self, name: str, data: dict) -> None:
+        path = self.root / "state" / f"{name}.json"
+        atomic_write(path, dumps(data) + "\n")
+
+    # ---------------------------------------------------------- derived snapshots
+
+    def read_partition(self, rel: str) -> dict[str, dict]:
+        """Records of one derived JSONL partition (path relative to the root), keyed by id."""
+        path = self.root / rel
+        if not path.exists():
+            return {}
+        out: dict[str, dict] = {}
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if line.strip():
+                obj = json.loads(line)
+                out[obj["id"]] = obj
+        return out
+
+    def write_partition(self, rel: str, records: dict[str, dict]) -> None:
+        """Write a derived partition deterministically: sorted by id, one record per line."""
+        path = self.root / rel
+        atomic_write(path, "".join(dumps(records[k]) + "\n" for k in sorted(records)))

@@ -1,0 +1,65 @@
+key: example
+name: Example Team
+linear_team_id: team-example-0001
+linear_team_key: EXA
+timezone: Europe/Berlin
+backfill_months: 12
+estimates:
+  scale: exponential
+  mapping: {}
+  review: {status: detected, note: ""}
+cycles:
+  enabled: true
+  length_weeks: 2
+  review: {status: detected, note: ""}
+workflow:
+  states:
+    state-backlog: backlog
+    state-todo: todo
+    state-in-progress: active
+    state-in-review: waiting
+    state-done: done
+    state-canceled: canceled
+  names:
+    state-backlog: Backlog
+    state-todo: Todo
+    state-in-progress: In Progress
+    state-in-review: In Review
+    state-done: Done
+    state-canceled: Canceled
+  review: {status: detected, note: ""}
+work_types:
+  labels:
+    Feature: feature
+    Bug: defect
+    Tech Debt: debt
+    Risk: risk
+  default: feature
+  review: {status: detected, note: ""}
+incidents:
+  linear_labels: [incident]
+  use_reverts: true
+  hotfix_branch_prefixes: [hotfix/]
+  hotfix_labels: [hotfix]
+  review: {status: detected, note: ""}
+repos:
+  - name: example-org/app
+    deploy_source: deployments
+    environment: production
+    workflow_file: null
+    attribution: linked_linear_team
+    paths: []
+    review: {status: detected, note: ""}
+people:
+  - {id: alex, name: Alex Example, github: alex-example, linear_id: lin-alex, email: alex@example.com, slack: null, company_start: 2023-03-01, team_start: 2023-03-01, team_end: null, allocation: 1.0, internal_transfer: false, review: {status: detected, note: ""}}
+  - {id: blake, name: Blake Sample, github: blake-sample, linear_id: lin-blake, email: blake@example.com, slack: null, company_start: 2024-01-15, team_start: 2024-01-15, team_end: null, allocation: 1.0, internal_transfer: false, review: {status: detected, note: ""}}
+  - {id: casey, name: Casey Demo, github: casey-demo, linear_id: lin-casey, email: casey@example.com, slack: null, company_start: 2022-06-01, team_start: 2026-06-01, team_end: null, allocation: 1.0, internal_transfer: true, review: {status: detected, note: ""}}
+  - {id: devon, name: Devon Test, github: devon-test, linear_id: lin-devon, email: devon@example.com, slack: null, company_start: 2025-02-03, team_start: 2025-02-03, team_end: null, allocation: 0.5, internal_transfer: false, review: {status: detected, note: ""}}
+  - {id: emery, name: Emery Fixture, github: emery-fixture, linear_id: lin-emery, email: emery@example.com, slack: null, company_start: 2026-09-25, team_start: 2026-09-25, team_end: null, allocation: 1.0, internal_transfer: false, review: {status: detected, note: ""}}
+process_changes: []
+ramp:
+  start_weight: 0.25
+  days: 90
+  transfer_days: 30
+  curve: assumed
+  fitted: []

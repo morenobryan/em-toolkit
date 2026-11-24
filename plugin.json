@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "em-toolkit",
+  "version": "0.1.0",
+  "description": "Engineering-manager toolkit: syncs GitHub and Linear, computes team delivery metrics with em, and explains them with their definitions and caveats.",
+  "author": {"name": "Bryan Moreno"},
+  "license": "UNLICENSED"
+}

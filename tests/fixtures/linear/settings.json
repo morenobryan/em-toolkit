@@ -1,0 +1,81 @@
+{
+ "data": {
+  "team": {
+   "id": "team-example-0001",
+   "issueEstimationType": "exponential",
+   "cyclesEnabled": true,
+   "cycleDuration": 2,
+   "states": {
+    "nodes": [
+     {
+      "id": "st-todo",
+      "name": "Todo",
+      "type": "unstarted"
+     },
+     {
+      "id": "st-prog",
+      "name": "In Progress",
+      "type": "started"
+     },
+     {
+      "id": "st-done",
+      "name": "Done",
+      "type": "completed"
+     }
+    ]
+   },
+   "labels": {
+    "nodes": [
+     {
+      "id": "lab-1",
+      "name": "feature"
+     },
+     {
+      "id": "lab-2",
+      "name": "incident"
+     }
+    ]
+   },
+   "members": {
+    "nodes": [
+     {
+      "id": "lin-alex",
+      "name": "Alex Example",
+      "email": "alex@example.com"
+     },
+     {
+      "id": "lin-blake",
+      "name": "Blake Sample",
+      "email": null
+     }
+    ]
+   },
+   "cycles": {
+    "nodes": [
+     {
+      "id": "cyc-1",
+      "number": 1,
+      "startsAt": "2026-11-02T00:00:00.000Z",
+      "endsAt": "2026-11-16T00:00:00.000Z"
+     }
+    ]
+   },
+   "projects": {
+    "nodes": [
+     {
+      "id": "proj-1",
+      "name": "Synthetic Project",
+      "state": "started",
+      "targetDate": "2026-12-31"
+     },
+     {
+      "id": "proj-2",
+      "name": "No Date",
+      "state": "planned",
+      "targetDate": null
+     }
+    ]
+   }
+  }
+ }
+}

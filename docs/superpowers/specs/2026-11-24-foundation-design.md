@@ -135,9 +135,12 @@ Secrets (`GITHUB_TOKEN`, `LINEAR_API_KEY`) live as environment variables in the 
 Network allowlist must include `api.linear.app` (GitHub is allowed by default).
 
 **Where the interactive skills run (my call):** `em-setup`, `em-sync` and `em-metrics` run in
-**local Claude Code** on Bryan's Mac, with the plugin installed from the repo. Config
-(`config/teams/*.yaml`, `config/metrics.yaml`, recorded process changes, baseline resets) lives
-on **`main`**, edited locally and committed by Bryan; scheduled runs read it from `main`. The local
+**local Claude Code** on Bryan's Mac, with the plugin installed from the repo. Shared config
+(`config/metrics.yaml`, `config/dora_bands_2024.yaml`) lives on **`main`** of the code repo.
+**Team config** (`config/teams/<team>.yaml` — the identity map, process changes, baseline resets)
+contains per-person data, so it lives in the **data repo** at `config/teams/` on `claude/data`
+and is pushed with `em data push` (Ruling R10, implementing the §5 data-location decision); the
+code repo holds only the synthetic `example.yaml`. The local
 `em` CLI fetches the data repo's `claude/data` into `./data` (git-ignored in the code repo), rebuilds SQLite, and can run sync/compute itself
 with locally stored tokens. Cloud runs never write config — only data on `claude/data`.
 
@@ -337,7 +340,7 @@ The CLI (`em`) is the single source of computation; skills only call it and expl
 5. **Defaults:** velocity rolling window 6 cycles; Monte Carlo
    window 12 weeks and 10,000 trials; XmR baseline 12–20 points; minimum 8 points for limits.
 6. Per-person data is **stored** but not turned into metrics until Project 5.
-7. **Interactive skills run locally**; config lives on `main`, data on `claude/data` (§7).
+7. **Interactive skills run locally**; shared config on `main`, team config and data on `claude/data` of the data repo (§7, Ruling R10).
 8. **Change failures attributed causally**, with unattributed incidents reported separately (§10).
 9. **DORA bands pinned to the 2024 report**, and rework rate added (§10).
 10. **Shared repos** handled by a per-repo attribution mode, default by linked Linear team (§10).

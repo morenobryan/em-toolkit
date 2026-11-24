@@ -1,0 +1,170 @@
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+from conftest import issue, snapshot_bytes
+
+from em.model import Deploy, Issue, PullRequest
+from em.store.jsonl import JsonlStore
+from em.store.sqlite import rebuild
+
+
+def test_upsert_is_idempotent_and_byte_identical(tmp_path):
+    s = JsonlStore(tmp_path); recs = [issue("a"), issue("b")]
+    assert s.upsert(recs) == 2
+    before = snapshot_bytes(tmp_path)
+    assert s.upsert(recs) == 0
+    assert snapshot_bytes(tmp_path) == before
+
+
+def test_upsert_changed_record_replaces_in_place(tmp_path):
+    s = JsonlStore(tmp_path); s.upsert([issue("a", title="x")])
+    assert s.upsert([issue("a", title="y")]) == 1
+    assert [i.title for i in s.load(Issue)] == ["y"]
+
+
+def test_partition_by_month(tmp_path):
+    s = JsonlStore(tmp_path); s.upsert([issue("a", created="2026-10-03"), issue("b", created="2026-11-01")])
+    assert sorted(p.name for p in (tmp_path/"raw/linear/issues").iterdir()) == ["2026-10.jsonl", "2026-11.jsonl"]
+
+
+def test_sqlite_rebuild_counts(tmp_path):
+    s = JsonlStore(tmp_path); s.upsert([issue("a"), issue("b")])
+    assert rebuild(s, tmp_path/"c.sqlite")["issues"] == 2
+
+
+def test_deterministic_format_and_sorted_by_id(tmp_path):
+    s = JsonlStore(tmp_path); s.upsert([issue("b"), issue("a")])
+    text = (tmp_path/"raw/linear/issues/2026-10.jsonl").read_text()
+    lines = text.splitlines()
+    assert text.endswith("\n") and [json.loads(l)["id"] for l in lines] == ["a", "b"]
+    assert lines[0] == json.dumps(json.loads(lines[0]), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert "2026-10-03T00:00:00Z" in lines[0]
+
+
+def test_state_roundtrip_and_missing(tmp_path):
+    s = JsonlStore(tmp_path)
+    assert s.read_state("x") == {}
+    s.write_state("x", {"b": 1, "a": 2})
+    assert s.read_state("x") == {"a": 2, "b": 1}
+
+
+def test_pull_request_files_and_github_source(tmp_path):
+    ts = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    pr = PullRequest(id="o/r#1", repo="o/r", number=1, author="u", title="t", body="", head_ref="h",
+                     labels=[], created_at=ts, merged_at=None, merge_commit_sha=None, first_commit_at=None,
+                     additions=1, deletions=2, linear_keys=[], reverts_shas=[], reverts_pr=None, updated_at=ts)
+    assert pr.files == [] and PullRequest.SOURCE == "github" and PullRequest.ENTITY == "pull_requests"
+    s = JsonlStore(tmp_path); s.upsert([pr])
+    assert (tmp_path/"raw/github/pull_requests/2026-10.jsonl").exists()
+    d = Deploy(id="d", repo="o/r", sha="x", at=ts, environment="prod", source="gha", status="success",
+               commit_shas=[], baseline=False)
+    assert d.partition() == "2026-10"
+
+
+def test_sqlite_tables_and_metric_rows(tmp_path):
+    s = JsonlStore(tmp_path); s.upsert([issue("a", labels=["x"])])
+    snap = tmp_path/"snapshots/metrics"; snap.mkdir(parents=True)
+    (snap/"2026-10.jsonl").write_text(json.dumps({"metric_id": "m", "team": "t", "period": "2026-10", "value": 1}) + "\n")
+    db = tmp_path/"c.sqlite"
+    counts = rebuild(s, db); assert counts["metric_rows"] == 1 and counts["pull_requests"] == 0
+    assert rebuild(s, db) == counts
+    row = sqlite3.connect(db).execute("select labels from issues").fetchone()
+    assert json.loads(row[0]) == ["x"]
+
+
+def test_unicode_line_separators_roundtrip(tmp_path):
+    title = "a b c\u0085d"
+    s = JsonlStore(tmp_path); recs = [issue("a", title=title)]
+    assert s.upsert(recs) == 1
+    assert [i.title for i in s.load(Issue)] == [title]
+    assert s.upsert(recs) == 0
+    snap = tmp_path/"snapshots/metrics"; snap.mkdir(parents=True)
+    (snap/"m.jsonl").write_text(json.dumps({"metric_id": "m", "note": title}, ensure_ascii=False) + "\n", encoding="utf-8")
+    counts = rebuild(s, tmp_path/"c.sqlite")
+    assert counts["issues"] == 1 and counts["metric_rows"] == 1
+
+
+# ---------------------------------------------------------------- final finding 3
+
+
+def _cycle(starts: str):
+    from em.model import Cycle
+    st = datetime.fromisoformat(starts).replace(tzinfo=timezone.utc)
+    return Cycle(id="cyc-1", team_id="t", number=1, starts_at=st, ends_at=st + timedelta(days=7))
+
+
+def test_partition_field_change_moves_record(tmp_path):
+    from em.model import Cycle
+    s = JsonlStore(tmp_path)
+    s.upsert([_cycle("2026-10-28")])
+    assert s.upsert([_cycle("2026-11-02")]) == 1  # the cycle was rescheduled into November
+    d = tmp_path/"raw/linear/cycles"
+    assert sorted(p.name for p in d.iterdir()) == ["2026-11.jsonl"]  # emptied partition removed
+    assert [c.starts_at.month for c in s.load(Cycle)] == [11]
+    assert rebuild(s, tmp_path/"c.sqlite")["cycles"] == 1
+    assert s.upsert([_cycle("2026-11-02")]) == 0
+
+
+def test_partition_move_keeps_other_records(tmp_path):
+    from em.model import Cycle
+    s = JsonlStore(tmp_path)
+    other = _cycle("2026-10-05").model_copy(update={"id": "cyc-0"})
+    s.upsert([other, _cycle("2026-10-28")])
+    s.upsert([_cycle("2026-11-02")])
+    assert sorted(c.id for c in s.load(Cycle)) == ["cyc-0", "cyc-1"]
+
+
+def test_load_dedupes_by_id_last_partition_wins(tmp_path):
+    from em.model import Cycle
+    d = tmp_path/"raw/linear/cycles"; d.mkdir(parents=True)
+    old, new = _cycle("2026-10-28"), _cycle("2026-11-02")
+    (d/"2026-10.jsonl").write_text(old.model_dump_json() + "\n")
+    (d/"2026-11.jsonl").write_text(new.model_dump_json() + "\n")
+    assert [c.starts_at for c in JsonlStore(tmp_path).load(Cycle)] == [new.starts_at]
+
+
+# ---------------------------------------------------------------- final finding 12
+
+
+def _crash_on_replace(monkeypatch):
+    import em.store.jsonl as jsonl_mod
+
+    def boom(src, dst):
+        raise OSError("simulated crash before rename")
+
+    monkeypatch.setattr(jsonl_mod.os, "replace", boom)
+
+
+def _assert_untouched(tmp_path, before):
+    assert snapshot_bytes(tmp_path) == before  # old content intact, no temp file left behind
+
+
+def test_upsert_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.upsert([issue("a", title="x")])
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.upsert([issue("a", title="y")])
+    _assert_untouched(tmp_path, before)
+
+
+def test_state_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.write_state("cursors", {"a": 1})
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.write_state("cursors", {"a": 2})
+    _assert_untouched(tmp_path, before)
+
+
+def test_partition_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.write_partition("snapshots/metrics/2026-11.jsonl", {"x": {"id": "x", "v": 1}})
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.write_partition("snapshots/metrics/2026-11.jsonl", {"x": {"id": "x", "v": 2}})
+    _assert_untouched(tmp_path, before)

@@ -1,0 +1,62 @@
+[
+ {
+  "number": 43,
+  "title": "Revert \"EXA-12 add widget\"",
+  "body": "This reverts commit abc1234def.\n\nReverts example-org/app#42",
+  "user": {
+   "login": "alex-example"
+  },
+  "head": {
+   "ref": "revert-42"
+  },
+  "labels": [
+   {
+    "name": "feature"
+   }
+  ],
+  "created_at": "2026-11-12T09:00:00Z",
+  "merged_at": "2026-11-12T09:30:00Z",
+  "merge_commit_sha": "merge43",
+  "updated_at": "2026-11-12T10:00:00Z"
+ },
+ {
+  "number": 42,
+  "title": "EXA-12 add widget",
+  "body": "Implements EXA-12",
+  "user": {
+   "login": "alex-example"
+  },
+  "head": {
+   "ref": "feature/exa-12-widget"
+  },
+  "labels": [
+   {
+    "name": "feature"
+   }
+  ],
+  "created_at": "2026-11-03T08:00:00Z",
+  "merged_at": "2026-11-10T09:00:00Z",
+  "merge_commit_sha": "merge42",
+  "updated_at": "2026-11-10T10:00:00Z"
+ },
+ {
+  "number": 30,
+  "title": "old change",
+  "body": "",
+  "user": {
+   "login": "alex-example"
+  },
+  "head": {
+   "ref": "chore/old"
+  },
+  "labels": [
+   {
+    "name": "feature"
+   }
+  ],
+  "created_at": "2026-09-30T08:00:00Z",
+  "merged_at": "2026-10-01T09:00:00Z",
+  "merge_commit_sha": "merge30",
+  "updated_at": "2026-10-01T10:00:00Z"
+ }
+]
