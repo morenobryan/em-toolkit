@@ -102,6 +102,7 @@ class TeamConfig(BaseModel):
     linear_team_id: str
     linear_team_key: str
     timezone: str
+    timezone_review: Review = Field(default_factory=lambda: Review(status="confirmed"))
     backfill_months: int = 12
     estimates: Estimates
     cycles: Cycles
@@ -114,6 +115,8 @@ class TeamConfig(BaseModel):
     ramp: Ramp = Field(default_factory=Ramp)
 
     def section_status(self, section: str) -> ReviewStatus:
+        if section == "timezone":
+            return self.timezone_review.status
         if section not in SECTIONS:
             raise KeyError(f"unknown config section: {section}")
         value = getattr(self, section)

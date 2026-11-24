@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 
 import httpx
 import respx
@@ -201,6 +201,10 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
     cfg.people[0].review = Review(status="confirmed")
     cfg.people[0].github = "mine"
     cfg.timezone = "Asia/Tokyo"
+    cfg.timezone_review = Review(status="confirmed")
+    ghost = cfg.people[0].model_copy(update={"id": "ghost", "name": "Ghost", "linear_id": "gone"})
+    cfg.people.append(ghost)
+    cfg.repos.append(cfg.repos[0].model_copy(update={"name": "org/gone"}))
     save_team(cfg, path)
     res = run_cli(tmp_path, "--write", str(path))
     assert res.exit_code == 0, res.output
@@ -209,7 +213,9 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
     assert out.estimates.scale == "fibonacci"
     assert out.repos[0].attribution == "paths"
     assert out.people[0].github == "mine" and out.people[0].name == cfg.people[0].name
-    assert len(out.people) == 3 and out.timezone == "Asia/Tokyo"
+    assert {p.linear_id for p in out.people} == {"u1", "u2", "u3", "gone"}
+    assert "org/gone" in {r.name for r in out.repos}
+    assert out.timezone == "Asia/Tokyo"
     assert out.work_types.review.status == "detected"
 
 
@@ -228,3 +234,36 @@ def test_detect_cli_source_error_exits_1(tmp_path):
     respx.post(LIN).mock(return_value=httpx.Response(500))
     res = run_cli(tmp_path)
     assert res.exit_code == 1
+
+
+@respx.mock
+def test_detect_guessed_timezone_persisted_needs_review(tmp_path):
+    mocked_clients(respx)
+    path = tmp_path / "eng.yaml"
+    run_cli(tmp_path, "--write", str(path))
+    assert load_team(path).section_status("timezone") == "needs_review"
+    res = run_cli(tmp_path, "--write", str(path), "--json")
+    assert any(t.startswith("timezone") for t in json.loads(res.output)["needs_review"])
+    assert load_team(path).timezone_review.status == "needs_review"
+
+
+@respx.mock
+def test_detect_linear_timezone_is_detected():
+    cfg, _ = detect_team(*mocked_clients(respx, tz="America/New_York"), "ENG", NOW)
+    assert cfg.timezone_review.status == "detected"
+
+
+@respx.mock
+def test_detect_censored_team_start_needs_review():
+    linear, gh = mocked_clients(respx)
+    cfg, todo = detect_team(linear, gh, "ENG", datetime(2026, 12, 30, tzinfo=timezone.utc))
+    alex = next(p for p in cfg.people if p.name == "Alex Example")  # first activity 2026-01-01; window starts 2025-12-30
+    assert alex.review.status == "needs_review" and "window start" in alex.review.note
+    assert any("Alex Example" in t for t in todo)
+
+
+@respx.mock
+def test_detect_unknown_state_type_needs_review():
+    cfg, _ = detect_team(*mocked_clients(respx, states=[("a", "Weird", "mystery"), ("b", "Done", "completed")]),
+                         "ENG", NOW)
+    assert cfg.workflow.review.status == "needs_review" and "mystery" in cfg.workflow.review.note

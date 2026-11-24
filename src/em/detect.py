@@ -27,6 +27,7 @@ DEFAULT_TIMEZONE = "Europe/Berlin"
 DEFAULT_TZ_NOTE = "set your team's timezone"
 MIN_REPO_PRS = 5
 MAX_PR_LOOKUPS = 200
+CENSOR_DAYS = 28
 
 ESTIMATE_SCALES = {"notUsed": "none", "exponential": "exponential", "fibonacci": "fibonacci",
                    "linear": "linear", "tShirt": "tshirt"}
@@ -74,14 +75,21 @@ def _estimates(settings, issues: list[Issue]) -> Estimates:
 def _workflow(states) -> Workflow:
     cats: dict[str, str] = {}
     started = False
+    unknown = []
     for s in states:
         if s.type == "started":
             started = True
             cats[s.id] = "waiting" if WAITING_RE.search(s.name) else "active"
         else:
+            if s.type not in STATE_CATEGORY:
+                unknown.append(f"{s.name} ({s.type})")
             cats[s.id] = STATE_CATEGORY.get(s.type, "backlog")
-    review = (Review(status="needs_review", note="check which started states are active vs waiting")
-              if started else Review(status="detected"))
+    notes = []
+    if started:
+        notes.append("check which started states are active vs waiting")
+    if unknown:
+        notes.append("unknown state type, mapped to backlog: " + ", ".join(unknown))
+    review = Review(status="needs_review", note="; ".join(notes)) if notes else Review(status="detected")
     return Workflow(states=cats, names={s.id: s.name for s in states}, review=review)
 
 
@@ -161,7 +169,8 @@ def _github_candidates(github: GitHubClient, linked: dict, repos: list[str]) -> 
     return out
 
 
-def _people(github: GitHubClient, users: list[LinearUser], issues: list[Issue], candidates: dict[str, set[str]]):
+def _people(github: GitHubClient, users: list[LinearUser], issues: list[Issue], candidates: dict[str, set[str]],
+            window_start: date):
     first: dict[str, date] = {}
     for i in issues:
         if i.assignee_id:
@@ -187,8 +196,12 @@ def _people(github: GitHubClient, users: list[LinearUser], issues: list[Issue], 
         if pid in used:
             pid = f"{pid}-{_slug(u.id)}"
         used.add(pid)
-        review = (Review(status="detected") if match
-                  else Review(status="needs_review", note="no GitHub login matched; set github"))
+        notes = []
+        if not match:
+            notes.append("no GitHub login matched; set github")
+        if (first[u.id] - window_start).days < CENSOR_DAYS:
+            notes.append("first activity is the window start; set team_start")
+        review = Review(status="needs_review", note="; ".join(notes)) if notes else Review(status="detected")
         people.append(Person(id=pid, name=u.name, github=match, linear_id=u.id, email=u.email,
                              team_start=first[u.id], review=review))
     return people
@@ -196,6 +209,8 @@ def _people(github: GitHubClient, users: list[LinearUser], issues: list[Issue], 
 
 def review_items(cfg: TeamConfig) -> list[str]:
     out = []
+    if cfg.timezone_review.status == "needs_review":
+        out.append(f"timezone: {cfg.timezone_review.note}")
     for section in SECTIONS:
         value = getattr(cfg, section)
         if isinstance(value, list):
@@ -210,33 +225,35 @@ def review_items(cfg: TeamConfig) -> list[str]:
 def detect_team(linear: LinearClient, github: GitHubClient, team_key: str, now: datetime) -> tuple[TeamConfig, list[str]]:
     team = _find_team(linear, team_key)
     settings, states, labels, users = _parse_settings(_fetch_team(linear, team["id"]))
-    issues, _ = fetch_issues(linear, team["id"], backfill_since(now, 12))
+    since = backfill_since(now, 12)
+    issues, _ = fetch_issues(linear, team["id"], since)
 
     linked = _linked_prs(issues)
     repo_names = sorted(r for r, prs in linked.items() if len(prs) >= MIN_REPO_PRS)
     repos = [_detect_repo(github, r, team_key) for r in repo_names]
-    people = _people(github, users, issues, _github_candidates(github, linked, repo_names))
+    people = _people(github, users, issues, _github_candidates(github, linked, repo_names),
+                    date.fromisoformat(since[:10]))
 
     tz = team.get("timezone")
     cfg = TeamConfig(
         key=team_key.lower(), name=team.get("name") or team_key, linear_team_id=team["id"],
         linear_team_key=team_key, timezone=tz or DEFAULT_TIMEZONE,
+        timezone_review=(Review(status="detected") if tz else Review(status="needs_review", note=DEFAULT_TZ_NOTE)),
         estimates=_estimates(settings, issues),
         cycles=Cycles(enabled=settings.cycles_enabled, length_weeks=settings.cycle_duration_weeks,
                       review=Review(status="detected")),
         workflow=_workflow(states), work_types=_work_types(labels), incidents=_incidents(labels),
         repos=repos, people=people,
     )
-    todo = review_items(cfg)
-    if not tz:
-        todo.append(f"timezone: {DEFAULT_TZ_NOTE}")
-    return cfg, sorted(todo)
+    return cfg, review_items(cfg)
 
 
 def merge_team(existing: TeamConfig, detected: TeamConfig) -> TeamConfig:
     """Keep `confirmed` sections/entries from `existing`; take everything else from `detected`."""
     out = detected.model_copy(deep=True)
-    out.name, out.timezone = existing.name, existing.timezone
+    out.name = existing.name
+    if existing.timezone_review.status == "confirmed":
+        out.timezone, out.timezone_review = existing.timezone, existing.timezone_review
     out.backfill_months, out.process_changes, out.ramp = existing.backfill_months, existing.process_changes, existing.ramp
     for section in ("estimates", "cycles", "workflow", "work_types", "incidents"):
         old = getattr(existing, section)
