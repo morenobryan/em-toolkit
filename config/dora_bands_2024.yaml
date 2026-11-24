@@ -1,0 +1,28 @@
+report: "Accelerate State of DevOps 2024, p.13 (v. 2024.3)"
+source_url: "https://services.google.com/fh/files/misc/2024_final_dora_report.pdf"
+published:   # verbatim cluster values, kept for display
+  elite:  {lead_time: "Less than one day", deploy_frequency: "On demand (multiple deploys per day)", change_fail_rate: "5%", recovery: "Less than one hour", share: "19%"}
+  high:   {lead_time: "Between one day and one week", deploy_frequency: "Between once per day and once per week", change_fail_rate: "20%", recovery: "Less than one day", share: "22%"}
+  medium: {lead_time: "Between one week and one month", deploy_frequency: "Between once per week and once per month", change_fail_rate: "10%", recovery: "Less than one day", share: "35%"}
+  low:    {lead_time: "Between one month and six months", deploy_frequency: "Between once per month and once every six months", change_fail_rate: "40%", recovery: "Between one week and one month", share: "25%"}
+note: >-
+  Clusters overlap in the report: medium CFR (10%) is below high (20%), and high and medium recovery
+  are both "less than one day", so first-match classification never yields 'medium' for those two
+  metrics. Recovery between one day and one week falls in no published cluster and classifies as 'low'.
+  The report publishes no cluster thresholds for rework rate, so rework rate has no band.
+deploy_frequency:     # deploys per week, higher is better
+  elite: {min_exclusive: 5}     # more than once per working day
+  high: {min: 1}
+  medium: {min: 0.23}           # once per month ≈ 12/52 per week
+lead_time:            # hours, lower is better
+  elite: {max_exclusive: 24}
+  high: {max: 168}
+  medium: {max: 720}
+change_failure_rate:  # fraction, lower is better
+  elite: {max: 0.05}
+  high: {max: 0.20}
+  medium: {max: 0.10}
+recovery_time:        # hours, lower is better
+  elite: {max_exclusive: 1}
+  high: {max_exclusive: 24}
+  medium: {max_exclusive: 24}
