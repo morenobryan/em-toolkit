@@ -79,4 +79,6 @@ Connect Linear, Notion, Slack, Gmail, Calendar and Docs in claude.ai. They carry
 
 ## First run
 
-Run the `em-setup` skill: it detects your team's conventions and walks you through confirming each one (timezone first), then runs the first sync. Commit the resulting `config/teams/*.yaml` to `main`.
+Run the `em-setup` skill: it detects your team's conventions and walks you through confirming each one (timezone first), then runs the first sync.
+
+The team config holds per-person data (the identity map: names, emails, GitHub and Linear ids), so it lives in the data repo, not the code repo: `uv run em detect --team-key <KEY> --write` writes `data/config/teams/<key>.yaml`, and `uv run em data push -m "config: <team>"` commits it to `claude/data`. Every `em` command reads team configs from `data/config/teams/` when that directory exists, and falls back to the synthetic `config/teams/example.yaml` otherwise. Commands that change a team config (`uv run em config set-status`, `uv run em baseline reset`, `uv run em ramp fit --write`) write back to the file they loaded; push afterwards. Never commit a real team config to the code repo (`.gitignore` blocks everything in `config/teams/` except the example).

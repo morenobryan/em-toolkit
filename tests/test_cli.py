@@ -186,6 +186,64 @@ def test_cli_ramp_fit_writes_only_with_flag(tmp_path, monkeypatch):
     assert r.exit_code == 0 and t.ramp.curve == "fitted" and t.ramp.fitted == [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]
 
 
+# ------------------------------------------------- final finding 13 (Ruling R10)
+
+
+def _team_in_data(config, data):
+    """Move the team file into the data repo, marking its workflow needs_review there so the
+    two copies are distinguishable."""
+    src = config / "teams" / "exa.yaml"
+    t = load_team(src)
+    t.workflow.review.status = "needs_review"
+    dst = data / "config" / "teams" / "exa.yaml"
+    dst.parent.mkdir(parents=True)
+    save_team(t, dst)
+    return src, dst
+
+
+def test_team_file_in_data_repo_takes_precedence(tmp_path):
+    config, data = setup(tmp_path)
+    src, dst = _team_in_data(config, data)
+    code_before = src.read_text()
+    st = json.loads(runner.invoke(app, args(config, data, "config", "status", "--json")).stdout)
+    assert st["EXA"]["workflow"] == "needs_review"  # read from <data>/config/teams
+    r = runner.invoke(app, args(config, data, "config", "set-status", "workflow", "confirmed", "--team", "EXA"))
+    assert r.exit_code == 0, r.output
+    assert load_team(dst).workflow.review.status == "confirmed"
+    r = runner.invoke(app, args(config, data, "baseline", "reset", "--metric", "all", "--from", "2027-02-01",
+                                "--note", "n"))
+    assert r.exit_code == 0, r.output
+    assert [c.note for c in load_team(dst).process_changes] == ["n"]
+    assert src.read_text() == code_before  # the code-repo copy is never written
+
+
+def test_ramp_fit_writes_team_file_in_data_repo(tmp_path, monkeypatch):
+    config, data = setup(tmp_path)
+    src, dst = _team_in_data(config, data)
+    code_before = src.read_text()
+    monkeypatch.setattr(cli, "fit_ramp_curve", lambda team, completions, **kw: [0.5, 1.0])
+    r = runner.invoke(app, args(config, data, "ramp", "fit", "--write", "--now", NOW.isoformat()))
+    assert r.exit_code == 0, r.output
+    assert load_team(dst).ramp.curve == "fitted" and src.read_text() == code_before
+
+
+def test_pipeline_loads_teams_from_data_repo(tmp_path):
+    from em.pipeline import load_config, teams_dir
+    config, data = setup(tmp_path)
+    assert teams_dir(config, data) == config / "teams"  # no data-repo teams yet: fallback
+    _team_in_data(config, data)
+    assert teams_dir(config, data) == data / "config" / "teams"
+    teams, _, _ = load_config(config, data)
+    assert [t.workflow.review.status for t in teams] == ["needs_review"]
+
+
+def test_code_repo_gitignore_guards_real_team_files():
+    def ignored(rel):
+        return subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", rel]).returncode == 0
+    assert ignored("config/teams/acme.yaml")
+    assert not ignored("config/teams/example.yaml")
+
+
 def test_cli_run_exit_codes(tmp_path, monkeypatch):
     config, data = setup(tmp_path, with_data=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)

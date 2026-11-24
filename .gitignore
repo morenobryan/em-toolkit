@@ -3,3 +3,7 @@ data/
 *.sqlite
 __pycache__/
 .pytest_cache/
+# Ruling R10: real team configs hold per-person data and live in the data repo
+# (<data>/config/teams/); only the synthetic example belongs in this repo.
+config/teams/*.yaml
+!config/teams/example.yaml

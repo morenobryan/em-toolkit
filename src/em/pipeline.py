@@ -19,9 +19,23 @@ CURSORS_STATE = "cursors"
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)  # data_as_of for a source that never synced
 
 
-def load_config(config_dir: Path) -> tuple[list[TeamConfig], Catalogue, Path]:
+DATA_TEAMS = Path("config") / "teams"  # inside the data repo
+
+
+def teams_dir(config_dir: Path, data_dir: Path | None = None) -> Path:
+    """Where team configs live (Ruling R10). Real team files hold per-person data (the
+    identity map), so they live in the DATA repo at <data>/config/teams/ and are committed
+    with `em data push`. The code repo keeps only the synthetic example, used when the data
+    repo has no team configs yet."""
+    if data_dir is not None and (Path(data_dir) / DATA_TEAMS).is_dir():
+        return Path(data_dir) / DATA_TEAMS
+    return Path(config_dir) / "teams"
+
+
+def load_config(config_dir: Path, data_dir: Path | None = None) -> tuple[list[TeamConfig], Catalogue, Path]:
     config_dir = Path(config_dir)
-    return load_teams(config_dir / "teams"), load_catalogue(config_dir / "metrics.yaml"), config_dir / BANDS_FILE
+    return (load_teams(teams_dir(config_dir, data_dir)), load_catalogue(config_dir / "metrics.yaml"),
+            config_dir / BANDS_FILE)
 
 
 def data_as_of(last: dict[str, datetime]) -> dict[str, datetime]:
@@ -72,7 +86,7 @@ def run(
 ) -> RunRecord:
     """Sync the requested sources (isolating failures), then compute, rebuild the SQLite
     cache and append the run record. `compute=False` syncs and logs only."""
-    teams, catalogue, bands_path = load_config(config_dir)
+    teams, catalogue, bands_path = load_config(config_dir, data_dir)
     store = JsonlStore(Path(data_dir))
     cursors = dict(store.read_state(CURSORS_STATE))
     clients = {"linear": linear, "github": github}

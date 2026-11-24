@@ -17,7 +17,7 @@ from em.config import (
 from em.datarepo import DataRepoError, pull, push
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.periods import week_id
-from em.pipeline import SOURCES, data_as_of, load_config, run
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run, teams_dir
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
 from em.sources.github import GitHubClient
@@ -68,8 +68,10 @@ def _now(raw: str | None) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-def _team_files(config: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
-    out = [(p, load_team(p)) for p in sorted((config / "teams").glob("*.yaml"))]
+def _team_files(config: Path, data: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
+    """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10),
+    else <config>/teams. Commands that change a team write back to the same path."""
+    out = [(p, load_team(p)) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
     if team is not None:
         out = [(p, t) for p, t in out if t.key == team]
         if not out:
@@ -85,11 +87,11 @@ def _tokens(sources: set[str]):
 
 
 def _contexts(config: Path, data: Path, now: datetime, team: str | None):
-    _, catalogue, _ = load_config(config)
+    _, catalogue, _ = load_config(config, data)
     store = JsonlStore(data)
     freshness = data_as_of(last_success(store))
     return store, [(t, build_context(store, t, catalogue, now, freshness))
-                   for _, t in _team_files(config, team)]
+                   for _, t in _team_files(config, data, team)]
 
 
 def _record_dict(rec: RunRecord) -> dict:
@@ -161,7 +163,7 @@ def compute(
     now: NowOpt = None,
 ) -> None:
     """Compute metrics from the stored data and rebuild the query cache."""
-    teams, catalogue, bands = load_config(config)
+    teams, catalogue, bands = load_config(config, data)
     store = JsonlStore(data)
     last = last_success(store)
     res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands)
@@ -288,7 +290,7 @@ def ramp_fit(
 ) -> None:
     """Fit the ramp-up curve from joiners' completions (needs >= 4 joiners with 6 months of data)."""
     store, ctxs = _contexts(config, data, _now(now), team)
-    paths = {t.key: p for p, t in _team_files(config, team)}
+    paths = {t.key: p for p, t in _team_files(config, data, team)}
     out: dict = {}
     for t, ctx in ctxs:
         by_linear = {p.linear_id: p.id for p in t.people if p.linear_id}
@@ -344,7 +346,7 @@ def baseline_reset(
         except KeyError:
             _fail(f"unknown metric: {metric}")
     store = JsonlStore(data)
-    for path, t in _team_files(config, team):
+    for path, t in _team_files(config, data, team):
         t.process_changes.append(ProcessChange(date=day, note=note, metrics="all" if metric == "all" else [metric]))
         save_team(t, path)
         if series_start:
@@ -362,7 +364,7 @@ def baseline_reset(
 def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                   json_out: JsonOpt = False) -> None:
     """Review status of each config section."""
-    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in _team_files(config, team)}
+    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in _team_files(config, data, team)}
 
     def human(o):
         for key, secs in o.items():
@@ -387,7 +389,7 @@ def config_set_status(
     if status not in ("detected", "confirmed", "needs_review"):
         _fail(f"unknown status: {status}")
     touched = 0
-    for path, t in _team_files(config, team):
+    for path, t in _team_files(config, data, team):
         if section == "timezone":
             if entry is not None:
                 continue
@@ -420,11 +422,18 @@ def config_set_status(
 @app.command()
 def detect(
     team_key: Annotated[str, typer.Option("--team-key", help="Linear team key, e.g. ENG.")],
-    write: Annotated[Optional[Path], typer.Option("--write", help="Write/merge the draft into this team YAML.")] = None,
+    write: Annotated[bool, typer.Option(
+        "--write", help="Write/merge the draft into <data>/config/teams/<key>.yaml (or --out).")] = False,
+    out: Annotated[Optional[Path], typer.Option(
+        "--out", help="Team YAML to write instead of the default (implies --write).")] = None,
+    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
     json_out: JsonOpt = False,
     now: NowOpt = None,
 ) -> None:
-    """Draft a team config from Linear and GitHub; confirmed sections are never overwritten."""
+    """Draft a team config from Linear and GitHub; confirmed sections are never overwritten.
+
+    Team files hold per-person data, so by default they are written to the DATA repo
+    (Ruling R10); publish them with `em data push`."""
     from em.detect import detect_team, merge_team, review_items
     from em.sources import SourceError
 
@@ -435,11 +444,16 @@ def detect(
         cfg, todo = detect_team(linear, github, team_key, _now(now))
     except SourceError as e:
         _fail(str(e))
-    if write is not None:
-        if write.exists():
-            cfg = merge_team(load_team(write), cfg)
+    target = out if out is not None else (data / DATA_TEAMS / f"{cfg.key}.yaml" if write else None)
+    if target is not None:
+        # A team file kept in the code repo by an older setup is merged once, so its
+        # confirmations carry over to the data repo.
+        legacy = config / "teams" / f"{cfg.key}.yaml"
+        existing = target if target.exists() else legacy if out is None and legacy.exists() else None
+        if existing is not None:
+            cfg = merge_team(load_team(existing), cfg)
             todo = review_items(cfg)
-        save_team(cfg, write)
+        save_team(cfg, target)
 
     def human(o):
         typer.echo(f"wrote {o['path']}" if o["path"] else "draft not written (use --write)")
@@ -447,4 +461,4 @@ def detect(
         for t in o["needs_review"]:
             typer.echo(f"  - {t}")
 
-    _emit({"needs_review": sorted(todo), "path": str(write) if write else None}, json_out, human)
+    _emit({"needs_review": sorted(todo), "path": str(target) if target else None}, json_out, human)

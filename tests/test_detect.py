@@ -188,7 +188,7 @@ def run_cli(tmp_path, *extra):
 def test_detect_does_not_overwrite_confirmed(tmp_path):
     mocked_clients(respx)
     path = tmp_path / "eng.yaml"
-    first = run_cli(tmp_path, "--write", str(path))
+    first = run_cli(tmp_path, "--out", str(path))
     assert first.exit_code == 0, first.output
     cfg = load_team(path)
     assert cfg.workflow.review.status == "needs_review"
@@ -206,7 +206,7 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
     cfg.people.append(ghost)
     cfg.repos.append(cfg.repos[0].model_copy(update={"name": "org/gone"}))
     save_team(cfg, path)
-    res = run_cli(tmp_path, "--write", str(path))
+    res = run_cli(tmp_path, "--out", str(path))
     assert res.exit_code == 0, res.output
     out = load_team(path)
     assert out.workflow.review.status == "confirmed" and out.workflow.states["s-rev"] == "active"
@@ -223,10 +223,38 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
 def test_detect_cli_json(tmp_path):
     mocked_clients(respx)
     path = tmp_path / "eng.yaml"
-    res = run_cli(tmp_path, "--write", str(path), "--json")
+    res = run_cli(tmp_path, "--out", str(path), "--json")
     data = json.loads(res.output)
     assert data["path"] == str(path) and data["needs_review"] == sorted(data["needs_review"])
     assert any(t.startswith("workflow") for t in data["needs_review"])
+
+
+@respx.mock
+def test_detect_write_defaults_to_data_repo(tmp_path):
+    # final finding 13 (Ruling R10): per-person team data goes to <data>/config/teams/<key>.yaml.
+    mocked_clients(respx)
+    data, config = tmp_path / "data", tmp_path / "config"
+    res = run_cli(tmp_path, "--write", "--data", str(data), "--config", str(config), "--json")
+    assert res.exit_code == 0, res.output
+    target = data / "config" / "teams" / "eng.yaml"
+    assert json.loads(res.output)["path"] == str(target) and load_team(target).key == "eng"
+    assert not (config / "teams").exists()
+
+
+@respx.mock
+def test_detect_write_migrates_legacy_code_repo_team_file(tmp_path):
+    mocked_clients(respx)
+    data, config = tmp_path / "data", tmp_path / "config"
+    legacy = config / "teams" / "eng.yaml"
+    legacy.parent.mkdir(parents=True)
+    run_cli(tmp_path, "--out", str(legacy))
+    cfg = load_team(legacy)
+    cfg.estimates.review = Review(status="confirmed")
+    cfg.estimates.scale = "fibonacci"
+    save_team(cfg, legacy)
+    res = run_cli(tmp_path, "--write", "--data", str(data), "--config", str(config))
+    assert res.exit_code == 0, res.output
+    assert load_team(data / "config" / "teams" / "eng.yaml").estimates.scale == "fibonacci"
 
 
 @respx.mock
@@ -240,9 +268,9 @@ def test_detect_cli_source_error_exits_1(tmp_path):
 def test_detect_guessed_timezone_persisted_needs_review(tmp_path):
     mocked_clients(respx)
     path = tmp_path / "eng.yaml"
-    run_cli(tmp_path, "--write", str(path))
+    run_cli(tmp_path, "--out", str(path))
     assert load_team(path).section_status("timezone") == "needs_review"
-    res = run_cli(tmp_path, "--write", str(path), "--json")
+    res = run_cli(tmp_path, "--out", str(path), "--json")
     assert any(t.startswith("timezone") for t in json.loads(res.output)["needs_review"])
     assert load_team(path).timezone_review.status == "needs_review"
 

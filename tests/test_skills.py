@@ -58,6 +58,15 @@ def _command_lines():
                 yield f, code
 
 
+def test_team_config_goes_to_data_repo_not_main():
+    # final finding 13 (Ruling R10): no instruction to commit team configs to the code repo.
+    for rel in ("skills/em-setup/SKILL.md", "docs/setup.md"):
+        t = (ROOT / rel).read_text()
+        assert "to `main`" not in t, rel
+        assert "data/config/teams/<key>.yaml" in t and "uv run em data push" in t, rel
+    assert "--write config/teams" not in (ROOT / "skills/em-setup/SKILL.md").read_text()
+
+
 def test_every_em_invocation_uses_uv_run():
     for f, code in _command_lines():
         for part in re.split(r"&&|\|\|", code):
