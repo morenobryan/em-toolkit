@@ -61,6 +61,35 @@ def test_reopened_issue_uses_final_done():
     assert tl.category_at(dt("2026-11-07T00:00:00Z")) == "active"
 
 
+def test_done_to_done_keeps_first_done_at():
+    # final finding 5: Done -> Released (both mapped done) must not push done_at later.
+    team = example_team()
+    team.workflow.states["state-released"] = "done"
+    iss = [issue("I9", created="2026-11-02", state_id="state-released")]
+    evs = [
+        ev(1, "I9", "2026-11-03T09:00:00Z", "state", "state-todo", "state-in-progress"),
+        ev(2, "I9", "2026-11-05T12:00:00Z", "state", "state-in-progress", "state-done"),
+        ev(3, "I9", "2026-11-09T09:00:00Z", "state", "state-done", "state-released"),
+    ]
+    tl = build_timelines(iss, evs, team)["I9"]
+    assert tl.done_at == dt("2026-11-05T12:00:00Z")
+    assert [c for _, c in tl.categories] == ["todo", "active", "done"]
+    assert tl.active_seconds == 2 * 86400 + 3 * 3600
+
+
+def test_same_category_moves_merge_keeping_first_timestamp():
+    # In Progress -> In Progress-like state (both active) keeps one active entry.
+    team = example_team()
+    team.workflow.states["state-doing"] = "active"
+    iss = [issue("I8", created="2026-11-02", state_id="state-doing")]
+    evs = [
+        ev(1, "I8", "2026-11-03T09:00:00Z", "state", "state-todo", "state-in-progress"),
+        ev(2, "I8", "2026-11-04T09:00:00Z", "state", "state-in-progress", "state-doing"),
+    ]
+    tl = build_timelines(iss, evs, team, now=dt("2026-11-06T09:00:00Z"))["I8"]
+    assert tl.categories == [(dt("2026-11-02T00:00:00Z"), "todo"), (dt("2026-11-03T09:00:00Z"), "active")]
+
+
 def test_canceled_not_done():
     tl = build_timelines(*canceled_case(), example_team())["I2"]
     assert tl.done_at is None and tl.canceled

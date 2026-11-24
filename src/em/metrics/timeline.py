@@ -87,7 +87,21 @@ def _series(created: datetime, initial, changes: list[tuple[datetime, object]]) 
     return out
 
 
+def _merge_runs(series: list[tuple[datetime, Category]]) -> list[tuple[datetime, Category]]:
+    """Collapse consecutive entries of the same category, keeping the first timestamp
+    (e.g. Done -> Released, both done, stays done since the first entry)."""
+    out: list[tuple[datetime, Category]] = []
+    for at, cat in series:
+        if not out or out[-1][1] != cat:
+            out.append((at, cat))
+    return out
+
+
 def _category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:
+    return _merge_runs(_raw_category_series(issue, evs, team))
+
+
+def _raw_category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:
     if evs:
         initial = _category(team, str(evs[0].from_value)) if evs[0].from_value is not None \
             else _category(team, issue.state_id)
