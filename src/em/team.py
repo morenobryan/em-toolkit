@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, timedelta
+from statistics import median
 from zoneinfo import ZoneInfo
 
 from em.config import Person, ProcessChange, Ramp, TeamConfig
@@ -64,3 +66,66 @@ def composition_proposals(
                 proposed=True,
             ))
     return out
+
+
+def _month_index(d: date) -> int:
+    return d.year * 12 + d.month - 1
+
+
+def _add_months(d: date, months: int) -> date:
+    idx = _month_index(d) + months
+    year, month = divmod(idx, 12)
+    nxt = date(year + (month + 1) // 12, (month + 1) % 12 + 1, 1)
+    last_day = (nxt - timedelta(days=1)).day
+    return date(year, month + 1, min(d.day, last_day))
+
+
+def fit_ramp_curve(
+    team: TeamConfig,
+    completions: list[tuple[str, date]],
+    months: int = 6,
+    min_joiners: int = 4,
+) -> list[float] | None:
+    """Fit a ramp curve from joiners' monthly completions relative to established members.
+
+    `completions` are (person_id, local completion date). Returns None with fewer than
+    `min_joiners` qualifying joiners."""
+    if not completions:
+        return None
+    first = min(d for _, d in completions)
+    last = max(d for _, d in completions)
+    joiners = [
+        p for p in team.people
+        if not p.internal_transfer and p.team_start > first
+        and _add_months(p.team_start, months) <= last
+    ]
+    if len(joiners) < min_joiners:
+        return None
+
+    per_month: dict[tuple[str, int], int] = Counter(
+        (pid, _month_index(d)) for pid, d in completions
+    )
+
+    def established(month: int):
+        return [
+            p for p in team.people
+            if _month_index(p.team_start) <= month - months
+            and (p.team_end is None or _month_index(p.team_end) > month)
+        ]
+
+    curve: list[float] = []
+    for m in range(months):
+        ratios: list[float] = []
+        for j in joiners:
+            month = _month_index(j.team_start) + m
+            est = established(month)
+            if not est:
+                continue
+            base = median(per_month.get((e.id, month), 0) for e in est)
+            if base == 0:
+                continue
+            ratios.append(per_month.get((j.id, month), 0) / base)
+        if not ratios:
+            return None
+        curve.append(min(median(ratios), 1.0))
+    return curve
