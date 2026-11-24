@@ -12,7 +12,7 @@ from em.config import TeamConfig
 from em.model import (
     Cycle, Issue, IssueEvent, Label, LinearUser, Project, Relation, State, TeamSettings,
 )
-from em.sources import SourceError, SyncResult
+from em.sources import SourceError, SyncResult, backfill_since
 from em.store.jsonl import JsonlStore
 
 BACKOFF = (1, 2, 4, 8, 16)
@@ -187,12 +187,7 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
     if old:
         since = old
     else:
-        m = now.year * 12 + (now.month - 1) - team.backfill_months
-        y, mo = divmod(m, 12)
-        # clamp day for shorter months
-        first_next = date(y + (mo + 1) // 12, (mo + 1) % 12 + 1, 1)
-        last_day = (first_next - timedelta(days=1)).day
-        since = _iso(now.replace(year=y, month=mo + 1, day=min(now.day, last_day)))
+        since = backfill_since(now, team.backfill_months)
     try:
         issues: list[Issue] = []
         events: list[IssueEvent] = []

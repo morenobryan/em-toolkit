@@ -1,0 +1,14 @@
+{
+ "workflow_runs": [
+  {
+   "id": 7002,
+   "head_sha": "sha-b",
+   "updated_at": "2026-11-11T10:05:00Z"
+  },
+  {
+   "id": 7001,
+   "head_sha": "sha-a",
+   "updated_at": "2026-11-05T10:04:00Z"
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+[
+ {
+  "filename": "src/widget.py",
+  "additions": 30,
+  "deletions": 2
+ },
+ {
+  "filename": "tests/test_widget.py",
+  "additions": 10,
+  "deletions": 0
+ }
+]
