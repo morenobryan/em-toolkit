@@ -17,7 +17,7 @@ workflow:
     state-backlog: backlog
     state-todo: todo
     state-in-progress: active
-    state-in-review: active
+    state-in-review: waiting
     state-done: done
     state-canceled: canceled
   names:

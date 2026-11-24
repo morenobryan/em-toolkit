@@ -48,7 +48,8 @@ def test_save_team_round_trip_is_stable(tmp_path):
 def test_catalogue_params_defaults():
     c = load_catalogue(Path("config/metrics.yaml"))
     assert c.params.seed == 20261124 and c.params.mc_trials == 10000
-    assert c.params.composition_threshold == 0.20 and c.metrics == []
+    assert c.params.composition_threshold == 0.20
+    assert "flow.cycle_time" in [m.id for m in c.metrics]
     with pytest.raises(KeyError):
         c.get("nope")
 

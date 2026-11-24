@@ -10,4 +10,19 @@ params:
   composition_threshold: 0.20
   backfill_months: 12
   seed: 20261124
-metrics: []
+metrics:
+  - id: flow.cycle_time
+    area: flow
+    definition: >-
+      Time from an item's first move into an active or waiting state to its final
+      completion, for items whose final completion falls in the week.
+    formula: >-
+      For each item with final done_at in the week: (done_at - first_active_at) in days.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = item count.
+    sources: [linear]
+    unit: days
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: true
