@@ -26,22 +26,49 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
       labels { nodes { name } }
       relations { nodes { type relatedIssue { id } } }
       attachments { nodes { url sourceType } }
-      history(first: 100) { nodes { id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId fromAssigneeId toAssigneeId } }
+      history(first: 100) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
     }
     pageInfo { hasNextPage endCursor }
   }
 }
 """
 
+HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
+                  "fromAssigneeId toAssigneeId")
+ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS}
+
+HISTORY_QUERY = """
+query History($id: String!, $cursor: String) {
+  issue(id: $id) {
+    history(first: 100, after: $cursor) { nodes { %s } pageInfo { hasNextPage endCursor } }
+  }
+}
+""" % HISTORY_FIELDS
+
+PAGE = 250
+# Team sub-connections and their node fields; each is paginated (final finding 4).
+TEAM_CONNECTIONS = {
+    "states": "id name type",
+    "labels": "id name",
+    "members": "id name email",
+    "cycles": "id number startsAt endsAt",
+    "projects": "id name state targetDate",
+}
+
 SETTINGS_QUERY = """
 query Settings($teamId: String!) {
   team(id: $teamId) {
     id issueEstimationType cyclesEnabled cycleDuration
-    states { nodes { id name type } }
-    labels { nodes { id name } }
-    members { nodes { id name email } }
-    cycles { nodes { id number startsAt endsAt } }
-    projects { nodes { id name state targetDate } }
+%s
+  }
+}
+""" % "\n".join(f"    {name}(first: {PAGE}) {{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }}"
+                for name, fields in TEAM_CONNECTIONS.items())
+
+TEAM_CONNECTION_QUERY = """
+query TeamConnection($teamId: String!, $cursor: String) {
+  team(id: $teamId) {
+    %s(first: %d, after: $cursor) { nodes { %s } pageInfo { hasNextPage endCursor } }
   }
 }
 """
@@ -134,11 +161,31 @@ def _parse_settings(team: dict):
     return ts, states, labels, users
 
 
+def _next_cursor(conn: dict) -> str | None:
+    info = conn.get("pageInfo") or {}
+    return info.get("endCursor") if info.get("hasNextPage") else None
+
+
 def _fetch_team(client: LinearClient, team_id: str) -> dict:
+    """The team with every sub-connection fully paginated (nodes merged into one list)."""
     data = client.query(SETTINGS_QUERY, {"teamId": team_id})
     if not data.get("team"):
         raise SourceError(f"Linear team not found: {team_id}")
-    return data["team"]
+    team = data["team"]
+    for name, fields in TEAM_CONNECTIONS.items():
+        conn = team[name]
+        nodes = list(conn["nodes"])
+        cursor = _next_cursor(conn)
+        while cursor:
+            page = client.query(TEAM_CONNECTION_QUERY % (name, PAGE, fields),
+                                {"teamId": team_id, "cursor": cursor})
+            if not page.get("team"):
+                raise SourceError(f"Linear team not found: {team_id}")
+            conn = page["team"][name]
+            nodes += conn["nodes"]
+            cursor = _next_cursor(conn)
+        team[name] = {"nodes": nodes}
+    return team
 
 
 def fetch_settings(client: LinearClient, team_id: str):
@@ -181,6 +228,20 @@ def _issue(n: dict) -> Issue:
     )
 
 
+def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
+    """An issue's full history: the inline first page plus follow-up pages (final finding 9)."""
+    nodes = list(conn["nodes"])
+    cursor = _next_cursor(conn)
+    while cursor:
+        data = client.query(HISTORY_QUERY, {"id": issue_id, "cursor": cursor})
+        if not data.get("issue"):
+            raise SourceError(f"Linear issue not found: {issue_id}")
+        conn = data["issue"]["history"]
+        nodes += conn["nodes"]
+        cursor = _next_cursor(conn)
+    return nodes
+
+
 def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[Issue], list[IssueEvent]]:
     """All issues updated after `since` (with their history events); errors propagate."""
     issues: list[Issue] = []
@@ -191,7 +252,7 @@ def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[I
         conn = data["issues"]
         for n in conn["nodes"]:
             issues.append(_issue(n))
-            events.extend(_events(n["id"], n["history"]["nodes"]))
+            events.extend(_events(n["id"], _history(client, n["id"], n["history"])))
         if not conn["pageInfo"]["hasNextPage"]:
             break
         after = conn["pageInfo"]["endCursor"]

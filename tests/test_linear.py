@@ -151,6 +151,78 @@ def test_ratelimited_code_retried_at_any_status(status):
     assert sleeps == [1]
 
 
+def _cycle_node(n):
+    return {"id": f"cyc-{n}", "number": n, "startsAt": "2026-01-05T00:00:00.000Z",
+            "endsAt": "2026-01-19T00:00:00.000Z"}
+
+
+EMPTY_ISSUES = {"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+
+
+@respx.mock
+def test_team_sub_connections_paginated(tmp_path):
+    # final finding 4: 60 cycles over two pages; the second page is fetched by cursor.
+    settings = load("settings.json")
+    settings["data"]["team"]["cycles"] = {
+        "nodes": [_cycle_node(n) for n in range(1, 51)],
+        "pageInfo": {"hasNextPage": True, "endCursor": "cyc-cur-50"}}
+    page2 = {"data": {"team": {"cycles": {
+        "nodes": [_cycle_node(n) for n in range(51, 61)],
+        "pageInfo": {"hasNextPage": False, "endCursor": "cyc-cur-60"}}}}}
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        q, v = body["query"], body["variables"]
+        if "issues(" in q:
+            return httpx.Response(200, json=EMPTY_ISSUES)
+        if v.get("cursor") == "cyc-cur-50":
+            seen.append(q)
+            return httpx.Response(200, json=page2)
+        return httpx.Response(200, json=settings)
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    assert r.ok and r.records["cycles"] == 60
+    assert len(JsonlStore(tmp_path).load(Cycle)) == 60
+    assert len(seen) == 1 and "cycles(" in seen[0]
+
+
+def _hist(i):
+    return {"id": f"hx{i}", "createdAt": f"2026-11-0{i}T10:00:00.000Z", "fromStateId": "st-todo",
+            "toStateId": "st-prog", "fromEstimate": None, "toEstimate": None, "fromCycleId": None,
+            "toCycleId": None, "fromAssigneeId": None, "toAssigneeId": None}
+
+
+@respx.mock
+def test_issue_history_paginated(tmp_path):
+    # final finding 9: an issue with more history than one page gets follow-up queries.
+    page = load("issues_page1.json")
+    node = page["data"]["issues"]["nodes"][0]
+    node["history"] = {"nodes": [_hist(1)], "pageInfo": {"hasNextPage": True, "endCursor": "hc-1"}}
+    page["data"]["issues"]["nodes"] = [node]
+    page["data"]["issues"]["pageInfo"] = {"hasNextPage": False, "endCursor": None}
+    more = {"data": {"issue": {"history": {"nodes": [_hist(2)],
+                                           "pageInfo": {"hasNextPage": False, "endCursor": "hc-2"}}}}}
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        q, v = body["query"], body["variables"]
+        if "issues(" in q:
+            return httpx.Response(200, json=page)
+        if "issue(id" in q:
+            asked.append(v)
+            return httpx.Response(200, json=more)
+        return httpx.Response(200, json=load("settings.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    ids = {e.id for e in JsonlStore(tmp_path).load(IssueEvent)}
+    assert r.ok and {"hx1:state", "hx2:state"} <= ids
+    assert asked == [{"id": node["id"], "cursor": "hc-1"}]
+
+
 @pytest.mark.parametrize("status", [400, 500])
 @respx.mock
 def test_other_http_errors_raise(status):
