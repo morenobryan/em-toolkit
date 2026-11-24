@@ -59,6 +59,24 @@ def test_cli_query_describe_and_list(tmp_path):
     assert "flow.throughput" in human.stdout
 
 
+def test_cli_query_exposes_cross_team_safe_and_area(tmp_path):
+    # final finding 10: skills must be able to tell which metrics may be compared across teams.
+    config, data = setup(tmp_path, with_data=False)
+    d = json.loads(runner.invoke(app, args(config, data, "query", "dora.deploy_frequency", "--describe", "--json")).stdout)
+    assert d["cross_team_safe"] is True and d["area"] == "dora"
+    lst = {m["id"]: m for m in json.loads(runner.invoke(app, args(config, data, "query", "--list", "--json")).stdout)}
+    assert all(isinstance(m["cross_team_safe"], bool) and m["area"] for m in lst.values())
+    assert lst["dora.deploy_frequency"]["cross_team_safe"] is True
+    assert any(not m["cross_team_safe"] for m in lst.values())
+
+
+def test_metrics_skill_names_cross_team_safe_and_insufficient_data_reading():
+    # final findings 10, 11
+    t = (Path(__file__).resolve().parent.parent / "skills/em-metrics/SKILL.md").read_text()
+    assert "cross_team_safe" in t
+    assert "value is real" in t and "control limits" in t
+
+
 def test_cli_baseline_reset_appends_process_change(tmp_path):
     config, data = setup(tmp_path, with_data=False)
     r = runner.invoke(app, args(config, data, "baseline", "reset", "--metric", "all", "--from", "2027-02-01",

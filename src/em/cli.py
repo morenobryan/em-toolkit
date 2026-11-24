@@ -203,7 +203,8 @@ def query(
     """Query computed metric rows, or describe/list catalogue metrics."""
     catalogue = load_catalogue(config / "metrics.yaml")
     if list_:
-        items = [{"id": m.id, "area": m.area, "unit": m.unit, "period_kind": m.period_kind}
+        items = [{"id": m.id, "area": m.area, "unit": m.unit, "period_kind": m.period_kind,
+                  "cross_team_safe": m.cross_team_safe}
                  for m in catalogue.metrics]
         _emit(items, json_out, lambda xs: [typer.echo(f"{x['id']:40s} {x['unit']:10s} {x['period_kind']}")
                                            for x in xs])

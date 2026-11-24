@@ -16,7 +16,9 @@ Goal: answer metric questions strictly from what `em` computed, with enough cont
 ## Statuses and flags
 
 - `low_n`: too few observations to trust; show the value only with that caveat.
-- `insufficient_data`: not enough history (or the period has not ended); there is no value to give.
+- `insufficient_data`: read it together with `value`.
+  - `value` is null: there is no value (e.g. a cycle that has not ended yet). Say it is not available.
+  - `value` is present: the value is real, but the series has too few points for control limits yet. Quote the value; do not describe it as in or out of control.
 - `not_configured`: a config section is still `needs_review`; no value exists. Suggest em-setup.
 - `provisional`: computed, but treat as tentative.
 - `extras.open_period`: the current, incomplete period. Do not read it as a drop or a trend point.
@@ -25,6 +27,6 @@ Goal: answer metric questions strictly from what `em` computed, with enough cont
 ## Hard rules
 
 - Never compute, round differently, average, or extrapolate numbers. If `em` did not produce it, say it is not available.
-- Never compare raw points across teams; each team's scale differs. Only cross-team-safe values may be set side by side.
+- Never compare raw points across teams; each team's scale differs. Only metrics whose `cross_team_safe` field is `true` (shown by `uv run em query --list --json` and `uv run em query <metric> --describe --json`) may be set side by side across teams; for any other metric, compare a team only with its own history.
 - Never rank people. Individual-level data is private to the user: do not output per-person data unless the user explicitly asks, and never suggest sharing it.
 - Do not turn a signal into a verdict; describe what the data shows and its limits.

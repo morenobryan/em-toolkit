@@ -36,7 +36,7 @@ def rows(db_path: Path, metric_id: str | None, team: str | None, last: int) -> l
 def describe(catalogue: Catalogue, metric_id: str) -> dict:
     m = catalogue.get(metric_id)
     return {
-        "id": m.id, "definition": m.definition, "formula": m.formula, "unit": m.unit,
+        "id": m.id, "area": m.area, "cross_team_safe": m.cross_team_safe, "definition": m.definition, "formula": m.formula, "unit": m.unit,
         "min_n": m.min_n, "method_version": m.method_version, "requires": list(m.requires),
         "sources": list(m.sources), "period_kind": m.period_kind,
     }
