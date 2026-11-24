@@ -1,0 +1,193 @@
+"""Normalized records shared by sources, stores and metrics."""
+
+from __future__ import annotations
+
+from datetime import date, timezone
+from typing import Annotated, ClassVar, Literal
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel
+
+
+def _to_utc(v):
+    return v.astimezone(timezone.utc)
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
+
+
+class Record(BaseModel):
+    """Base for stored records. Subclasses set SOURCE, ENTITY and PARTITION_FIELD."""
+
+    SOURCE: ClassVar[str]
+    ENTITY: ClassVar[str]
+    PARTITION_FIELD: ClassVar[str | None] = None  # None => "static"
+
+    def partition(self) -> str:
+        if self.PARTITION_FIELD is None:
+            return "static"
+        return getattr(self, self.PARTITION_FIELD).strftime("%Y-%m")
+
+
+class Relation(BaseModel):
+    type: str
+    issue_id: str
+
+
+class Issue(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "issues"
+    PARTITION_FIELD: ClassVar[str | None] = "created_at"
+
+    id: str
+    key: str
+    team_id: str
+    title: str
+    project_id: str | None = None
+    cycle_id: str | None = None
+    estimate: float | None = None
+    priority: int | None = None
+    labels: list[str] = []
+    assignee_id: str | None = None
+    creator_id: str | None = None
+    parent_id: str | None = None
+    state_id: str
+    created_at: UtcDatetime
+    started_at: UtcDatetime | None = None
+    completed_at: UtcDatetime | None = None
+    canceled_at: UtcDatetime | None = None
+    updated_at: UtcDatetime
+    relations: list[Relation] = []
+    pr_urls: list[str] = []
+
+
+class IssueEvent(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "issue_events"
+    PARTITION_FIELD: ClassVar[str | None] = "at"
+
+    id: str
+    issue_id: str
+    at: UtcDatetime
+    kind: Literal["state", "estimate", "cycle", "assignee"]
+    from_value: str | float | None = None
+    to_value: str | float | None = None
+
+
+class Cycle(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "cycles"
+    PARTITION_FIELD: ClassVar[str | None] = "starts_at"
+
+    id: str
+    team_id: str
+    number: int
+    starts_at: UtcDatetime
+    ends_at: UtcDatetime
+
+
+class Project(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "projects"
+
+    id: str
+    name: str
+    status: str
+    target_date: date | None = None
+
+
+class State(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "states"
+
+    id: str
+    team_id: str
+    name: str
+    type: str
+
+
+class Label(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "labels"
+
+    id: str
+    name: str
+    team_id: str | None = None
+
+
+class TeamSettings(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "team_settings"
+
+    id: str  # team id
+    estimation_type: str
+    cycles_enabled: bool
+    cycle_duration_weeks: int | None = None
+
+
+class LinearUser(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "linear_users"
+
+    id: str
+    name: str
+    email: str | None = None
+
+
+class PullRequest(Record):
+    SOURCE: ClassVar[str] = "github"
+    ENTITY: ClassVar[str] = "pull_requests"
+    PARTITION_FIELD: ClassVar[str | None] = "created_at"
+
+    id: str  # "owner/repo#n"
+    repo: str
+    number: int
+    author: str
+    title: str
+    body: str
+    head_ref: str
+    labels: list[str] = []
+    created_at: UtcDatetime
+    merged_at: UtcDatetime | None = None
+    merge_commit_sha: str | None = None
+    first_commit_at: UtcDatetime | None = None
+    additions: int
+    deletions: int
+    linear_keys: list[str] = []
+    reverts_shas: list[str] = []
+    reverts_pr: int | None = None
+    updated_at: UtcDatetime
+    files: list[str] = []  # Ruling R1: paths of files changed
+
+
+class PrReview(Record):
+    SOURCE: ClassVar[str] = "github"
+    ENTITY: ClassVar[str] = "pr_reviews"
+    PARTITION_FIELD: ClassVar[str | None] = "submitted_at"
+
+    id: str
+    pr_id: str
+    author: str
+    state: str
+    submitted_at: UtcDatetime
+
+
+class Deploy(Record):
+    SOURCE: ClassVar[str] = "github"
+    ENTITY: ClassVar[str] = "deploys"
+    PARTITION_FIELD: ClassVar[str | None] = "at"
+
+    id: str
+    repo: str
+    sha: str
+    at: UtcDatetime
+    environment: str
+    source: str
+    status: str
+    commit_shas: list[str] = []
+    baseline: bool = False
+
+
+ALL_RECORDS: list[type[Record]] = [
+    Issue, IssueEvent, Cycle, Project, State, Label, TeamSettings, LinearUser,
+    PullRequest, PrReview, Deploy,
+]
