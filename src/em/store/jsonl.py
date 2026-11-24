@@ -33,7 +33,7 @@ class JsonlStore:
         if not path.exists():
             return {}
         out: dict[str, str] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 out[json.loads(line)["id"]] = line
         return out
@@ -61,7 +61,7 @@ class JsonlStore:
             return []
         out: list[R] = []
         for path in sorted(d.glob("*.jsonl")):
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in path.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
                     out.append(model_cls.model_validate_json(line))
         return out

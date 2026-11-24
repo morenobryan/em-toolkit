@@ -71,3 +71,15 @@ def test_sqlite_tables_and_metric_rows(tmp_path):
     assert rebuild(s, db) == counts
     row = sqlite3.connect(db).execute("select labels from issues").fetchone()
     assert json.loads(row[0]) == ["x"]
+
+
+def test_unicode_line_separators_roundtrip(tmp_path):
+    title = "a b c\u0085d"
+    s = JsonlStore(tmp_path); recs = [issue("a", title=title)]
+    assert s.upsert(recs) == 1
+    assert [i.title for i in s.load(Issue)] == [title]
+    assert s.upsert(recs) == 0
+    snap = tmp_path/"snapshots/metrics"; snap.mkdir(parents=True)
+    (snap/"m.jsonl").write_text(json.dumps({"metric_id": "m", "note": title}, ensure_ascii=False) + "\n", encoding="utf-8")
+    counts = rebuild(s, tmp_path/"c.sqlite")
+    assert counts["issues"] == 1 and counts["metric_rows"] == 1

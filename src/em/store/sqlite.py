@@ -44,7 +44,7 @@ def rebuild(store: JsonlStore, db_path: Path) -> dict[str, int]:
         snap = store.root / "snapshots" / "metrics"
         if snap.exists():
             for path in sorted(snap.glob("*.jsonl")):
-                for line in path.read_text(encoding="utf-8").splitlines():
+                for line in path.read_text(encoding="utf-8").split("\n"):
                     if line.strip():
                         obj = json.loads(line)
                         rows.append((obj.get("metric_id"), obj.get("team"), obj.get("period"), line))
