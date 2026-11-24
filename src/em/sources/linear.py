@@ -72,15 +72,20 @@ class LinearClient:
                 raise SourceError(f"Linear request failed: {e}") from e
             limited = resp.status_code == 429
             if not limited:
-                if resp.status_code >= 400:
-                    raise SourceError(f"Linear HTTP {resp.status_code}")
                 try:
                     body = resp.json()
-                except ValueError as e:
-                    raise SourceError("Linear returned invalid JSON") from e
+                except ValueError:
+                    body = None
+                if not isinstance(body, dict):
+                    if resp.status_code >= 400:
+                        raise SourceError(f"Linear HTTP {resp.status_code}")
+                    raise SourceError("Linear returned invalid JSON")
                 errors = body.get("errors") or []
+                # Linear may report throttling as HTTP 400 with a RATELIMITED code.
                 limited = any((e.get("extensions") or {}).get("code") == "RATELIMITED" for e in errors)
                 if not limited:
+                    if resp.status_code >= 400:
+                        raise SourceError(f"Linear HTTP {resp.status_code}")
                     if errors:
                         raise SourceError(f"Linear GraphQL error: {errors[0].get('message', errors[0])}")
                     return body.get("data") or {}

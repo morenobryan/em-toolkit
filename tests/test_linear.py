@@ -132,3 +132,28 @@ def test_fetch_settings():
     assert [s.type for s in states] == ["unstarted", "started", "completed"]
     assert {u.name for u in users} == {"Alex Example", "Blake Sample"}
     assert labels[0].team_id == "team-example-0001"
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@respx.mock
+def test_ratelimited_code_retried_at_any_status(status):
+    calls = {"n": 0}
+
+    def h(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(status, json={"errors": [{"extensions": {"code": "RATELIMITED"}}]})
+        return httpx.Response(200, json={"data": {"ok": 1}})
+
+    respx.post(URL).mock(side_effect=h)
+    sleeps = []
+    assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
+    assert sleeps == [1]
+
+
+@pytest.mark.parametrize("status", [400, 500])
+@respx.mock
+def test_other_http_errors_raise(status):
+    respx.post(URL).mock(return_value=httpx.Response(status, json={"errors": [{"message": "bad"}]}))
+    with pytest.raises(SourceError):
+        client().query("q", {})
