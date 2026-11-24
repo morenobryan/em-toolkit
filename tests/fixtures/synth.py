@@ -210,6 +210,10 @@ Targets (hand-computed from the table)
   first-commit -> deploy lead times 40, 30, 20 h -> median 30.0 h, n = 3; dep-8/9/10 ship
   only direct commits. #48 (W47) 'Revert "EXA-181 ..."' with body "This reverts commit
   <#46 merge sha>." -> one revert failure, attributed to dep-7 -> W46 CFR 1/4.
+  Ruling R6: those W46 numbers hold under `synth_ctx(attribution="whole_repo")`. Under the
+  default linked_linear_team mode a deploy counts only if it ships a team PR, so dep-1
+  (baseline), dep-5 (#40, no ticket) and dep-8/9/10 are not team deploys: W46 deploy
+  frequency 1 (dep-7), CFR 1/1; W44 has no team deploy.
 - Incident EXA-169 (labels incident, Bug; created Tue W43 08:00Z, done Wed W43) has a
   "related" relation to EXA-164 (it is unplanned: scope added to cycle-11), whose PR #38 shipped in dep-3 (W42) -> one causal
   incident failure attributed to dep-3. `synth_ctx(extra_incident_unlinked=True)` adds
@@ -687,10 +691,16 @@ def synth_weeks() -> list[Period]:
 
 def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_prs=(),
               bot_review_on: int | None = None, extra_incident_unlinked: bool = False,
-              extra_scope_removed: bool = False, now=None) -> ComputeContext:
+              extra_scope_removed: bool = False, now=None,
+              attribution: str | None = None) -> ComputeContext:
+    """`attribution` overrides the repo attribution mode (e.g. "whole_repo", under which
+    dep-8/9/10 count as team deploys: W46 has 4 non-baseline deploys, CFR 1/4)."""
     d = synth_team()
     team = d.config
     team.cycles.enabled = cycles_enabled
+    if attribution is not None:
+        for repo in team.repos:
+            repo.attribution = attribution
     issues, events = list(d.issues), list(d.events)
     if extra_incident_unlinked:
         inc, evs = _unlinked_incident()

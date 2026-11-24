@@ -365,3 +365,94 @@ metrics:
     method_version: 1
     requires: [repos]
     cross_team_safe: false
+  - id: dora.deploy_frequency
+    area: dora
+    definition: >-
+      Non-baseline production deploys of the team's repos in the week. A deploy counts for the
+      team only if it ships at least one team PR, unless the repo is attributed whole_repo.
+    formula: >-
+      Count of non-baseline team deploys with deploy time in the week. Weeks before the first
+      deploy in the data are not emitted.
+    sources: [github]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.lead_time
+    area: dora
+    definition: >-
+      Lead time for changes: time from a PR's first commit to the first non-baseline team deploy
+      that ships its merge commit, for PRs shipped by deploys in the week.
+    formula: >-
+      For each team PR shipped by a deploy in the week: (deploy at - first_commit_at) in hours.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = shipped PRs with a first commit.
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.change_failure_rate
+    area: dora
+    definition: >-
+      Share of the week's non-baseline team deploys that caused a failure, attributed causally only:
+      a revert of something the deploy shipped, a hotfix linked to an issue whose PR it shipped, or an
+      incident linked (relation or PR link) to a change it shipped. Never by time window.
+    formula: >-
+      failed deploys / non-baseline team deploys in the week (by deploy week); extras.failed_deploys.
+      Null when there were no deploys.
+    sources: [github, linear]
+    unit: fraction
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.unattributed_failures
+    area: dora
+    definition: >-
+      Incidents detected in the week that have no causal link to a team deploy.
+    formula: >-
+      Count of incident issues created in the week with no relation or PR link to a shipped change;
+      extras.attribution_coverage = attributed incidents / all incidents created in the week (null when none).
+    sources: [github, linear]
+    unit: count
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.recovery_time
+    area: dora
+    definition: >-
+      Failed deployment recovery time: from detection of an attributed change failure to restoration,
+      for failures detected in the week.
+    formula: >-
+      Per attributed failure detected in the week: (restored_at - detected_at) in hours, where reverts and
+      hotfixes are detected at PR creation and restored when the fix deploys, and incidents run from
+      creation to completion. value = median; extras.p85; extras.unrestored = failures not yet restored
+      (excluded from the median).
+    sources: [github, linear]
+    unit: hours
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
+  - id: dora.rework_rate
+    area: dora
+    definition: >-
+      Share of the week's non-baseline team deploys that ship at least one revert or hotfix PR.
+    formula: >-
+      deploys shipping >=1 revert or hotfix PR / non-baseline team deploys in the week;
+      extras.rework_deploys. Null when there were no deploys.
+    sources: [github]
+    unit: fraction
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos, incidents]
+    cross_team_safe: true
