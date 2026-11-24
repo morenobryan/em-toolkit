@@ -53,8 +53,9 @@ def test_unconfigured_repo_excluded():
 
 def test_team_deploys_by_merge_sha_and_whole_repo():
     ctx = synth_ctx()
-    got = team_deploys(ctx)
-    assert got and len(got) < len(ctx.deploys) + 1
+    ids = {d.id.split(":")[-1] for d in team_deploys(ctx)}
+    assert {"dep-2", "dep-6", "dep-7"} <= ids
+    assert not ids & {"dep-1", "dep-8", "dep-9", "dep-10"}  # baseline / direct commits only
     set_repo(ctx, attribution="whole_repo")
     assert team_deploys(ctx) == ctx.deploys
     d = Deploy(id="d", repo="other/repo", sha="s", at=T, environment="production", source="x",
@@ -65,3 +66,15 @@ def test_team_deploys_by_merge_sha_and_whole_repo():
 
 def test_is_bot():
     assert is_bot("ci-bot[bot]") and not is_bot("ada")
+
+
+def test_author_login_case_insensitive():
+    ctx = synth_ctx(extra_prs=[pr(907, author="ADA-Synth")])
+    set_repo(ctx, attribution="author")
+    ctx.team.people[0].github = "Ada-SYNTH"
+    assert 907 in {p.number for p in team_prs(ctx)}
+
+
+def test_linear_key_case_insensitive():
+    ctx = synth_ctx(extra_prs=[pr(908, linear_keys=["exa-9"])])
+    assert 908 in {p.number for p in team_prs(ctx)}

@@ -29,3 +29,12 @@ def test_time_to_merge_and_size_w45():
     assert r["pr.time_to_merge"].n == 4 and r["pr.time_to_merge"].value > 0
     assert r["pr.size"].n == 4 and "p85" in r["pr.size"].extras
     assert r["pr.review_rounds"].n == 4
+
+
+def test_self_review_case_insensitive():
+    ctx = synth_ctx()
+    pr44 = next(p for p in ctx.prs if p.number == 44)
+    rev = next(r for r in ctx.reviews if r.pr_id == next(p for p in ctx.prs if p.number == 43).id)
+    ctx.reviews.append(rev.model_copy(update={"id": "self", "pr_id": pr44.id, "author": pr44.author.upper()}))
+    r = by_id(compute_pr(ctx), period="2026-W45")
+    assert r["pr.unreviewed_share"].value == pytest.approx(0.25)

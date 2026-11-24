@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from em.metrics.attribution import is_bot, team_prs
+from em.metrics.attribution import is_bot, same_login, team_prs
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import PullRequest
 from em.periods import Period
@@ -32,7 +32,7 @@ def compute_pr(ctx: ComputeContext) -> list[MetricRow]:
 
 
 def _human(p: PullRequest, reviews: dict) -> list:
-    return sorted((r for r in reviews.get(p.id, []) if r.author != p.author and not is_bot(r.author)),
+    return sorted((r for r in reviews.get(p.id, []) if not same_login(r.author, p.author) and not is_bot(r.author)),
                   key=lambda r: r.submitted_at)
 
 
