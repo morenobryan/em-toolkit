@@ -1,6 +1,6 @@
 # EM Toolkit — Project 1: Foundation (data, history, metric definitions)
 
-Status: draft for review · Date: 2026-11-24 · Owner: Bryan (Engineering Manager)
+Status: approved · Date: 2026-11-24 · Owner: Bryan (Engineering Manager)
 
 ## 1. Context and intent
 
@@ -188,8 +188,8 @@ edits becomes `source: confirmed`. Detected items:
   proposed from names, flagged for confirmation. Needed for flow efficiency.
 - **Work types** (Flow distribution: feature / defect / debt / risk): proposed from labels.
 - **Incidents and change failures:** which signal counts — Linear label (e.g. `incident`),
-  revert PRs, hotfix labels/branches, or several. Default: revert PRs + `incident`-labelled issues
-  linked to a deploy window.
+  revert PRs, hotfix labels/branches, or several. Default: revert PRs + `incident`-labelled issues,
+  attributed to deploys causally (§10).
 - **Production deploys:** per repo, which GitHub mechanism represents a production deploy.
 
 Any item it can't infer is written as `needs_review` and the metrics depending on it are
@@ -334,7 +334,7 @@ The CLI (`em`) is the single source of computation; skills only call it and expl
 3. **JSONL history on `claude/data` of the employer-org data repo, SQLite rebuilt per run** — avoids repo bloat; `claude/`
    prefix is required by cloud tasks.
 4. **12-month backfill**, configurable.
-5. **Defaults:** change-failure window 7 days; velocity rolling window 6 cycles; Monte Carlo
+5. **Defaults:** velocity rolling window 6 cycles; Monte Carlo
    window 12 weeks and 10,000 trials; XmR baseline 12–20 points; minimum 8 points for limits.
 6. Per-person data is **stored** but not turned into metrics until Project 5.
 7. **Interactive skills run locally**; config lives on `main`, data on `claude/data` (§7).
