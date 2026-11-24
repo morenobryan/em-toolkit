@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from em.config import Catalogue, CatalogueParams, ProcessChange, TeamConfig
+from em.metrics.attribution import team_prs
 from em.metrics.dora import compute_dora
 from em.metrics.engineers import compute_engineers
 from em.metrics.estimation import compute_estimation
@@ -20,7 +21,7 @@ from em.metrics.rows import ComputeContext, MetricRow
 from em.metrics.timeline import build_timelines
 from em.metrics.velocity import compute_velocity
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, State
-from em.periods import Period, cycle_periods, team_periods, weeks_between
+from em.periods import Period, cycle_periods, team_periods, week_id, week_period, weeks_between
 from em.stats.bands import Bands, band, load_bands
 from em.stats.xmr import xmr
 from em.store.jsonl import JsonlStore, dumps
@@ -47,9 +48,34 @@ class ComputeResult:
 # ------------------------------------------------------------------ context
 
 
-def _month_start(at: datetime, tz: str) -> datetime:
-    local = at.astimezone(ZoneInfo(tz))
-    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+SERIES_STATE = "series_start"
+ISSUE_AREAS = ("flow", "estimation", "velocity", "engineers", "forecast")
+
+
+def _observed_starts(ctx: ComputeContext) -> dict[str, str | None]:
+    """Ruling R7: first week (team tz) with a done issue / a merged team PR."""
+    tz = ctx.team.timezone
+    done = [t.done_at for t in ctx.timelines.values() if t.done_at is not None and not t.canceled]
+    merged = [p.merged_at for p in team_prs(ctx) if p.merged_at is not None]
+    issue_start = week_id(min(done), tz) if done else None
+    out: dict[str, str | None] = dict.fromkeys(ISSUE_AREAS, issue_start)
+    out["pr"] = week_id(min(merged), tz) if merged else None
+    return out
+
+
+def series_starts(store: JsonlStore, ctx: ComputeContext) -> dict[str, str | None]:
+    """Persisted per-area series starts, recording any area seen for the first time.
+    A persisted start never moves, even when a later sync reveals older activity."""
+    state = store.read_state(SERIES_STATE)
+    saved = dict(state.get(ctx.team.key, {}))
+    starts: dict[str, str | None] = {}
+    for area, observed in _observed_starts(ctx).items():
+        starts[area] = saved.get(area, observed)
+        if area not in saved and observed is not None:
+            saved[area] = observed
+    if saved != state.get(ctx.team.key, {}):
+        store.write_state(SERIES_STATE, {**state, ctx.team.key: saved})
+    return starts
 
 
 def build_context(
@@ -59,8 +85,11 @@ def build_context(
     now: datetime,
     data_as_of: dict[str, datetime],
 ) -> ComputeContext:
-    """Load the team's records and bucket them into weeks (team timezone, from the month of
-    the earliest record up to `now`) and cycles."""
+    """Load the team's records and bucket them into weeks (team timezone) and cycles.
+
+    Weekly series start per area (Ruling R7): starts are persisted in
+    `state/series_start.json` on first sight and reused. `weeks` runs from the earliest
+    area start (or first deploy week, DORA's own rule) up to `now`."""
     issues = [i for i in store.load(Issue) if i.team_id == team.linear_team_id]
     ids = {i.id for i in issues}
     events = [e for e in store.load(IssueEvent) if e.issue_id in ids]
@@ -71,22 +100,32 @@ def build_context(
     pr_ids = {p.id for p in prs}
     reviews = [r for r in store.load(PrReview) if r.pr_id in pr_ids]
     deploys = [d for d in store.load(Deploy) if d.repo.lower() in repos]
-
-    stamps = [i.created_at for i in issues] + [p.created_at for p in prs] + [d.at for d in deploys]
-    weeks = weeks_between(_month_start(min(stamps), team.timezone), now, team.timezone) if stamps else []
-    return ComputeContext(
+    ctx = ComputeContext(
         team=team, catalogue=catalogue, issues=issues, events=events, cycles=cycles,
         states=states, prs=prs, reviews=reviews, deploys=deploys,
         timelines=build_timelines(issues, events, team, now=now),
-        weeks=weeks,
+        weeks=[],
         cycle_periods=cycle_periods(cycles) if team.cycles.enabled else [],
         now=now, data_as_of=dict(data_as_of),
     )
+    ctx.series_start = series_starts(store, ctx)
+    firsts = [week_period(w, team.timezone).start for w in ctx.series_start.values() if w]
+    if deploys:
+        firsts.append(min(d.at for d in deploys))
+    ctx.weeks = weeks_between(min(firsts), now, team.timezone) if firsts else []
+    return ctx
 
 
 # ------------------------------------------------------------------ compute
 
-def compute_team(ctx: ComputeContext, bands: Bands | None = None) -> list[MetricRow]:
+def compute_team(
+    ctx: ComputeContext,
+    bands: Bands | None = None,
+    failed_sources: set[str] | frozenset[str] = frozenset(),
+    last_success: dict[str, datetime] | None = None,
+) -> list[MetricRow]:
+    """All rows for one team. Stale rows (see `filter_stale`) are dropped before XmR so
+    incomplete values never enter a baseline."""
     fns = [compute_flow, compute_estimation, compute_velocity, compute_pr,
            compute_dora, compute_engineers, compute_forecast_rows]
     known = {m.id for m in ctx.catalogue.metrics}
@@ -102,6 +141,7 @@ def compute_team(ctx: ComputeContext, bands: Bands | None = None) -> list[Metric
     missing = sorted({r.metric_id for r in rows} - known)
     if missing:
         raise ValueError(f"metrics missing from the catalogue: {', '.join(missing)}")
+    rows = filter_stale(rows, set(failed_sources), ctx.catalogue, last_success or {}, _period_ends(ctx))
     rows = annotate_xmr(rows, ctx.team.process_changes, ctx.catalogue.params, tz=ctx.team.timezone)
     return attach_bands(rows, bands or load_bands(DEFAULT_BANDS))
 
@@ -122,11 +162,11 @@ def annotate_xmr(
     tz: str = "UTC",
 ) -> list[MetricRow]:
     """Set XmR centre/limits/signals per (metric, segment, period kind) series, restarting
-    limits at each confirmed process change. Window rows (rolling summaries) are left as is."""
+    limits at each confirmed process change. Window rows are left as is (Ruling R8)."""
     zone = ZoneInfo(tz)
     groups: dict[tuple, list[int]] = defaultdict(list)
     for i, r in enumerate(rows):
-        if r.period_kind != "window":
+        if r.period_kind != "window":  # Ruling R8: rolling windows carry no limits/signals
             groups[(r.metric_id, r.segment, r.period_kind)].append(i)
     out = list(rows)
     for (metric_id, _, _), idxs in groups.items():
@@ -217,7 +257,10 @@ def write_snapshots(store: JsonlStore, rows: list[MetricRow]) -> int:
     parts: dict[str, dict[str, MetricRow]] = defaultdict(dict)
     for r in rows:
         month = r.period_start.astimezone(UTC).strftime("%Y-%m")
-        parts[f"{SNAPSHOT_DIR}/{month}.jsonl"][snapshot_id(r)] = r  # last write wins
+        part, sid = parts[f"{SNAPSHOT_DIR}/{month}.jsonl"], snapshot_id(r)
+        if sid in part:
+            raise ValueError(f"duplicate metric row key in one run: {r.key()}")
+        part[sid] = r
     changed = 0
     for rel in sorted(parts):
         current = store.read_partition(rel)
@@ -265,7 +308,6 @@ def compute_all(
     proposals: list[ProcessChange] = []
     for team in teams:
         ctx = build_context(store, team, catalogue, now, data_as_of)
-        team_rows = compute_team(ctx, bands)
-        rows += filter_stale(team_rows, failed_sources, catalogue, last_success, _period_ends(ctx))
+        rows += compute_team(ctx, bands, failed_sources, last_success)
         proposals += composition_proposals(team, _team_periods(ctx), catalogue.params.composition_threshold)
     return ComputeResult(rows_changed=write_snapshots(store, rows), proposals=proposals)

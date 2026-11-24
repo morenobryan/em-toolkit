@@ -245,3 +245,87 @@ def test_compute_all_returns_proposals_and_writes(tmp_path):
     assert res.proposals and all(p.proposed for p in res.proposals)
     assert min(p.date for p in res.proposals) >= date(2026, 8, 1)
     assert (tmp_path / "snapshots" / "metrics" / "2026-11.jsonl").exists()
+
+
+# ------------------------------------------------- R7 series start, stale, duplicates
+
+
+def done_issue(iid: str, created: datetime, started: datetime, done: datetime):
+    from em.model import Issue, IssueEvent
+
+    issue = Issue(id=iid, key=iid.upper(), team_id="team-exa", title="old", cycle_id=None,
+                  assignee_id="lin-ada", state_id="state-done", created_at=created,
+                  started_at=started, completed_at=done, updated_at=done)
+    evs = [IssueEvent(id=f"{iid}:h00:state", issue_id=iid, at=started, kind="state",
+                      from_value="state-todo", to_value="state-in-progress"),
+           IssueEvent(id=f"{iid}:h01:state", issue_id=iid, at=done, kind="state",
+                      from_value="state-in-progress", to_value="state-done")]
+    return [issue, *evs]
+
+
+def _at(week: int, day: int = 2) -> datetime:
+    return week_period(f"2026-W{week:02d}", TZ).start + timedelta(days=day, hours=12)
+
+
+AREA_OF = {"flow": "flow", "estimation": "estimation", "team": "engineers", "pr": "pr"}
+
+
+def test_no_rows_before_area_start_and_starts_persisted(tmp_path):
+    store = synth_store(tmp_path)
+    ctx = build_context(store, synth_team().config, cat(), NOW, AS_OF)
+    assert ctx.series_start["flow"] == "2026-W22" and ctx.series_start["pr"] == "2026-W22"
+    assert store.read_state("series_start") == {"EXA": dict(ctx.series_start)}
+    rows = compute_team(ctx)
+    for r in rows:
+        area = AREA_OF.get(r.metric_id.split(".")[0])
+        if area and r.period_kind in ("week", "window"):
+            assert r.period >= ctx.series_start[area], r
+
+
+def test_old_created_issue_moves_neither_start_nor_limits(tmp_path):
+    base_store = synth_store(tmp_path / "a")
+    old_store = synth_store(tmp_path / "b")
+    old_store.upsert(done_issue("exa-950", datetime(2019, 3, 1, tzinfo=UTC), _at(45), _at(45, 3)))
+    a = build_context(base_store, synth_team().config, cat(), NOW, AS_OF)
+    b = build_context(old_store, synth_team().config, cat(), NOW, AS_OF)
+    assert a.series_start == b.series_start and a.weeks == b.weeks
+
+    def lim(rows):
+        return {r.key(): (r.centre, r.upper, r.lower) for r in rows
+                if r.period_kind == "week" and r.metric_id.split(".")[0] in ("flow", "estimation", "team")}
+
+    assert lim(compute_team(a)) == lim(compute_team(b))
+
+
+def test_persisted_start_survives_older_done_issue(tmp_path):
+    store = synth_store(tmp_path)
+    compute_all(store, [synth_team().config], cat(), NOW, AS_OF, set(), AS_OF)
+    saved = store.read_state("series_start")
+    store.upsert(done_issue("exa-951", _at(10, 0), _at(10, 1), _at(10, 3)))  # synced later, older
+    compute_all(store, [synth_team().config], cat(), NOW, AS_OF, set(), AS_OF)
+    assert store.read_state("series_start") == saved
+    ctx = build_context(store, synth_team().config, cat(), NOW, AS_OF)
+    assert ctx.series_start["flow"] == "2026-W22"
+    assert not [r for r in compute_team(ctx) if r.metric_id.startswith("flow.") and r.period < "2026-W22"]
+
+
+def test_stale_rows_excluded_from_xmr(monkeypatch):
+    # 10 complete weeks around 11, then 10 weeks of incomplete (stale) huge values
+    monkeypatch.setattr("em.compute.compute_pr",
+                        lambda ctx: series_rows([10.0, 12.0] * 5 + [1000.0] * 10, metric_id="pr.size"))
+    ctx = synth_ctx()
+    cutoff = SERIES_START + timedelta(weeks=10)  # rows 0-9 end on or before it
+    full = [r for r in compute_team(ctx) if r.metric_id == "pr.size"]
+    stale = [r for r in compute_team(ctx, failed_sources={"github"}, last_success={"github": cutoff})
+             if r.metric_id == "pr.size"]
+    assert len(full) == 20 and len(stale) == 10
+    assert all(r.centre == pytest.approx(11.0) and not r.signals for r in stale)
+    assert full[0].centre == pytest.approx(505.5)  # what an unfiltered baseline would give
+
+
+def test_write_snapshots_rejects_duplicate_keys(tmp_path):
+    from em.store.jsonl import JsonlStore
+
+    r = row(0, 1.0)
+    with pytest.raises(ValueError, match="duplicate"):
+        write_snapshots(JsonlStore(tmp_path), [r, r.model_copy(update={"value": 2.0})])

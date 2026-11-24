@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -64,6 +64,16 @@ class ComputeContext:
     cycle_periods: list[Period]
     now: datetime
     data_as_of: dict[str, datetime]
+    # Ruling R7: stable per-area series start {area: week_id}; areas absent use all weeks.
+    # A None start means the area has no activity yet: no weekly rows.
+    series_start: dict[str, str | None] = field(default_factory=dict)
+
+    def area_weeks(self, area: str) -> list[Period]:
+        """`weeks` from the area's series start (Ruling R7) onwards."""
+        if area not in self.series_start:
+            return self.weeks
+        start = self.series_start[area]
+        return [] if start is None else [w for w in self.weeks if w.id >= start]
 
     def source_as_of(self, defn: MetricDef) -> datetime:
         """Freshness of a metric: the oldest sync time among the sources it reads."""

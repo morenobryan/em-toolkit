@@ -31,7 +31,7 @@ def _ratio(num: float, den: float) -> float | None:
 
 def compute_flow(ctx: ComputeContext) -> list[MetricRow]:
     rows: list[MetricRow] = []
-    for wk in ctx.weeks:
+    for wk in ctx.area_weeks("flow"):
         if wk.start > ctx.now:
             continue  # future week
         rows += _week_rows(ctx, wk)

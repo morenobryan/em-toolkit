@@ -18,7 +18,7 @@ def _ratio(num: float, den: float) -> float | None:
 def compute_estimation(ctx: ComputeContext) -> list[MetricRow]:
     rows: list[MetricRow] = []
     window_weeks = ctx.catalogue.params.estimation_window_weeks
-    for wk in ctx.weeks:
+    for wk in ctx.area_weeks("estimation"):
         if wk.start > ctx.now:
             continue  # future week
         rows += _week_rows(ctx, wk)
@@ -43,7 +43,7 @@ def _week_rows(ctx: ComputeContext, wk: Period) -> list[MetricRow]:
 
 def _window_rows(ctx: ComputeContext, wk: Period, weeks: int) -> list[MetricRow]:
     # Trailing window ending at this week's end, never reaching before the first computed week.
-    start = max(wk.end - timedelta(weeks=weeks), ctx.weeks[0].start)
+    start = max(wk.end - timedelta(weeks=weeks), ctx.area_weeks("estimation")[0].start)
     win = Period(kind="window", id=wk.id, start=start, end=wk.end)
     pairs = [(t.points, cycle_days(t)) for t in done_between(ctx, win.start, win.end)]
     pairs = [(p, c) for p, c in pairs if p is not None and c is not None]

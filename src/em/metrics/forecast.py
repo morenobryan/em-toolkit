@@ -13,7 +13,7 @@ Unit = Literal["items", "points"]
 
 
 def _closed_weeks(ctx: ComputeContext) -> list[Period]:
-    return [w for w in ctx.weeks if w.end <= ctx.now]  # R5: open weeks excluded
+    return [w for w in ctx.area_weeks("forecast") if w.end <= ctx.now]  # R5: open weeks excluded
 
 
 def weekly_series(ctx: ComputeContext, unit: Unit, weeks: list[Period] | None = None) -> list[float]:

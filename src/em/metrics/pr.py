@@ -23,7 +23,7 @@ def compute_pr(ctx: ComputeContext) -> list[MetricRow]:
         reviews[r.pr_id].append(r)
     merged = [p for p in team_prs(ctx) if p.merged_at is not None]
     rows: list[MetricRow] = []
-    for wk in ctx.weeks:
+    for wk in ctx.area_weeks("pr"):
         if wk.start > ctx.now:
             continue
         in_week = [p for p in merged if wk.start <= p.merged_at < wk.end]

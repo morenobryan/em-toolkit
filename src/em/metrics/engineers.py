@@ -9,7 +9,7 @@ from em.team import effective_engineers, local_dates
 
 def compute_engineers(ctx: ComputeContext) -> list[MetricRow]:
     rows: list[MetricRow] = []
-    for wk in ctx.weeks:
+    for wk in ctx.area_weeks("engineers"):
         if wk.start > ctx.now:
             continue  # future week
         start, end = local_dates(wk, ctx.team.timezone)
