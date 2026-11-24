@@ -76,3 +76,23 @@ class JsonlStore:
         path = self.root / "state" / f"{name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(dumps(data) + "\n", encoding="utf-8")
+
+    # ---------------------------------------------------------- derived snapshots
+
+    def read_partition(self, rel: str) -> dict[str, dict]:
+        """Records of one derived JSONL partition (path relative to the root), keyed by id."""
+        path = self.root / rel
+        if not path.exists():
+            return {}
+        out: dict[str, dict] = {}
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if line.strip():
+                obj = json.loads(line)
+                out[obj["id"]] = obj
+        return out
+
+    def write_partition(self, rel: str, records: dict[str, dict]) -> None:
+        """Write a derived partition deterministically: sorted by id, one record per line."""
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(dumps(records[k]) + "\n" for k in sorted(records)), encoding="utf-8")
