@@ -53,3 +53,17 @@ def test_composition_proposal_at_20_percent():
     assert len(out) == 1 and out[0].proposed and out[0].date == date(2026, 1, 12)
     assert out[0].note == "effective engineers 5.00 → 4.00"
     assert composition_proposals(t, [_week(1, 5), _week(2, 12)], 0.21) == []
+
+
+def test_composition_proposal_uses_local_dates_in_berlin():
+    from em.periods import week_period
+
+    t = team_with([
+        person(team_start=date(2025, 1, 1)),
+        person(team_start=date(2026, 11, 23)),  # joins Monday of W48
+    ])
+    assert t.timezone == "Europe/Berlin"
+    periods = [week_period("2026-W47", t.timezone), week_period("2026-W48", t.timezone)]
+    out = composition_proposals(t, periods, 0.20)
+    assert [c.date for c in out] == [date(2026, 11, 23)]
+    assert out[0].note.startswith("effective engineers 1.00 → 1.2")

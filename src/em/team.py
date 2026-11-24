@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 from em.config import Person, ProcessChange, Ramp, TeamConfig
 from em.periods import Period
@@ -42,16 +43,23 @@ def effective_engineers(team: TeamConfig, start: date, end: date) -> float:
     return total / n
 
 
+def local_dates(period: Period, tz: str) -> tuple[date, date]:
+    """Local calendar dates [start, end) of a tz-aware period in the given timezone."""
+    zone = ZoneInfo(tz)
+    return period.start.astimezone(zone).date(), period.end.astimezone(zone).date()
+
+
 def composition_proposals(
     team: TeamConfig, periods: list[Period], threshold: float
 ) -> list[ProcessChange]:
     out: list[ProcessChange] = []
-    effs = [effective_engineers(team, p.start.date(), p.end.date()) for p in periods]
+    bounds = [local_dates(p, team.timezone) for p in periods]
+    effs = [effective_engineers(team, s, e) for s, e in bounds]
     for i in range(1, len(periods)):
         prev, curr = effs[i - 1], effs[i]
         if prev > 0 and abs(curr - prev) / prev >= threshold:
             out.append(ProcessChange(
-                date=periods[i].start.date(),
+                date=bounds[i][0],
                 note=f"effective engineers {prev:.2f} → {curr:.2f}",
                 proposed=True,
             ))
