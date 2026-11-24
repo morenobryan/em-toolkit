@@ -32,6 +32,11 @@ one setup.
   deterministically in code, each with sample size and data coverage attached.
 - Apply statistical process control (XmR) so later projects can tell real change from noise.
 - Give Bryan skills to set up, run, and ask questions about the data in plain language.
+- **Portable across Claude Code and Codex** (confirmed by Bryan): skills use the shared `SKILL.md` format,
+  contain no agent-specific tool names, and only call the `em` CLI, which holds all logic. The repo
+  ships a Claude plugin manifest and a Codex plugin manifest over the same skill files (Codex reads
+  `.agents/skills`). Scheduled runs stay on Claude cloud tasks; Codex is for interactive use.
+  Connectors differ: Codex needs its own MCP server config for Linear/Notion/Slack etc.
 
 ## 3. Non-goals (for this project)
 
@@ -161,6 +166,13 @@ releases — chosen per repo in config), reverts (by commit message/PR title pat
 user ↔ email ↔ Slack ID. `em-setup` proposes matches (by email/name) and Bryan confirms.
 Unmatched identities are reported, not guessed.
 
+**Tenure and membership (decided):** each person also has `company_start`, `team_start`,
+optional `team_end`, and `allocation` (share of time on this team, default 1.0). Bryan enters
+these; `em-setup` pre-fills `team_start` with the person's first GitHub/Linear activity for the
+team, marked `source: detected` until he confirms. Membership is period-based, so history
+is computed against who was actually on the team at the time — people who left still count for
+the periods they were there.
+
 ## 9. Convention detection (`em-setup`)
 
 Reads the team's Linear settings and 12 months of history, then writes a config with every
@@ -273,8 +285,20 @@ Raw points are explicitly **excluded** from cross-team comparison.
   Recomputed when a process change is recorded or when Bryan asks — never silently on every run.
 - **Minimum data:** fewer than 8 points → no limits, status `insufficient_data`. Each metric's
   minimum `n` per period is in the catalogue; below it, the value is stored but flagged.
-- **Normalization:** per-engineer metrics divide by the number of active engineers in the period
-  (people in the identity map with any activity). PTO adjustment comes in Project 4 with Calendar.
+- **Normalization:** per-engineer metrics divide by **effective engineers** in the period:
+  the sum over team members of `allocation × ramp weight`, using period-based membership from
+  the identity map. PTO adjustment comes in Project 4 with Calendar.
+- **Ramp-up weighting (my call):** a new team member's weight rises linearly from 0.25 on
+  `team_start` to 1.0 at day 90 (both configurable), marked in output as an *assumed* curve. Once
+  the team has had at least 4 joiners with 6+ months of data, `em` can **fit the team's own ramp
+  curve** (median throughput by tenure month relative to established members) and Bryan can switch
+  to it; the method version records which curve was used. Someone moving from another team in the
+  company uses `team_start` with a shorter default ramp (30 days), since they already know the company.
+- **Composition changes:** when effective headcount changes by 20% or more within a cycle, `em`
+  proposes a process-change marker (Bryan confirms) so control limits aren't computed across two
+  different teams.
+- **Personal baselines** (used in Project 5) start only after a person's ramp period ends, so a
+  new joiner is never flagged against a baseline that includes their onboarding.
 - Output of the foundation per metric/period: `value, n, coverage, centre, upper, lower, signal, band`.
   Turning that into colours is Project 3.
 
@@ -317,6 +341,9 @@ The CLI (`em`) is the single source of computation; skills only call it and expl
 8. **Change failures attributed causally**, with unattributed incidents reported separately (§10).
 9. **DORA bands pinned to the 2024 report**, and rework rate added (§10).
 10. **Shared repos** handled by a per-repo attribution mode, default by linked Linear team (§10).
+11. **Ramp-up curve**: linear 0.25→1.0 over 90 days (30 for internal transfers) until the team's
+    own curve can be fitted (§11).
+12. **Composition-change threshold** of 20% for proposing a control-limit reset (§11).
 
 ## 15. Left to the builder
 
