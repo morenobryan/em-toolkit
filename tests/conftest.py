@@ -42,3 +42,6 @@ def example_team(cycles_enabled: bool = True):
     t = load_team(Path(__file__).parent.parent / "config" / "teams" / "example.yaml")
     t.cycles.enabled = cycles_enabled
     return t
+
+
+NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
