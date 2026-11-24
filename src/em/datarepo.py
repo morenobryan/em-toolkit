@@ -1,7 +1,7 @@
 """Data repository sync: the JSONL history lives on its own git branch (`claude/data`).
 
-Data commits are automated, so they are made with `commit.gpgsign=false` (passed with -c;
-no git config is changed). The SQLite cache is excluded locally via .git/info/exclude.
+Signing follows StorageConfig.sign_commits (Ruling R9): None respects the git config;
+False/True pass -c commit.gpgsign on commit-creating calls. The SQLite cache is excluded via .git/info/exclude.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from em.config import StorageConfig
 
-GIT = ["git", "-c", "commit.gpgsign=false"]
+GIT = ["git"]
 LOCAL_EXCLUDES = ("cache.sqlite",)
 
 
@@ -19,8 +19,12 @@ class DataRepoError(Exception):
     pass
 
 
-def _git(cwd: Path | None, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run([*GIT, *args], cwd=cwd, check=check, capture_output=True, text=True)
+def _sign_flags(sign: bool | None) -> list[str]:
+    return [] if sign is None else ["-c", f"commit.gpgsign={'true' if sign else 'false'}"]
+
+
+def _git(cwd: Path | None, *args: str, check: bool = True, sign: bool | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([*GIT, *_sign_flags(sign), *args], cwd=cwd, check=check, capture_output=True, text=True)
 
 
 def _remote_has_branch(path: Path, branch: str) -> bool:
@@ -42,7 +46,7 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
         local = _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
         if local.returncode == 0:
             _git(path, "checkout", branch)
-            _git(path, "pull", "--rebase", "origin", branch)
+            _git(path, "pull", "--rebase", "origin", branch, sign=storage.sign_commits)
         else:
             _git(path, "checkout", "-b", branch, "--track", f"origin/{branch}")
     elif _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
@@ -50,7 +54,7 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
     else:
         _git(path, "checkout", "--orphan", branch)
         _git(path, "rm", "-rf", "--ignore-unmatch", "--quiet", ".")
-        _git(path, "commit", "--allow-empty", "-m", "Initialize data branch")
+        _git(path, "commit", "--allow-empty", "-m", "Initialize data branch", sign=storage.sign_commits)
     return path
 
 
@@ -79,7 +83,7 @@ def push(storage: StorageConfig, message: str) -> bool:
         _git(path, "add", "-A")
         dirty = bool(_git(path, "status", "--porcelain").stdout.strip())
         if dirty:
-            _git(path, "commit", "-m", message)
+            _git(path, "commit", "-m", message, sign=storage.sign_commits)
         elif _remote_has_branch(path, branch):
             return False
     except subprocess.CalledProcessError as e:
@@ -88,8 +92,9 @@ def push(storage: StorageConfig, message: str) -> bool:
         _git(path, "push", "-u", "origin", branch)
     except subprocess.CalledProcessError:
         try:
-            _git(path, "pull", "--rebase", "origin", branch)
+            _git(path, "pull", "--rebase", "origin", branch, sign=storage.sign_commits)
             _git(path, "push", "-u", "origin", branch)
         except subprocess.CalledProcessError as e:
+            _git(path, "rebase", "--abort", check=False)  # never leave the repo mid-rebase
             raise _fail("push", e) from e
     return dirty

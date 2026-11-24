@@ -48,7 +48,7 @@ def clone(remote: Path, dest: Path) -> Path:
 
 
 def storage_at(path: Path) -> StorageConfig:
-    return StorageConfig(owner="o", repo="r", branch=BRANCH, local_path=path)
+    return StorageConfig(owner="o", repo="r", branch=BRANCH, local_path=path, sign_commits=False)
 
 
 def remote_files(remote: Path) -> set[str]:
@@ -105,6 +105,51 @@ def test_push_rebases_once_on_conflict(tmp_path):
     (a / "y").write_text("y")
     assert push(storage_at(a), "m") is True
     assert {"x", "y"} <= remote_files(remote)
+
+
+def test_push_conflicting_rebase_is_aborted(tmp_path):
+    remote = bare_repo(tmp_path)
+    a, b = clone(remote, tmp_path / "a"), clone(remote, tmp_path / "b")
+    (b / "runs.jsonl").write_text("b\n")
+    git(b, "add", "-A")
+    git(b, "commit", "-m", "b")
+    git(b, "push", "origin", BRANCH)
+    (a / "runs.jsonl").write_text("a\n")
+    with pytest.raises(DataRepoError):
+        push(storage_at(a), "m")
+    assert not (a / ".git" / "rebase-merge").exists() and not (a / ".git" / "rebase-apply").exists()
+    assert git(a, "rev-parse", "--abbrev-ref", "HEAD").strip() == BRANCH
+
+
+def test_sign_flags():
+    from em.datarepo import _sign_flags
+    assert _sign_flags(None) == []
+    assert _sign_flags(False) == ["-c", "commit.gpgsign=false"]
+    assert _sign_flags(True) == ["-c", "commit.gpgsign=true"]
+
+
+def test_none_adds_no_signing_flag_and_false_does_(tmp_path, monkeypatch):
+    import em.datarepo as dr
+    seen = []
+    real = subprocess.run
+
+    def spy(cmd, **kw):
+        seen.append(cmd)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(dr.subprocess, "run", spy)
+    for i, sign in enumerate((None, False)):
+        (tmp_path / f"r{i}").mkdir()
+        remote = bare_repo(tmp_path / f"r{i}", with_branch=False)
+        seen.clear()
+        st = StorageConfig(owner="o", repo="r", branch=BRANCH, local_path=tmp_path / f"d{i}",
+                           sign_commits=sign)
+        pull(st, remote_url=str(remote))
+        commits = [c for c in seen if "--allow-empty" in c]
+        assert len(commits) == 1
+        has = any("commit.gpgsign=false" in c for c in commits[0])
+        assert has is (sign is False)
+        assert not any("commit.gpgsign" in " ".join(c) for c in seen if "clone" in c)
 
 
 def test_push_raises_after_second_failure(tmp_path):

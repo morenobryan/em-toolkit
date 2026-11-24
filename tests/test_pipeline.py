@@ -75,6 +75,26 @@ def test_run_all_failed(tmp_path):
 
 
 @respx.mock
+def test_run_logs_even_when_compute_raises(tmp_path, monkeypatch):
+    import em.pipeline as pl
+    import pytest
+
+    def boom(*a, **k):
+        raise RuntimeError("bad bands")
+
+    monkeypatch.setattr(pl, "compute_all", boom)
+    mock_linear_pages(respx, P1, P2)
+    mock_github(respx)
+    with pytest.raises(RuntimeError):
+        run(synth_config_dir(tmp_path), tmp_path / "data", NOW, linear_client(), gh())
+    store = JsonlStore(tmp_path / "data")
+    from em.runlog import read_runs
+    runs = read_runs(store)
+    assert len(runs) == 1 and runs[0]["status"] == "partial" and "bad bands" in runs[0]["error"]
+    assert set(last_success(store)) == {"linear", "github"}  # the sync is not lost
+
+
+@respx.mock
 def test_run_only_requested_sources(tmp_path):
     mock_linear_pages(respx, P1, P2)
     rec = run(synth_config_dir(tmp_path), tmp_path / "data", NOW, linear_client(), None, sources={"linear"})

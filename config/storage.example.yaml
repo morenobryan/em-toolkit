@@ -2,3 +2,5 @@ owner: your-company
 repo: em-toolkit-data
 branch: claude/data
 local_path: data
+# sign_commits: leave unset locally to keep your signing; set false for cloud runs without a signing key
+# sign_commits: false

@@ -23,6 +23,7 @@ class RunRecord:
     sources: dict[str, SyncResult] = field(default_factory=dict)
     rows_changed: int = 0
     proposals: list[ProcessChange] = field(default_factory=list)
+    error: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -33,6 +34,7 @@ class RunRecord:
             "sources": {k: asdict(v) for k, v in sorted(self.sources.items())},
             "rows_changed": self.rows_changed,
             "proposals": [p.model_dump(mode="json") for p in self.proposals],
+            "error": self.error,
         }
 
 

@@ -82,20 +82,27 @@ def run(
     last.update({s: now for s, r in results.items() if r.ok})
     failed = {s for s, r in results.items() if not r.ok}
     rows_changed, proposals = 0, []
+    error: Exception | None = None
     if compute:
-        res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path)
-        rows_changed, proposals = res.rows_changed, res.proposals
-        rebuild(store, Path(data_dir) / "cache.sqlite")
+        try:
+            res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path)
+            rows_changed, proposals = res.rows_changed, res.proposals
+            rebuild(store, Path(data_dir) / "cache.sqlite")
+        except Exception as e:  # the sync is already persisted: always log the run, then re-raise
+            error = e
 
-    if not failed:
-        status = "ok"
-    elif len(failed) == len(results):
+    if results and len(failed) == len(results):
         status = "failed"
-    else:
+    elif failed or error is not None:
         status = "partial"
+    else:
+        status = "ok"
     rec = RunRecord(
         run_id=now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"), started_at=now, finished_at=now,
         status=status, sources=results, rows_changed=rows_changed, proposals=proposals,
+        error=f"{type(error).__name__}: {error}" if error is not None else None,
     )
     append_run(store, rec)
+    if error is not None:
+        raise error
     return rec

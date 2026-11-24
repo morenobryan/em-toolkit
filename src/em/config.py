@@ -131,6 +131,7 @@ class StorageConfig(BaseModel):
     repo: str
     branch: str = "claude/data"
     local_path: Path = Path("data")
+    sign_commits: bool | None = None  # None: respect git config (Ruling R9)
 
 
 class MetricDef(BaseModel):
