@@ -79,7 +79,9 @@ src/em/cli.py                       typer app
 skills/em-setup/SKILL.md, skills/em-sync/SKILL.md, skills/em-metrics/SKILL.md
 .claude-plugin/plugin.json          Claude plugin manifest
 .agents/skills -> ../skills          symlink for Codex
-.codex-plugin/plugin.json           Codex plugin manifest (format per Codex docs)
+plugin.json                         portable Agent Plugins manifest (Codex)
+.codex-plugin/plugin.json           Codex compatibility manifest
+assets/icon.png                     plugin icon
 schedules/sync.md                   cloud scheduled-task prompt
 docs/setup.md                       setup guide
 tests/fixtures/synth.py             deterministic synthetic team generator
@@ -263,29 +265,39 @@ def test_composition_proposal_at_20_percent():
 - Produces: `median(xs) -> float|None`, `p85(xs) -> float|None`, `iqr(xs) -> float|None` (None on empty).
 - Produces: `XmrResult(centre: float, upper: float, lower: float, provisional: bool, signals: dict[int, list[str]])`; `xmr(values: list[float], baseline_max: int = 20, min_points: int = 8, floor: float = 0.0) -> XmrResult|None` (None when `len(values) < min_points`). Baseline = first `min(baseline_max, len(values))` points; `provisional = len(values) < baseline_max`. `mR̄` = mean of |xᵢ−xᵢ₋₁| over the baseline; limits `centre ± 2.66·mR̄`, lower clipped at `floor`. Rule names: `"beyond_limit"` (point outside a limit), `"run_of_8"` (the 8th and later points of a run of ≥8 on one side of centre), `"3_of_4_near_limit"` (the 4th point of any window of 4 where ≥3 are on the same side beyond `centre ± 1.33·mR̄`). Signals indexed by position in `values`.
 - Produces: `spearman(x, y) -> float|None` (average ranks for ties; None if either side constant or n<3); `spearman_ci(x, y, resamples: int, seed: int) -> tuple[float|None, float|None, float|None]` (rho, 2.5th, 97.5th percentile of bootstrap rhos, resampling pairs with `default_rng(seed)`; skip resamples where rho is None).
-- Produces: `load_bands(path) -> Bands`; `band(bands: Bands, metric: Literal["deploy_frequency","lead_time","change_failure_rate","recovery_time"], value: float) -> str|None` — first band (elite → high → medium → low) whose threshold the value meets; `low` otherwise.
+- Produces: `load_bands(path) -> Bands`; `band(bands: Bands, metric: Literal["deploy_frequency","lead_time","change_failure_rate","recovery_time"], value: float) -> str|None` — first band (elite → high → medium → low) whose threshold the value meets; `low` otherwise. Threshold keys: `min`/`min_exclusive` (higher is better) and `max`/`max_exclusive` (lower is better).
 
-`config/dora_bands_2024.yaml` (verify against the 2024 Accelerate State of DevOps report before merging; if any value differs, use the report's value and note it in the file):
+`config/dora_bands_2024.yaml` — values **verified** against the 2024 Accelerate State of DevOps Report, p. 13 ("Performance levels" table, v. 2024.3, https://services.google.com/fh/files/misc/2024_final_dora_report.pdf). Weekly conversions assume a 5-day working week:
 
 ```yaml
-report: "Accelerate State of DevOps 2024"
-note: "Clusters overlap in the 2024 report (medium CFR 10% < high 20%; high and medium recovery both < 1 day), so 'medium' is unreachable for those two metrics with first-match classification."
-deploy_frequency:   # deploys per week, higher is better
-  elite: {min: 7}
+report: "Accelerate State of DevOps 2024, p.13 (v. 2024.3)"
+source_url: "https://services.google.com/fh/files/misc/2024_final_dora_report.pdf"
+published:   # verbatim cluster values, kept for display
+  elite:  {lead_time: "Less than one day", deploy_frequency: "On demand (multiple deploys per day)", change_fail_rate: "5%", recovery: "Less than one hour", share: "19%"}
+  high:   {lead_time: "Between one day and one week", deploy_frequency: "Between once per day and once per week", change_fail_rate: "20%", recovery: "Less than one day", share: "22%"}
+  medium: {lead_time: "Between one week and one month", deploy_frequency: "Between once per week and once per month", change_fail_rate: "10%", recovery: "Less than one day", share: "35%"}
+  low:    {lead_time: "Between one month and six months", deploy_frequency: "Between once per month and once every six months", change_fail_rate: "40%", recovery: "Between one week and one month", share: "25%"}
+note: >-
+  Clusters overlap in the report: medium CFR (10%) is below high (20%), and high and medium recovery
+  are both "less than one day", so first-match classification never yields 'medium' for those two
+  metrics. Recovery between one day and one week falls in no published cluster and classifies as 'low'.
+  The report publishes no cluster thresholds for rework rate, so rework rate has no band.
+deploy_frequency:     # deploys per week, higher is better
+  elite: {min_exclusive: 5}     # more than once per working day
   high: {min: 1}
-  medium: {min: 0.25}
-lead_time:          # hours, lower is better
-  elite: {max: 24}
+  medium: {min: 0.23}           # once per month ≈ 12/52 per week
+lead_time:            # hours, lower is better
+  elite: {max_exclusive: 24}
   high: {max: 168}
   medium: {max: 720}
 change_failure_rate:  # fraction, lower is better
   elite: {max: 0.05}
   high: {max: 0.20}
   medium: {max: 0.10}
-recovery_time:      # hours, lower is better
-  elite: {max: 1}
-  high: {max: 24}
-  medium: {max: 24}
+recovery_time:        # hours, lower is better
+  elite: {max_exclusive: 1}
+  high: {max_exclusive: 24}
+  medium: {max_exclusive: 24}
 ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -320,6 +332,8 @@ def test_bands_first_match():
     b = load_bands(Path("config/dora_bands_2024.yaml"))
     assert band(b, "change_failure_rate", 0.15) == "high"
     assert band(b, "deploy_frequency", 0.1) == "low"
+    assert band(b, "deploy_frequency", 5) == "high" and band(b, "deploy_frequency", 6) == "elite"
+    assert band(b, "recovery_time", 48) == "low"
     assert band(b, "lead_time", 12) == "elite"
 ```
 
@@ -935,7 +949,7 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
 ### Task 17: Skills, plugin manifests, schedule, setup docs
 
 **Files:**
-- Create: `skills/em-setup/SKILL.md`, `skills/em-sync/SKILL.md`, `skills/em-metrics/SKILL.md`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.agents/skills` (symlink → `../skills`), `schedules/sync.md`, `docs/setup.md`
+- Create: `skills/em-setup/SKILL.md`, `skills/em-sync/SKILL.md`, `skills/em-metrics/SKILL.md`, `.claude-plugin/plugin.json`, `plugin.json`, `.codex-plugin/plugin.json`, `assets/icon.png`, `.agents/skills` (symlink → `../skills`), `schedules/sync.md`, `docs/setup.md`
 - Test: `tests/test_skills.py`
 
 **Interfaces:**
@@ -958,8 +972,11 @@ def test_detect_does_not_overwrite_confirmed(tmp_path):
     4. For forecasts, use `em forecast` and quote P50/P85/P95 together with the backtest calibration.
     5. Never compare raw points across teams.
     6. Never rank people.
-- `.claude-plugin/plugin.json`: `{"name": "em-toolkit", "version": "0.1.0", "description": "...", "skills": "./skills"}`; check the current field names against the Claude Code plugin docs (`https://code.claude.com/docs/en/plugins-reference.md`).
-- `.codex-plugin/plugin.json`: follow the Codex plugin manifest format at `https://developers.openai.com/codex/plugins`, pointing at the same `skills/` directory.
+- `.claude-plugin/plugin.json`: `{"name": "em-toolkit", "version": "0.1.0", "description": "...", "author": {"name": "Bryan Moreno"}}` (Claude Code discovers `skills/` by convention); check the field names against the Claude Code plugin docs at `https://code.claude.com/docs/en/plugins-reference.md` before committing.
+- `plugin.json` at the repo root (portable Agent Plugins manifest; verified at https://developers.openai.com/plugins/build/plugins): `{"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", "name": "em-toolkit", "version": "0.1.0", "description": "...", "author": {"name": "Bryan Moreno"}, "license": "UNLICENSED"}`. Portable packages discover skills from the root `skills/` directory, so there is no `skills` field.
+- `.codex-plugin/plugin.json` (Codex compatibility manifest, which the current Codex scaffold still uses; verified at https://developers.openai.com/plugins/deploy/submission). It omits `$schema` and requires `name`, `version`, `description`, `author.name`, `"skills": "./skills/"` and an `interface` object: `displayName` (≤30 chars, "EM Toolkit"), `shortDescription` (≤30, "Team health metrics"), `longDescription`, `developerName` ("Bryan Moreno"), `category` ("Productivity"), `capabilities: []`, `composerIcon` and `logo` (relative paths to `assets/icon.png`, a 512×512 plain monogram PNG created in this task). Before committing, re-check the `interface` field list on that page; it was read through a summary.
+- `.agents/skills -> ../skills` symlink for Codex repository-level skill discovery (documented at https://developers.openai.com/codex/skills).
+- Local Codex install (for `docs/setup.md`): Codex documents installing and testing local plugins through a local marketplace (`.agents/plugins/marketplace.json` with `{"source": "local", "path": "./"}`) and the ChatGPT desktop app, or by enabling the plugin in `.codex/config.toml` with `[plugins."em-toolkit@local-repo"] enabled = true`. Document both; don't invent a CLI install command.
 - `schedules/sync.md`: the prompt for the cloud scheduled task:
   1. `uv sync`
   2. `em data pull`
@@ -989,6 +1006,14 @@ def test_skill_frontmatter_and_no_agent_specific_tools(name):
 
 def test_codex_path_points_at_skills():
     assert Path(".agents/skills").resolve() == Path("skills").resolve()
+
+def test_codex_manifests_have_required_fields():
+    root = json.loads(Path("plugin.json").read_text()); compat = json.loads(Path(".codex-plugin/plugin.json").read_text())
+    assert root["$schema"].startswith("https://agent-plugins.org/schemas/") and "skills" not in root
+    assert compat["skills"] == "./skills/" and "$schema" not in compat
+    for k in ["displayName", "shortDescription", "longDescription", "developerName", "category", "capabilities", "composerIcon", "logo"]:
+        assert k in compat["interface"]
+    assert len(compat["interface"]["displayName"]) <= 30 and len(compat["interface"]["shortDescription"]) <= 30
 
 def test_metrics_skill_forbids_self_computation():
     t = Path("skills/em-metrics/SKILL.md").read_text().lower()
