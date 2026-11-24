@@ -299,3 +299,69 @@ metrics:
     method_version: 1
     requires: [workflow, estimates, cycles]
     cross_team_safe: false
+  - id: pr.time_to_first_review
+    area: pr
+    definition: >-
+      Time from PR creation to the first review by a non-author, non-bot, for team PRs merged in the week.
+    formula: >-
+      For each team PR merged in the week with a qualifying review: (first review - created_at) in hours.
+      value = median; extras.p85 = 85th percentile (numpy linear); n = PRs with a review.
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.time_to_merge
+    area: pr
+    definition: >-
+      Time from PR creation to merge, for team PRs merged in the week.
+    formula: >-
+      (merged_at - created_at) in hours. value = median; extras.p85 = 85th percentile (numpy linear).
+    sources: [github]
+    unit: hours
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.review_rounds
+    area: pr
+    definition: >-
+      Number of non-author, non-bot review submissions before merge, for team PRs merged in the week.
+    formula: >-
+      Count of qualifying reviews submitted at or before merged_at per PR. value = median; extras.p85.
+    sources: [github]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.size
+    area: pr
+    definition: >-
+      Lines changed (additions + deletions) of team PRs merged in the week.
+    formula: >-
+      additions + deletions per PR. value = median; extras.p85 = 85th percentile (numpy linear).
+    sources: [github]
+    unit: lines
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
+  - id: pr.unreviewed_share
+    area: pr
+    definition: >-
+      Share of team PRs merged in the week with no non-author, non-bot review.
+    formula: >-
+      PRs with zero qualifying reviews / merged PRs. Null when no PRs merged.
+    sources: [github]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [repos]
+    cross_team_safe: false
