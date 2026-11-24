@@ -19,3 +19,26 @@ def issue(id: str, title: str = "t", created: str = "2026-10-03", **kw) -> Issue
 
 def snapshot_bytes(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def person(**kw):
+    from datetime import date
+
+    from em.config import Person
+
+    n = person.counter = getattr(person, "counter", 0) + 1
+    base = dict(id=f"p{n}", name=f"Person {n}", team_start=date(2025, 1, 1))
+    base.update(kw)
+    return Person(**base)
+
+
+def team_with(people, **kw):
+    return example_team().model_copy(update={"people": people, **kw})
+
+
+def example_team(cycles_enabled: bool = True):
+    from em.config import load_team
+
+    t = load_team(Path(__file__).parent.parent / "config" / "teams" / "example.yaml")
+    t.cycles.enabled = cycles_enabled
+    return t
