@@ -39,3 +39,23 @@ def test_forecast_helpers_deterministic():
     assert a == forecast_how_many(ctx, "items", 2) and a.p85 <= a.p50
     w = forecast_when(ctx, "items", 10)
     assert w.p50 <= w.p85 <= w.p95
+
+
+def test_forecasts_ignore_open_week():
+    # now falls inside W45, so W45 (6 items done) is open and must not enter the series.
+    from em.metrics.flow import compute_flow
+    from em.stats.montecarlo import how_many, when_done
+    from fixtures.synth import at
+
+    ctx = synth_ctx(now=at(45, 2))
+    p = ctx.catalogue.params
+    flow = [r for r in compute_flow(ctx) if r.metric_id == "flow.throughput"]
+    weekly = [r.value for r in flow if r.period < "2026-W45"]
+    closed = weekly[-p.mc_window_weeks:]
+    assert forecast_how_many(ctx, "items", 2) == how_many(closed, 2, p.mc_trials, p.seed)
+    assert forecast_when(ctx, "items", 10) == when_done(closed, 10, p.mc_trials, p.seed)
+    # sanity: including the open week would give a different series and result
+    open_wk = next(r.value for r in flow if r.period == "2026-W45")
+    assert open_wk > 0
+    with_open = [*weekly, open_wk][-p.mc_window_weeks:]
+    assert how_many(with_open, 2, p.mc_trials, p.seed) != forecast_how_many(ctx, "items", 2)
