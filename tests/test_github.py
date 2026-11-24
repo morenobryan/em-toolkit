@@ -122,6 +122,9 @@ def test_workflow_source(tmp_path):
     assert r.ok and [d.id for d in deploys] == ["example-org/app:run-7001", "example-org/app:run-7002"]
     assert deploys[0].baseline and deploys[1].commit_shas == ["c1", "c2", "merge42"]
     assert any("branch=main" in u and "status=success" in u for u in seen)
+    # deploy time is run_started_at (fallback created_at), never updated_at, which moves
+    # on re-runs and would shift the record across partitions (final finding 3)
+    assert [d.at for d in deploys] == [dt("2026-11-05T10:00:30Z"), dt("2026-11-11T10:01:00Z")]
 
 
 @respx.mock

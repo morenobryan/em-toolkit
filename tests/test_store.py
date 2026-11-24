@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from conftest import issue, snapshot_bytes
 
@@ -83,3 +83,42 @@ def test_unicode_line_separators_roundtrip(tmp_path):
     (snap/"m.jsonl").write_text(json.dumps({"metric_id": "m", "note": title}, ensure_ascii=False) + "\n", encoding="utf-8")
     counts = rebuild(s, tmp_path/"c.sqlite")
     assert counts["issues"] == 1 and counts["metric_rows"] == 1
+
+
+# ---------------------------------------------------------------- final finding 3
+
+
+def _cycle(starts: str):
+    from em.model import Cycle
+    st = datetime.fromisoformat(starts).replace(tzinfo=timezone.utc)
+    return Cycle(id="cyc-1", team_id="t", number=1, starts_at=st, ends_at=st + timedelta(days=7))
+
+
+def test_partition_field_change_moves_record(tmp_path):
+    from em.model import Cycle
+    s = JsonlStore(tmp_path)
+    s.upsert([_cycle("2026-10-28")])
+    assert s.upsert([_cycle("2026-11-02")]) == 1  # the cycle was rescheduled into November
+    d = tmp_path/"raw/linear/cycles"
+    assert sorted(p.name for p in d.iterdir()) == ["2026-11.jsonl"]  # emptied partition removed
+    assert [c.starts_at.month for c in s.load(Cycle)] == [11]
+    assert rebuild(s, tmp_path/"c.sqlite")["cycles"] == 1
+    assert s.upsert([_cycle("2026-11-02")]) == 0
+
+
+def test_partition_move_keeps_other_records(tmp_path):
+    from em.model import Cycle
+    s = JsonlStore(tmp_path)
+    other = _cycle("2026-10-05").model_copy(update={"id": "cyc-0"})
+    s.upsert([other, _cycle("2026-10-28")])
+    s.upsert([_cycle("2026-11-02")])
+    assert sorted(c.id for c in s.load(Cycle)) == ["cyc-0", "cyc-1"]
+
+
+def test_load_dedupes_by_id_last_partition_wins(tmp_path):
+    from em.model import Cycle
+    d = tmp_path/"raw/linear/cycles"; d.mkdir(parents=True)
+    old, new = _cycle("2026-10-28"), _cycle("2026-11-02")
+    (d/"2026-10.jsonl").write_text(old.model_dump_json() + "\n")
+    (d/"2026-11.jsonl").write_text(new.model_dump_json() + "\n")
+    assert [c.starts_at for c in JsonlStore(tmp_path).load(Cycle)] == [new.starts_at]

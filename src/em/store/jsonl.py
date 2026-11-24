@@ -39,9 +39,19 @@ class JsonlStore:
         return out
 
     def upsert(self, records: Iterable[Record]) -> int:
+        """Insert or replace records by id. A record whose partition field changed (e.g. a
+        rescheduled cycle) is removed from its old partition, so an id lives in one file."""
         groups: dict[tuple[type[Record], str], dict[str, str]] = defaultdict(dict)
+        home: dict[type[Record], dict[str, str]] = defaultdict(dict)  # id -> partition
         for rec in records:
-            groups[(type(rec), rec.partition())][rec.id] = _line(rec)  # last write wins
+            cls, part = type(rec), rec.partition()
+            prev = home[cls].get(rec.id)
+            if prev is not None and prev != part:
+                del groups[(cls, prev)][rec.id]
+            home[cls][rec.id] = part
+            groups[(cls, part)][rec.id] = _line(rec)  # last write wins
+        for cls in sorted((c for c in home if c.PARTITION_FIELD is not None), key=lambda c: c.ENTITY):
+            self._drop_moved(cls, home[cls])
         changed = 0
         for (cls, part), incoming in sorted(groups.items(), key=lambda kv: (kv[0][0].ENTITY, kv[0][1])):
             path = self._dir(cls) / f"{part}.jsonl"
@@ -55,16 +65,36 @@ class JsonlStore:
             changed += diff
         return changed
 
+    def _drop_moved(self, cls: type[Record], home: dict[str, str]) -> None:
+        """Remove ids from partitions other than their incoming one; drop emptied files."""
+        d = self._dir(cls)
+        if not d.exists():
+            return
+        for path in sorted(d.glob("*.jsonl")):
+            current = self._read_lines(path)
+            stale = [k for k in current if k in home and home[k] != path.stem]
+            if not stale:
+                continue
+            for k in stale:
+                del current[k]
+            if current:
+                path.write_text("".join(current[k] + "\n" for k in sorted(current)), encoding="utf-8")
+            else:
+                path.unlink()
+
     def load(self, model_cls: type[R]) -> list[R]:
+        """All records of a type. Ids are unique: should an id appear in several partitions
+        (a store written before partition moves were handled), the last partition wins."""
         d = self._dir(model_cls)
         if not d.exists():
             return []
-        out: list[R] = []
+        out: dict[str, R] = {}
         for path in sorted(d.glob("*.jsonl")):
             for line in path.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
-                    out.append(model_cls.model_validate_json(line))
-        return out
+                    rec = model_cls.model_validate_json(line)
+                    out[rec.id] = rec
+        return list(out.values())
 
     def read_state(self, name: str) -> dict:
         path = self.root / "state" / f"{name}.json"

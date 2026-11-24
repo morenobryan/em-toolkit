@@ -175,7 +175,8 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
         branch = client.get(f"/repos/{repo}")["default_branch"]
         for run in client.paginate(f"/repos/{repo}/actions/workflows/{rc.workflow_file}/runs",
                                    {"status": "success", "branch": branch, "per_page": 100}):
-            at = run["updated_at"]
+            # updated_at moves on re-runs; the start time is stable
+            at = run.get("run_started_at") or run["created_at"]
             if at >= since and f"{repo}:run-{run['id']}" not in known:
                 out.append((f"{repo}:run-{run['id']}", run["head_sha"], at, "workflow"))
     else:
