@@ -9,9 +9,9 @@ Goal: answer metric questions strictly from what `em` computed, with enough cont
 
 ## Steps
 
-1. Answer only from `em query <metric> --team <KEY> --json` and `em query <metric> --describe --json`. Use `em query --list --json` to find metric ids.
+1. Answer only from `uv run em query <metric> --team <KEY> --json` and `uv run em query <metric> --describe --json`. Use `uv run em query --list --json` to find metric ids.
 2. For every figure, state: the definition, `n`, coverage, method version, and status.
-3. For forecasts, use `em forecast how-many --weeks N --unit items|points --json` or `em forecast when --target X --unit items|points --json`. Quote P50, P85 and P95 together with the backtest calibration. P85 means reached in 85% of trials.
+3. For forecasts, use `uv run em forecast how-many --weeks N --unit items|points --json` or `uv run em forecast when --target X --unit items|points --json`. Quote P50, P85 and P95 together with the backtest calibration. P85 means reached in 85% of trials.
 
 ## Statuses and flags
 

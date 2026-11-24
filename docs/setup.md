@@ -4,7 +4,7 @@ The code lives in `morenobryan/em-toolkit`. All collected team data lives in a s
 
 ## 1. Create the data repo
 
-In your employer's GitHub org, create a private repo (for example `<company>/em-toolkit-data`). You are the only member. Nothing else is needed in it; `em data push` creates the `claude/data` branch.
+In your employer's GitHub org, create a private repo (for example `<company>/em-toolkit-data`). You are the only member. Nothing else is needed in it; `uv run em data push` creates the `claude/data` branch.
 
 ## 2. Write `config/storage.yaml`
 

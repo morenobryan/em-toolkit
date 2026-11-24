@@ -48,3 +48,29 @@ def test_schedule_and_setup_docs_exist():
     assert "em data pull" in s and "em run --json" in s and "em data push" in s
     d = (ROOT / "docs/setup.md").read_text()
     assert "7 8,10,12,14,16,18 * * 1-5" in d and "api.linear.app" in d
+
+
+def _command_lines():
+    files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "docs/setup.md"]
+    for f in files:
+        for line in f.read_text().splitlines():
+            for code in re.findall(r"`([^`]*)`", line):
+                yield f, code
+
+
+def test_every_em_invocation_uses_uv_run():
+    for f, code in _command_lines():
+        for part in re.split(r"&&|\|\|", code):
+            part = part.strip()
+            assert not re.match(r"em\s", part), (f, code)
+
+
+def test_partial_run_instruction_and_no_push_chain():
+    sched = (ROOT / "schedules/sync.md").read_text()
+    sync = (ROOT / "skills/em-sync/SKILL.md").read_text()
+    for t in (sched, sync):
+        assert "results, not errors" in t and "exit" in t
+        assert "&& uv run em data push" not in t and "&& em data push" not in t
+    assert "Always run" in sched and "Always run" in sync
+    assert "never run `git push`" in sched.lower()
+    assert "claude/data" in sched
