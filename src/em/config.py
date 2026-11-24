@@ -7,19 +7,26 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 ReviewStatus = Literal["detected", "confirmed", "needs_review"]
 Category = Literal["backlog", "todo", "active", "waiting", "done", "canceled"]
 WorkType = Literal["feature", "defect", "debt", "risk"]
 
 
-class Review(BaseModel):
+class ConfigModel(BaseModel):
+    """Base for every config model: an unknown key (typically a typo) is an error,
+    never silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Review(ConfigModel):
     status: ReviewStatus = "detected"
     note: str = ""
 
 
-class Person(BaseModel):
+class Person(ConfigModel):
     id: str
     name: str
     github: str | None = None
@@ -34,7 +41,7 @@ class Person(BaseModel):
     review: Review = Field(default_factory=Review)
 
 
-class RepoConfig(BaseModel):
+class RepoConfig(ConfigModel):
     name: str  # "owner/repo"
     deploy_source: Literal["deployments", "workflow", "releases"]
     environment: str | None = "production"
@@ -46,31 +53,31 @@ class RepoConfig(BaseModel):
     review: Review = Field(default_factory=Review)
 
 
-class Estimates(BaseModel):
+class Estimates(ConfigModel):
     scale: Literal["exponential", "fibonacci", "linear", "tshirt", "none"]
     mapping: dict[str, float] = Field(default_factory=dict)
     review: Review = Field(default_factory=Review)
 
 
-class Cycles(BaseModel):
+class Cycles(ConfigModel):
     enabled: bool
     length_weeks: int | None = None
     review: Review = Field(default_factory=Review)
 
 
-class Workflow(BaseModel):
+class Workflow(ConfigModel):
     states: dict[str, Category]  # keyed by Linear state id
     names: dict[str, str]
     review: Review = Field(default_factory=Review)
 
 
-class WorkTypes(BaseModel):
+class WorkTypes(ConfigModel):
     labels: dict[str, WorkType]
     default: WorkType | None = "feature"
     review: Review = Field(default_factory=Review)
 
 
-class Incidents(BaseModel):
+class Incidents(ConfigModel):
     linear_labels: list[str] = Field(default_factory=lambda: ["incident"])
     use_reverts: bool = True
     hotfix_branch_prefixes: list[str] = Field(default_factory=lambda: ["hotfix/"])
@@ -78,7 +85,7 @@ class Incidents(BaseModel):
     review: Review = Field(default_factory=Review)
 
 
-class Ramp(BaseModel):
+class Ramp(ConfigModel):
     start_weight: float = 0.25
     days: int = 90
     transfer_days: int = 30
@@ -86,7 +93,7 @@ class Ramp(BaseModel):
     fitted: list[float] = Field(default_factory=list)
 
 
-class ProcessChange(BaseModel):
+class ProcessChange(ConfigModel):
     date: date
     note: str
     metrics: list[str] | Literal["all"] = "all"
@@ -96,7 +103,7 @@ class ProcessChange(BaseModel):
 SECTIONS = ("estimates", "cycles", "workflow", "work_types", "incidents", "repos", "people")
 
 
-class TeamConfig(BaseModel):
+class TeamConfig(ConfigModel):
     key: str
     name: str
     linear_team_id: str
@@ -129,7 +136,7 @@ class TeamConfig(BaseModel):
         return value.review.status
 
 
-class StorageConfig(BaseModel):
+class StorageConfig(ConfigModel):
     owner: str
     repo: str
     branch: str = "claude/data"
@@ -137,7 +144,7 @@ class StorageConfig(BaseModel):
     sign_commits: bool | None = None  # None: respect git config (Ruling R9)
 
 
-class MetricDef(BaseModel):
+class MetricDef(ConfigModel):
     id: str
     area: str
     definition: str
@@ -151,7 +158,7 @@ class MetricDef(BaseModel):
     cross_team_safe: bool = False
 
 
-class CatalogueParams(BaseModel):
+class CatalogueParams(ConfigModel):
     mc_trials: int = 10000
     mc_window_weeks: int = 12
     velocity_window: int = 6
@@ -165,7 +172,7 @@ class CatalogueParams(BaseModel):
     seed: int = 20261124
 
 
-class Catalogue(BaseModel):
+class Catalogue(ConfigModel):
     params: CatalogueParams = Field(default_factory=CatalogueParams)
     metrics: list[MetricDef] = Field(default_factory=list)
 

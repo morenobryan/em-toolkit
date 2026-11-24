@@ -58,3 +58,43 @@ def test_storage_example_loads():
     s = load_storage(Path("config/storage.example.yaml"))
     assert s.owner == "your-company" and s.branch == "claude/data"
     assert s.local_path == Path("data")
+
+
+# ---------------------------------------------------------------- final finding 6
+
+
+def _yaml_with(src: str, tmp_path, edit) -> Path:
+    import yaml
+    data = yaml.safe_load(Path(src).read_text())
+    edit(data)
+    out = tmp_path / Path(src).name
+    out.write_text(yaml.safe_dump(data, sort_keys=False))
+    return out
+
+
+@pytest.mark.parametrize("edit", [
+    lambda d: d.update(backfil_months=6),                       # top-level typo
+    lambda d: d["incidents"].update(use_revert=False),          # nested typo
+    lambda d: d["people"][0].update(alocation=0.5),             # list-item typo
+    lambda d: d["repos"][0]["review"].update(stauts="confirmed"),
+])
+def test_team_config_typo_raises(tmp_path, edit):
+    with pytest.raises(ValidationError):
+        load_team(_yaml_with("config/teams/example.yaml", tmp_path, edit))
+
+
+def test_catalogue_and_storage_typo_raises(tmp_path):
+    with pytest.raises(ValidationError):
+        load_catalogue(_yaml_with("config/metrics.yaml", tmp_path, lambda d: d["params"].update(mc_trails=5)))
+    with pytest.raises(ValidationError):
+        load_catalogue(_yaml_with("config/metrics.yaml", tmp_path,
+                                  lambda d: d["metrics"][0].update(cross_team=True)))
+    with pytest.raises(ValidationError):
+        load_storage(_yaml_with("config/storage.example.yaml", tmp_path, lambda d: d.update(brnach="x")))
+
+
+def test_all_shipped_configs_load():
+    for p in sorted(Path("config/teams").glob("*.yaml")):
+        load_team(p)
+    load_catalogue(Path("config/metrics.yaml"))
+    load_storage(Path("config/storage.example.yaml"))
