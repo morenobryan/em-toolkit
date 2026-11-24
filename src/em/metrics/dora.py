@@ -212,12 +212,13 @@ def _failures(ctx: ComputeContext, ix: _Index) -> list[Failure]:
 
 
 def compute_dora(ctx: ComputeContext) -> list[MetricRow]:
-    repos = _repo_names(ctx)
-    history = [d.at for d in ctx.deploys if d.repo in repos]
-    if not history:
-        return []  # no deploy history: nothing to measure
-    start = min(history)  # weeks before deploy tracking began are not emitted (no false zeros)
     ix = _Index(ctx)
+    if not ix.deploys:
+        return []  # no team deploy with known commits yet: nothing to measure
+    # Weeks before the first non-baseline team deploy are not emitted: a baseline deploy only
+    # marks where tracking began and ships nothing, so earlier weeks would be false zeros.
+    start = ix.deploys[0].at
+    unknown = [d for d in ix.all_deploys if d.commits_unknown]
     fails = _failures(ctx, ix)
     failed = {f.deploy_id for f in fails if f.deploy_id is not None}
     prs_by_id = {p.id: p for p in ix.repo_prs}
@@ -228,15 +229,22 @@ def compute_dora(ctx: ComputeContext) -> list[MetricRow]:
     for wk in ctx.weeks:
         if wk.start > ctx.now or wk.end <= start:
             continue
-        rows += _week_rows(ctx, wk, ix.deploys, fails, failed, shipped_by_deploy)
+        rows += _week_rows(ctx, wk, ix.deploys, fails, failed, shipped_by_deploy, unknown)
     return rows
 
 
 def _week_rows(ctx: ComputeContext, wk: Period, deploys: list[Deploy], fails: list[Failure],
-               failed: set[str], shipped_by_deploy: dict[str, list[PullRequest]]) -> list[MetricRow]:
+               failed: set[str], shipped_by_deploy: dict[str, list[PullRequest]],
+               unknown: list[Deploy]) -> list[MetricRow]:
     deps = [d for d in deploys if wk.start <= d.at < wk.end]
     n_dep = len(deps)
-    out = [make_row(ctx, "dora.deploy_frequency", wk, float(n_dep), n_dep, 1.0)]
+    # A deploy whose compare failed (commits_unknown) cannot be attributed or linked to PRs:
+    # coverage = team deploys with known commits / (those + the repo's unknown deploys).
+    n_unknown = sum(1 for d in unknown if wk.start <= d.at < wk.end)
+    n_known = sum(1 for d in deps if not d.commits_unknown)
+    cov = _ratio(n_known, n_known + n_unknown) if n_known + n_unknown else 1.0
+    out = [make_row(ctx, "dora.deploy_frequency", wk, float(n_dep), n_dep, cov,
+                    extras={"commits_unknown_deploys": n_unknown})]
 
     shipped = [(p, d) for d in deps for p in shipped_by_deploy.get(d.id, [])]
     leads = [(d.at - p.first_commit_at).total_seconds() / HOUR for p, d in shipped if p.first_commit_at]
@@ -245,7 +253,7 @@ def _week_rows(ctx: ComputeContext, wk: Period, deploys: list[Deploy], fails: li
 
     n_failed = sum(1 for d in deps if d.id in failed)
     out.append(make_row(ctx, "dora.change_failure_rate", wk, _ratio(n_failed, n_dep), n_dep,
-                        1.0 if n_dep else None, extras={"failed_deploys": n_failed}))
+                        cov if n_dep else None, extras={"failed_deploys": n_failed}))
 
     detected = [f for f in fails if wk.start <= f.detected_at < wk.end]
     incidents = [f for f in detected if f.kind == "incident"]
@@ -264,5 +272,5 @@ def _week_rows(ctx: ComputeContext, wk: Period, deploys: list[Deploy], fails: li
     rework = sum(1 for d in deps
                  if any(_is_revert(p) or _is_hotfix(ctx, p) for p in shipped_by_deploy.get(d.id, [])))
     out.append(make_row(ctx, "dora.rework_rate", wk, _ratio(rework, n_dep), n_dep,
-                        1.0 if n_dep else None, extras={"rework_deploys": rework}))
+                        cov if n_dep else None, extras={"rework_deploys": rework}))
     return out

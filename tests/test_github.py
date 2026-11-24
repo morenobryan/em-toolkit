@@ -100,7 +100,7 @@ def test_unchanged_prs_not_refetched(tmp_path):
     assert r.ok and r.records["pull_requests"] == 0
     assert not any("/pulls/" in u for u in seen)
     assert r.cursors == {"github:example-org/app": "2026-11-12T10:00:00Z"}
-    # deploys are still fully recomputed
+    # no deploys stored yet: every deploy in the window is new
     assert r.records["deploys"] == 2
 
 
@@ -193,3 +193,71 @@ def test_plain_403_is_not_retried():
     with pytest.raises(SourceError):
         gh().get("/x")
     assert route.call_count == 1
+
+
+# ------------------------------------------------- deploy cursor (final findings 1, 2)
+
+DEP_2003 = {"id": 2003, "sha": "sha-c", "environment": "production", "created_at": "2027-11-01T10:00:00Z"}
+LATER = datetime.fromisoformat("2027-11-08T12:00:00+00:00")  # dep-2001 is now outside the backfill
+
+
+def _mock_with_2003(compare_c=None, seen=None):
+    if compare_c is not None:  # registered first: respx matches routes in order
+        def compare(request):
+            if seen is not None:
+                seen.append(str(request.url))
+            return compare_c
+        respx.get(API + R + "/compare/sha-b...sha-c").mock(side_effect=compare)
+    mock_github(respx, seen=seen)
+    deps = [DEP_2003, *fx("deployments.json")]
+
+    def deployments(request):
+        if seen is not None:
+            seen.append(str(request.url))
+        return httpx.Response(200, json=deps)
+
+    respx.get(API + R + "/deployments").mock(side_effect=deployments)
+    respx.get(API + R + "/deployments/2003/statuses").mock(return_value=httpx.Response(
+        200, json=[{"state": "success", "created_at": "2027-11-01T10:05:00Z"}]))
+
+
+@respx.mock
+def test_sliding_window_keeps_stored_deploys(tmp_path):
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    assert sync_github(gh(), store, example_team(), {}, NOW).ok
+    before = {d.id: d for d in store.load(Deploy)}
+    respx.clear()
+    seen = []
+    _mock_with_2003(httpx.Response(200, json={"commits": [{"sha": "c9"}]}), seen=seen)
+    r = sync_github(gh(), store, example_team(), {}, LATER)
+    after = {d.id: d for d in store.load(Deploy)}
+    assert r.ok and r.records["deploys"] == 1
+    assert {k: after[k] for k in before} == before  # stored deploys are never rewritten
+    new = after["example-org/app:dep-2003"]
+    assert not new.baseline and new.commit_shas == ["c9"] and not new.commits_unknown
+    assert any("/compare/sha-b...sha-c" in u for u in seen)
+    assert not any("/deployments/2001/statuses" in u or "/deployments/2002/statuses" in u for u in seen)
+
+
+@pytest.mark.parametrize("code", [404, 422])
+@respx.mock
+def test_compare_404_or_422_stores_deploy_with_unknown_commits(tmp_path, code):
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    sync_github(gh(), store, example_team(), {}, NOW)
+    respx.clear()
+    _mock_with_2003(httpx.Response(code, json={"message": "No common ancestor"}))
+    r = sync_github(gh(), store, example_team(), {}, LATER)
+    d = {x.id: x for x in store.load(Deploy)}["example-org/app:dep-2003"]
+    assert r.ok and d.commits_unknown and d.commit_shas == [] and not d.baseline
+
+
+@respx.mock
+def test_compare_500_still_fails_sync(tmp_path):
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    sync_github(gh(), store, example_team(), {}, NOW)
+    respx.clear()
+    _mock_with_2003(httpx.Response(500))
+    assert not sync_github(gh(), store, example_team(), {}, LATER).ok

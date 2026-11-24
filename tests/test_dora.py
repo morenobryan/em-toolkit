@@ -242,3 +242,42 @@ def test_incident_linked_only_to_later_deploy_is_unattributed():
                   if i.key == "EXA-900" else i for i in ctx.issues]
     f = next(x for x in failures(ctx) if x.source_id == "exa-900")
     assert f.deploy_id == f"{REPO}:dep-7"
+
+
+# ---------------------------------------------------------------- final findings 1, 2
+
+
+def test_dora_weeks_start_at_first_non_baseline_team_deploy():
+    # Move the baseline dep-1 two weeks earlier (W39): it marks where deploy tracking began
+    # but ships nothing, so W39/W40 would be false zeros. The series starts at dep-2 (W41).
+    ctx = synth_ctx()
+    ctx.deploys = [d.model_copy(update={"at": at(39, 1)}) if d.baseline else d for d in ctx.deploys]
+    assert min(r.period for r in compute_dora(ctx)) == "2026-W41"
+
+
+def _unknown_dep11(ctx):
+    ctx.deploys = [d.model_copy(update={"commit_shas": [], "commits_unknown": True})
+                   if d.id == f"{REPO}:dep-11" else d for d in ctx.deploys]
+    return ctx
+
+
+def test_commits_unknown_deploy_lowers_coverage_linked():
+    # dep-11 (W47) compare failed: it cannot be attributed to the team. W47 counts only dep-12,
+    # with coverage 1 known / (1 known + 1 unknown).
+    r = by_id(compute_dora(_unknown_dep11(synth_ctx())), "2026-W47")
+    df = r["dora.deploy_frequency"]
+    assert df.value == 1 and df.coverage == pytest.approx(0.5)
+    assert df.extras["commits_unknown_deploys"] == 1
+    assert r["dora.change_failure_rate"].coverage == pytest.approx(0.5)
+    assert r["dora.rework_rate"].coverage == pytest.approx(0.5)
+
+
+def test_commits_unknown_deploy_lowers_coverage_whole_repo():
+    r = by_id(compute_dora(_unknown_dep11(synth_ctx(attribution="whole_repo"))), "2026-W47")
+    df = r["dora.deploy_frequency"]
+    assert df.value == 2 and df.coverage == pytest.approx(0.5)
+
+
+def test_known_commits_full_coverage():
+    df = by_id(compute_dora(synth_ctx()), "2026-W47")["dora.deploy_frequency"]
+    assert df.coverage == 1.0 and df.extras["commits_unknown_deploys"] == 0

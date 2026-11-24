@@ -1,7 +1,8 @@
 """GitHub REST client, normalization and incremental sync.
 
-Known limitation: the compare API truncates at 250 commits, so a deploy that
-spans more than 250 commits has an incomplete `commit_shas`.
+Known limitations: the compare API truncates at 250 commits, so a deploy that
+spans more than 250 commits has an incomplete `commit_shas`; a deploy whose compare
+404s/422s is stored with `commits_unknown=True` and lowers DORA coverage.
 """
 
 from __future__ import annotations
@@ -21,6 +22,14 @@ from em.store.jsonl import JsonlStore
 
 SERVER_BACKOFF = (1, 2, 4)
 MAX_RATE_WAITS = 3
+
+
+class GitHubHTTPError(SourceError):
+    """A non-retryable GitHub HTTP error; `status` is the response code."""
+
+    def __init__(self, msg: str, status: int):
+        super().__init__(msg)
+        self.status = status
 
 
 class GitHubClient:
@@ -72,7 +81,7 @@ class GitHubClient:
                 self.sleep(SERVER_BACKOFF[server_tries])
                 server_tries += 1
                 continue
-            raise SourceError(f"GitHub HTTP {code} for {resp.request.url.path}")
+            raise GitHubHTTPError(f"GitHub HTTP {code} for {resp.request.url.path}", code)
 
     def _json(self, resp: httpx.Response) -> Any:
         try:
@@ -143,14 +152,16 @@ def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | 
     return prs, reviews
 
 
-def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str) -> list[tuple[str, str, str, str]]:
-    """(id, sha, at_iso, source) of successful deploys, unordered."""
+def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
+                 known: frozenset[str] = frozenset()) -> list[tuple[str, str, str, str]]:
+    """(id, sha, at_iso, source) of successful deploys, unordered. Ids in `known` (already
+    stored) are skipped without any follow-up request."""
     repo = rc.name
     out: list[tuple[str, str, str, str]] = []
     if rc.deploy_source == "deployments":
         for d in client.paginate(f"/repos/{repo}/deployments",
                                  {"environment": rc.environment, "per_page": 100}):
-            if d["created_at"] < since:
+            if d["created_at"] < since or f"{repo}:dep-{d['id']}" in known:
                 continue
             statuses = client.get(f"/repos/{repo}/deployments/{d['id']}/statuses", {"per_page": 100})
             # A later deployment turns older ones "inactive", so a deploy counts
@@ -165,32 +176,54 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str) -> list[tuple
         for run in client.paginate(f"/repos/{repo}/actions/workflows/{rc.workflow_file}/runs",
                                    {"status": "success", "branch": branch, "per_page": 100}):
             at = run["updated_at"]
-            if at >= since:
+            if at >= since and f"{repo}:run-{run['id']}" not in known:
                 out.append((f"{repo}:run-{run['id']}", run["head_sha"], at, "workflow"))
     else:
         for rel in client.paginate(f"/repos/{repo}/releases", {"per_page": 100}):
             if rel.get("draft") or rel.get("prerelease") or not rel.get("published_at"):
                 continue
-            if rel["published_at"] < since:
+            if rel["published_at"] < since or f"{repo}:rel-{rel['id']}" in known:
                 continue
             sha = client.get(f"/repos/{repo}/commits/{rel['tag_name']}")["sha"]
             out.append((f"{repo}:rel-{rel['id']}", sha, rel["published_at"], "releases"))
     return out
 
 
-def _fetch_deploys(client: GitHubClient, rc: RepoConfig, since: str) -> list[Deploy]:
+COMPARE_UNKNOWN = (404, 422)  # sha gone (e.g. force-push) / no common ancestor
+
+
+def _fetch_deploys(client: GitHubClient, rc: RepoConfig, since: str, stored: list[Deploy]) -> list[Deploy]:
+    """Deploys newer than the repo's last stored deploy (the per-repo deploy cursor).
+
+    Stored deploys are never refetched or rewritten, so a deploy keeps its commit list
+    after it leaves the backfill window. Each new deploy is compared against the previous
+    deploy (stored or new); only a repo's very first deploy is a baseline. A compare that
+    404s/422s stores the deploy with `commits_unknown=True`; it is never retried."""
     env = rc.environment or "production"
-    raw = sorted(_raw_deploys(client, rc, since), key=lambda t: (t[2], t[0]))
+    last = max(stored, key=lambda d: (d.at, d.id), default=None)
+    raw = sorted(((id_, sha, _ts(at), src) for id_, sha, at, src
+                  in _raw_deploys(client, rc, since, frozenset(d.id for d in stored))),
+                 key=lambda t: (t[2], t[0]))
+    if last is not None:  # an unseen deploy older than the cursor cannot join the stored chain
+        raw = [t for t in raw if (t[2], t[0]) > (last.at, last.id)]
     deploys: list[Deploy] = []
-    prev_sha: str | None = None
+    prev_sha: str | None = last.sha if last else None
     for id_, sha, at, source in raw:
+        unknown = False
         if prev_sha is None:
             shas, baseline = [], True
         else:
-            cmp = client.get(f"/repos/{rc.name}/compare/{prev_sha}...{sha}")
-            shas, baseline = [c["sha"] for c in cmp.get("commits", [])], False
-        deploys.append(Deploy(id=id_, repo=rc.name, sha=sha, at=_ts(at), environment=env,
-                              source=source, status="success", commit_shas=shas, baseline=baseline))
+            baseline = False
+            try:
+                cmp = client.get(f"/repos/{rc.name}/compare/{prev_sha}...{sha}")
+                shas = [c["sha"] for c in cmp.get("commits", [])]
+            except GitHubHTTPError as e:
+                if e.status not in COMPARE_UNKNOWN:
+                    raise
+                shas, unknown = [], True
+        deploys.append(Deploy(id=id_, repo=rc.name, sha=sha, at=at, environment=env,
+                              source=source, status="success", commit_shas=shas, baseline=baseline,
+                              commits_unknown=unknown))
         prev_sha = sha
     return deploys
 
@@ -202,6 +235,7 @@ def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, curso
     reviews: list[PrReview] = []
     deploys: list[Deploy] = []
     new: dict[str, str] = {}
+    stored = store.load(Deploy)
     try:
         for rc in team.repos:
             key = f"github:{rc.name}"
@@ -209,7 +243,7 @@ def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, curso
             r_prs, r_revs = _fetch_prs(client, rc.name, team, cur, since)
             prs += r_prs
             reviews += r_revs
-            deploys += _fetch_deploys(client, rc, since)
+            deploys += _fetch_deploys(client, rc, since, [d for d in stored if d.repo == rc.name])
             seen = max((p.updated_at for p in r_prs), default=None)
             if seen is not None:
                 new[key] = iso(seen)

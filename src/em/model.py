@@ -185,6 +185,7 @@ class Deploy(Record):
     status: str
     commit_shas: list[str] = []
     baseline: bool = False
+    commits_unknown: bool = False  # compare 404/422: shipped commits cannot be known
 
 
 ALL_RECORDS: list[type[Record]] = [
