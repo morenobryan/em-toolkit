@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
@@ -19,6 +21,22 @@ def dumps(obj) -> str:
 
 def _line(rec: Record) -> str:
     return dumps(rec.model_dump(mode="json"))
+
+
+def atomic_write(path: Path, text: str) -> None:
+    """Write `text` to a temp file in the same directory, then rename it over `path`, so a
+    crash never leaves a truncated partition or state file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 class JsonlStore:
@@ -60,8 +78,7 @@ class JsonlStore:
             if diff == 0:
                 continue
             current.update(incoming)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("".join(current[k] + "\n" for k in sorted(current)), encoding="utf-8")
+            atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
             changed += diff
         return changed
 
@@ -78,7 +95,7 @@ class JsonlStore:
             for k in stale:
                 del current[k]
             if current:
-                path.write_text("".join(current[k] + "\n" for k in sorted(current)), encoding="utf-8")
+                atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
             else:
                 path.unlink()
 
@@ -104,8 +121,7 @@ class JsonlStore:
 
     def write_state(self, name: str, data: dict) -> None:
         path = self.root / "state" / f"{name}.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(dumps(data) + "\n", encoding="utf-8")
+        atomic_write(path, dumps(data) + "\n")
 
     # ---------------------------------------------------------- derived snapshots
 
@@ -124,5 +140,4 @@ class JsonlStore:
     def write_partition(self, rel: str, records: dict[str, dict]) -> None:
         """Write a derived partition deterministically: sorted by id, one record per line."""
         path = self.root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(dumps(records[k]) + "\n" for k in sorted(records)), encoding="utf-8")
+        atomic_write(path, "".join(dumps(records[k]) + "\n" for k in sorted(records)))

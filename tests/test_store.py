@@ -122,3 +122,49 @@ def test_load_dedupes_by_id_last_partition_wins(tmp_path):
     (d/"2026-10.jsonl").write_text(old.model_dump_json() + "\n")
     (d/"2026-11.jsonl").write_text(new.model_dump_json() + "\n")
     assert [c.starts_at for c in JsonlStore(tmp_path).load(Cycle)] == [new.starts_at]
+
+
+# ---------------------------------------------------------------- final finding 12
+
+
+def _crash_on_replace(monkeypatch):
+    import em.store.jsonl as jsonl_mod
+
+    def boom(src, dst):
+        raise OSError("simulated crash before rename")
+
+    monkeypatch.setattr(jsonl_mod.os, "replace", boom)
+
+
+def _assert_untouched(tmp_path, before):
+    assert snapshot_bytes(tmp_path) == before  # old content intact, no temp file left behind
+
+
+def test_upsert_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.upsert([issue("a", title="x")])
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.upsert([issue("a", title="y")])
+    _assert_untouched(tmp_path, before)
+
+
+def test_state_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.write_state("cursors", {"a": 1})
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.write_state("cursors", {"a": 2})
+    _assert_untouched(tmp_path, before)
+
+
+def test_partition_write_is_atomic(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path); s.write_partition("snapshots/metrics/2026-11.jsonl", {"x": {"id": "x", "v": 1}})
+    before = snapshot_bytes(tmp_path)
+    _crash_on_replace(monkeypatch)
+    with pytest.raises(OSError):
+        s.write_partition("snapshots/metrics/2026-11.jsonl", {"x": {"id": "x", "v": 2}})
+    _assert_untouched(tmp_path, before)

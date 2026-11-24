@@ -9,6 +9,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from em.store.jsonl import atomic_write
+
 ReviewStatus = Literal["detected", "confirmed", "needs_review"]
 Category = Literal["backlog", "todo", "active", "waiting", "done", "canceled"]
 WorkType = Literal["feature", "defect", "debt", "risk"]
@@ -199,7 +201,7 @@ def load_teams(dir: Path) -> list[TeamConfig]:
 def save_team(cfg: TeamConfig, path: Path) -> None:
     data = cfg.model_dump(mode="json")
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    Path(path).write_text(text, encoding="utf-8")
+    atomic_write(Path(path), text)
 
 
 def load_storage(path: Path) -> StorageConfig:
