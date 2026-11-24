@@ -80,6 +80,18 @@ def test_compute_twice_writes_nothing_second_time(tmp_path):
     assert snapshot_bytes(tmp_path) == before
 
 
+def test_recompute_with_fresher_data_as_of_writes_nothing(tmp_path):
+    # final finding 7: a new sync advances data_as_of and now; when no value, limit or
+    # status changed, no snapshot row is rewritten (data_as_of is not change-relevant).
+    store = synth_store(tmp_path)
+    compute_all(store, [synth_team().config], cat(), NOW, AS_OF, set(), AS_OF)
+    before = snapshot_bytes(tmp_path)
+    later = NOW + timedelta(hours=2)
+    fresher = {s: t + timedelta(hours=2) for s, t in AS_OF.items()}
+    assert compute_all(store, [synth_team().config], cat(), later, fresher, set(), fresher).rows_changed == 0
+    assert snapshot_bytes(tmp_path) == before
+
+
 def test_needs_review_workflow_yields_no_flow_numbers(tmp_path):
     team = synth_team().config; team.workflow.review.status = "needs_review"
     rows = compute_team(build_context(synth_store(tmp_path), team, cat(), NOW, AS_OF))

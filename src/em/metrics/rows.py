@@ -44,8 +44,13 @@ class MetricRow(BaseModel):
                 self.period, self.method_version)
 
     def content(self) -> dict:
-        """Serializable row without `computed_at`, for change detection."""
-        return self.model_dump(mode="json", exclude={"computed_at"})
+        """Serializable row without `computed_at` and `data_as_of`, for change detection:
+        a stored row is rewritten only when a value, limit, status or other field changes,
+        not merely because a newer sync re-confirmed it."""
+        return self.model_dump(mode="json", exclude=set(VOLATILE))
+
+
+VOLATILE = ("computed_at", "data_as_of")  # excluded from snapshot change detection
 
 
 @dataclass

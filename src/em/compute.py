@@ -17,7 +17,7 @@ from em.metrics.estimation import compute_estimation
 from em.metrics.flow import compute_flow
 from em.metrics.forecast import compute_forecast_rows
 from em.metrics.pr import compute_pr
-from em.metrics.rows import ComputeContext, MetricRow
+from em.metrics.rows import VOLATILE, ComputeContext, MetricRow
 from em.metrics.timeline import build_timelines
 from em.metrics.velocity import compute_velocity
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, State
@@ -248,12 +248,12 @@ def snapshot_id(r: MetricRow) -> str:
 
 
 def _content(obj: dict) -> dict:
-    return {k: v for k, v in obj.items() if k not in ("id", "computed_at")}
+    return {k: v for k, v in obj.items() if k != "id" and k not in VOLATILE}
 
 
 def write_snapshots(store: JsonlStore, rows: list[MetricRow]) -> int:
     """Upsert rows into snapshots/metrics/<YYYY-MM of period_start (UTC)>.jsonl by key();
-    an existing row is replaced only when its content (all but computed_at) differs."""
+    an existing row is replaced only when its content (all but computed_at, data_as_of) differs."""
     parts: dict[str, dict[str, MetricRow]] = defaultdict(dict)
     for r in rows:
         month = r.period_start.astimezone(UTC).strftime("%Y-%m")
