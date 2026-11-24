@@ -26,3 +26,172 @@ metrics:
     method_version: 1
     requires: [workflow]
     cross_team_safe: true
+  - id: flow.lead_time
+    area: flow
+    definition: >-
+      Time from creation to final completion for items done in the week.
+    formula: >-
+      For each item with final done_at in the week: (done_at - created_at) in days. value = median; extras.p85; n = done items.
+    sources: [linear]
+    unit: days
+    period_kind: week
+    min_n: 5
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.throughput
+    area: flow
+    definition: >-
+      Count of items whose final completion falls in the week.
+    formula: >-
+      Count of items with done_at in the week.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.wip
+    area: flow
+    definition: >-
+      Items in an active or waiting state at the end of the week.
+    formula: >-
+      Count of items whose category at week end (or now, if earlier) is active or waiting.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.aging_wip
+    area: flow
+    definition: >-
+      Work in progress older than the trailing 12-week P85 cycle time.
+    formula: >-
+      Of WIP items, count with (week end or now - first_active_at) above P85 cycle time of items done in the 12 weeks ending at week end; extras.threshold_days. Null when no items were done in that window.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.efficiency
+    area: flow
+    definition: >-
+      Share of elapsed working time spent active rather than waiting.
+    formula: >-
+      sum(active) / sum(active + waiting) over items done in the week that have a start.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: flow.distribution
+    area: flow
+    definition: >-
+      Mix of work types among items done in the week.
+    formula: >-
+      One row per work type (feature, defect, debt, risk): share of items done in the week.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, work_types]
+    cross_team_safe: false
+  - id: estimation.items_completed
+    area: estimation
+    definition: >-
+      Count of items done in the week, shown next to points.
+    formula: >-
+      Count of items with done_at in the week.
+    sources: [linear]
+    unit: count
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.points_completed
+    area: estimation
+    definition: >-
+      Estimated points of items done in the week.
+    formula: >-
+      Sum of points of estimated items with done_at in the week.
+    sources: [linear]
+    unit: points
+    period_kind: week
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.points_per_item
+    area: estimation
+    definition: >-
+      Average points per estimated item done in the week.
+    formula: >-
+      points completed / estimated items done.
+    sources: [linear]
+    unit: points
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.coverage
+    area: estimation
+    definition: >-
+      Share of done items that carry an estimate.
+    formula: >-
+      estimated done items / done items.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.reestimation_rate
+    area: estimation
+    definition: >-
+      Share of done items whose estimate changed after work started.
+    formula: >-
+      done items with reestimated / done items.
+    sources: [linear]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.cycle_time_by_size
+    area: estimation
+    definition: >-
+      Cycle time per estimate size over a trailing window.
+    formula: >-
+      Per points value (segment): median cycle time in days of items done in the trailing estimation_window_weeks ending at the week end (clipped to the computed weeks); extras.p85, extras.iqr.
+    sources: [linear]
+    unit: days
+    period_kind: window
+    min_n: 5
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: estimation.signal_strength
+    area: estimation
+    definition: >-
+      How well estimates rank-order cycle time over a trailing window.
+    formula: >-
+      Spearman rho of points vs cycle time days for estimated done items in the trailing estimation_window_weeks (clipped to the computed weeks); extras.ci_low/ci_high from bootstrap.
+    sources: [linear]
+    unit: rho
+    period_kind: window
+    min_n: 20
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
