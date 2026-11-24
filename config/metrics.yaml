@@ -1,0 +1,13 @@
+params:
+  mc_trials: 10000
+  mc_window_weeks: 12
+  velocity_window: 6
+  xmr_baseline_max: 20
+  xmr_min_points: 8
+  estimation_window_weeks: 26
+  bootstrap_resamples: 2000
+  backtest_horizon_weeks: 2
+  composition_threshold: 0.20
+  backfill_months: 12
+  seed: 20261124
+metrics: []
