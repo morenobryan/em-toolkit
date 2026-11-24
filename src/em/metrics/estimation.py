@@ -19,6 +19,8 @@ def compute_estimation(ctx: ComputeContext) -> list[MetricRow]:
     rows: list[MetricRow] = []
     window_weeks = ctx.catalogue.params.estimation_window_weeks
     for wk in ctx.weeks:
+        if wk.start > ctx.now:
+            continue  # future week
         rows += _week_rows(ctx, wk)
         rows += _window_rows(ctx, wk, window_weeks)
     return rows

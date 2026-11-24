@@ -664,12 +664,30 @@ def _unlinked_incident() -> tuple[Issue, list[IssueEvent]]:
     return issue, evs
 
 
+def _scope_removed_item() -> tuple[Issue, list[IssueEvent]]:
+    """EXA-901: committed to cycle-5 at start (2 pts), re-estimated to 3 on Tue W30, removed
+    from the cycle (to no cycle) on Wed W30, never done -> cycle-5 scope_removed 3 (n=1)."""
+    iid = "exa-901"
+    created = at(29, 0, 8)
+    issue = Issue(id=iid, key="EXA-901", team_id=TEAM_ID, title="Dropped from cycle", cycle_id=None,
+                  estimate=3.0, assignee_id="lin-ada", state_id="state-todo",
+                  created_at=created, updated_at=at(30, 2, 10))
+    evs = [IssueEvent(id=f"{iid}:h00:cycle", issue_id=iid, at=at(29, 1, 9), kind="cycle",
+                      from_value=None, to_value="cyc-5"),
+           IssueEvent(id=f"{iid}:h01:estimate", issue_id=iid, at=at(30, 1, 9), kind="estimate",
+                      from_value=2.0, to_value=3.0),
+           IssueEvent(id=f"{iid}:h02:cycle", issue_id=iid, at=at(30, 2, 10), kind="cycle",
+                      from_value="cyc-5", to_value=None)]
+    return issue, evs
+
+
 def synth_weeks() -> list[Period]:
     return [week_period(f"2026-W{w:02d}", TZ) for w in range(FIRST_WEEK, LAST_WEEK + 1)]
 
 
 def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_prs=(),
-              bot_review_on: int | None = None, extra_incident_unlinked: bool = False) -> ComputeContext:
+              bot_review_on: int | None = None, extra_incident_unlinked: bool = False,
+              extra_scope_removed: bool = False, now=None) -> ComputeContext:
     d = synth_team()
     team = d.config
     team.cycles.enabled = cycles_enabled
@@ -677,6 +695,10 @@ def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_pr
     if extra_incident_unlinked:
         inc, evs = _unlinked_incident()
         issues.append(inc)
+        events += evs
+    if extra_scope_removed:
+        dropped, evs = _scope_removed_item()
+        issues.append(dropped)
         events += evs
     prs = [*d.prs, *extra_prs]
     reviews = list(d.reviews)
@@ -691,7 +713,7 @@ def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_pr
         timelines=build_timelines(issues, events, team, now=NOW),
         weeks=all_weeks[-weeks:] if weeks else all_weeks,
         cycle_periods=cycle_periods(d.cycles) if cycles_enabled else [],
-        now=NOW, data_as_of=dict(DATA_AS_OF),
+        now=now or NOW, data_as_of=dict(DATA_AS_OF),
     )
 
 

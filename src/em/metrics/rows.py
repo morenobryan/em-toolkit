@@ -31,7 +31,7 @@ class MetricRow(BaseModel):
     data_as_of: datetime
     computed_at: datetime
     status: Status
-    extras: dict[str, float | str | None] = Field(default_factory=dict)
+    extras: dict[str, float | str | bool | None] = Field(default_factory=dict)
     centre: float | None = None
     upper: float | None = None
     lower: float | None = None
@@ -78,7 +78,7 @@ def make_row(
     n: int,
     coverage: float | None,
     segment: str | None = None,
-    extras: dict[str, float | str | None] | None = None,
+    extras: dict[str, float | str | bool | None] | None = None,
 ) -> MetricRow:
     """Build a row, applying catalogue gating: unconfigured sections null the value,
     and fewer than `min_n` observations mark it `low_n` (value kept)."""
@@ -90,6 +90,9 @@ def make_row(
         status = "low_n"
     else:
         status = "ok"
+    out_extras = dict(extras or {})
+    if period.end > ctx.now:
+        out_extras["open_period"] = True  # Ruling R5: the period has not ended yet
     return MetricRow(
         metric_id=metric_id,
         team=ctx.team.key,
@@ -104,5 +107,5 @@ def make_row(
         data_as_of=ctx.source_as_of(defn),
         computed_at=ctx.now,
         status=status,
-        extras=dict(extras or {}),
+        extras=out_extras,
     )

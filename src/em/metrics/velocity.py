@@ -36,6 +36,9 @@ def compute_velocity(ctx: ComputeContext) -> list[MetricRow]:
     cycle_ids = {f"cycle-{c.number}": c.id for c in ctx.cycles}
 
     for p in periods:
+        if p.start > ctx.now:
+            continue  # future period: nothing to report
+        open_period = p.end > ctx.now
         if p.kind == "cycle":
             cid = cycle_ids[p.id]
             done = [t for t in ctx.timelines.values()
@@ -44,12 +47,13 @@ def compute_velocity(ctx: ComputeContext) -> list[MetricRow]:
             done = done_between(ctx, p.start, p.end)
         est = [t for t in done if t.points is not None]
         total = float(sum(t.points for t in est))
-        series.append(total)
+        if not open_period:  # Ruling R5: open periods stay out of rolling windows
+            series.append(total)
         rows.append(make_row(ctx, "velocity.points", p, total, len(done), _ratio(len(est), len(done))))
 
         win = series[-window:]
-        m = mean(win)
-        rows.append(make_row(ctx, "velocity.rolling_mean", p, m, len(win), 1.0))
+        m = mean(win) if win else None
+        rows.append(make_row(ctx, "velocity.rolling_mean", p, m, len(win), 1.0 if win else None))
         cv = stdev(win) / m if len(win) >= 2 and m else None
         rows.append(make_row(ctx, "velocity.cv", p, cv, len(win), 1.0))
 
@@ -113,7 +117,7 @@ def _commitment_rows(ctx: ComputeContext, p: Period, cid: str) -> list[MetricRow
     rem_pts = sum(_pts(t.points_at(when)) for t, when in removed)
     carry_pts = sum(_pts(t.points) for t in carry)
 
-    return [
+    rows = [
         make_row(ctx, "commitment.say_do", p, _ratio(done_c, c_pts), n_c, _ratio(est_c, n_c),
                  extras={"committed_points": c_pts, "completed_committed_points": done_c}),
         make_row(ctx, "commitment.scope_added", p, float(add_pts), len(added), 1.0),
@@ -121,3 +125,10 @@ def _commitment_rows(ctx: ComputeContext, p: Period, cid: str) -> list[MetricRow
         make_row(ctx, "commitment.carryover_points", p, float(carry_pts), len(carry), 1.0),
         make_row(ctx, "commitment.carryover_items", p, float(len(carry)), len(carry), 1.0),
     ]
+    if p.end > ctx.now:  # end-dependent metrics are undefined until the cycle ends (R5)
+        end_dependent = {"commitment.say_do", "commitment.scope_removed",
+                         "commitment.carryover_points", "commitment.carryover_items"}
+        rows = [r.model_copy(update={"status": "insufficient_data", "value": None})
+                if r.metric_id in end_dependent and r.status != "not_configured" else r
+                for r in rows]
+    return rows
