@@ -403,3 +403,39 @@ def config_set_status(
             typer.echo(f"{t.key}: {section}{'/' + entry if entry else ''} -> {status}")
     if not touched:
         _fail("nothing matched" + (f" entry {entry}" if entry else ""))
+
+
+# ------------------------------------------------------------------- detect
+
+
+@app.command()
+def detect(
+    team_key: Annotated[str, typer.Option("--team-key", help="Linear team key, e.g. ENG.")],
+    write: Annotated[Optional[Path], typer.Option("--write", help="Write/merge the draft into this team YAML.")] = None,
+    json_out: JsonOpt = False,
+    now: NowOpt = None,
+) -> None:
+    """Draft a team config from Linear and GitHub; confirmed sections are never overwritten."""
+    from em.detect import detect_team, merge_team, review_items
+    from em.sources import SourceError
+
+    linear, github = _tokens({"linear", "github"})
+    if linear is None or github is None:
+        _fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
+    try:
+        cfg, todo = detect_team(linear, github, team_key, _now(now))
+    except SourceError as e:
+        _fail(str(e))
+    if write is not None:
+        if write.exists():
+            cfg = merge_team(load_team(write), cfg)
+            todo = review_items(cfg)
+        save_team(cfg, write)
+
+    def human(o):
+        typer.echo(f"wrote {o['path']}" if o["path"] else "draft not written (use --write)")
+        typer.echo(f"needs review ({len(o['needs_review'])}):")
+        for t in o["needs_review"]:
+            typer.echo(f"  - {t}")
+
+    _emit({"needs_review": sorted(todo), "path": str(write) if write else None}, json_out, human)

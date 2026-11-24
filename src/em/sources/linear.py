@@ -181,6 +181,23 @@ def _issue(n: dict) -> Issue:
     )
 
 
+def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[Issue], list[IssueEvent]]:
+    """All issues updated after `since` (with their history events); errors propagate."""
+    issues: list[Issue] = []
+    events: list[IssueEvent] = []
+    after = None
+    while True:
+        data = client.query(ISSUES_QUERY, {"teamId": team_id, "since": since, "cursor": after})
+        conn = data["issues"]
+        for n in conn["nodes"]:
+            issues.append(_issue(n))
+            events.extend(_events(n["id"], n["history"]["nodes"]))
+        if not conn["pageInfo"]["hasNextPage"]:
+            break
+        after = conn["pageInfo"]["endCursor"]
+    return issues, events
+
+
 def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime) -> SyncResult:
     cursor_key = f"linear:{team.linear_team_key}"
     old = cursors.get(cursor_key)
@@ -189,18 +206,7 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
     else:
         since = backfill_since(now, team.backfill_months)
     try:
-        issues: list[Issue] = []
-        events: list[IssueEvent] = []
-        after = None
-        while True:
-            data = client.query(ISSUES_QUERY, {"teamId": team.linear_team_id, "since": since, "cursor": after})
-            conn = data["issues"]
-            for n in conn["nodes"]:
-                issues.append(_issue(n))
-                events.extend(_events(n["id"], n["history"]["nodes"]))
-            if not conn["pageInfo"]["hasNextPage"]:
-                break
-            after = conn["pageInfo"]["endCursor"]
+        issues, events = fetch_issues(client, team.linear_team_id, since)
         team_node = _fetch_team(client, team.linear_team_id)
         settings, states, labels, users = _parse_settings(team_node)
         cycles, projects = _cycles_and_projects(team_node)
