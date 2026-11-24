@@ -48,7 +48,7 @@ metrics:
     sources: [linear]
     unit: count
     period_kind: week
-    min_n: 1
+    min_n: 0
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
@@ -61,7 +61,7 @@ metrics:
     sources: [linear]
     unit: count
     period_kind: week
-    min_n: 1
+    min_n: 0
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
@@ -74,7 +74,7 @@ metrics:
     sources: [linear]
     unit: count
     period_kind: week
-    min_n: 1
+    min_n: 0
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
@@ -113,7 +113,7 @@ metrics:
     sources: [linear]
     unit: count
     period_kind: week
-    min_n: 1
+    min_n: 0
     method_version: 1
     requires: [workflow, estimates]
     cross_team_safe: false
@@ -126,7 +126,7 @@ metrics:
     sources: [linear]
     unit: points
     period_kind: week
-    min_n: 1
+    min_n: 0
     method_version: 1
     requires: [workflow, estimates]
     cross_team_safe: false
@@ -194,4 +194,108 @@ metrics:
     min_n: 20
     method_version: 1
     requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: velocity.points
+    area: velocity
+    definition: >-
+      Points of items done in the period.
+    formula: >-
+      Sum of points of estimated items done in the period (cycles: items whose cycle at done_at is this cycle; weeks when cycles are off: done in the week). n = items done.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: velocity.rolling_mean
+    area: velocity
+    definition: >-
+      Mean velocity over the last velocity_window periods.
+    formula: >-
+      Mean of velocity.points over the last velocity_window periods including the current one. n = periods in window.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: velocity.cv
+    area: velocity
+    definition: >-
+      Variability of velocity over the last velocity_window periods.
+    formula: >-
+      Sample stdev (ddof=1) / mean of velocity.points over the window including the current period. Null with fewer than 2 periods or a zero mean.
+    sources: [linear]
+    unit: ratio
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates]
+    cross_team_safe: false
+  - id: commitment.say_do
+    area: commitment
+    definition: >-
+      Share of committed points completed by cycle end.
+    formula: >-
+      Committed = items in the cycle at its start, points at start. value = committed points done before cycle end / committed points; extras.committed_points, extras.completed_committed_points. n = committed items.
+    sources: [linear]
+    unit: fraction
+    period_kind: cycle
+    min_n: 1
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.scope_added
+    area: commitment
+    definition: >-
+      Points of items that entered the cycle after it started.
+    formula: >-
+      Sum of points (at join time) of items not in the cycle at start that joined before end. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.scope_removed
+    area: commitment
+    definition: >-
+      Points of items that left the cycle before end without being done.
+    formula: >-
+      Sum of points (at leave time) of items in the cycle that left before end and were not done. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.carryover_points
+    area: commitment
+    definition: >-
+      Points still open in the cycle at its end.
+    formula: >-
+      Sum of points of items in the cycle just before its end and not done by end. n = items.
+    sources: [linear]
+    unit: points
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
+    cross_team_safe: false
+  - id: commitment.carryover_items
+    area: commitment
+    definition: >-
+      Items still open in the cycle at its end.
+    formula: >-
+      Count of items in the cycle just before its end and not done by end.
+    sources: [linear]
+    unit: count
+    period_kind: cycle
+    min_n: 0
+    method_version: 1
+    requires: [workflow, estimates, cycles]
     cross_team_safe: false
