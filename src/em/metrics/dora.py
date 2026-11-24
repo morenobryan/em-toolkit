@@ -7,7 +7,7 @@ time proximity:
   shipped in a deploy) or `reverts_pr` resolves to something shipped in deploy D.
 - hotfix: a merged PR on a hotfix branch / with a hotfix label whose `linear_keys` name an
   issue whose (other) PR shipped in D.
-- incident: an issue labelled with an incident label whose `pr_urls` or relations lead to a
+- incident: an issue labelled with an incident label whose `pr_urls` or relations (either side) lead to a
   PR shipped in D. Incidents with no such link are kept as unattributed failures.
 
 The only time rule is causal ordering: a deploy that happened after the failure was
@@ -108,6 +108,12 @@ class _Index:
             for k in p.linear_keys:
                 self.prs_by_key[k.upper()].add(p.id)
         self.issue_by_key = {i.key.upper(): i for i in ctx.issues}
+        # Linear stores a relation only on the side that created it: index the reverse
+        # direction so a link made from the ticket to the incident is still seen.
+        self.related_from: dict[str, set[str]] = defaultdict(set)
+        for i in ctx.issues:
+            for rel in i.relations:
+                self.related_from[rel.issue_id].add(i.id)
         # Restoration happens when the fix ships, in any production deploy of the repo.
         self.all_deploys = sorted((d for d in ctx.deploys if d.repo in repos and not d.baseline),
                                   key=lambda d: (d.at, d.id))
@@ -163,8 +169,9 @@ def _hotfix_targets(ix: _Index, p: PullRequest) -> set[str]:
 
 def _incident_targets(ix: _Index, inc: Issue) -> set[str]:
     prs = {pid for pid in map(_pr_id_from_url, inc.pr_urls) if pid}
-    for rel in inc.relations:
-        target = ix.issue_by_id.get(rel.issue_id)
+    related = {rel.issue_id for rel in inc.relations} | ix.related_from.get(inc.id, set())
+    for iid in sorted(related):
+        target = ix.issue_by_id.get(iid)
         if target is not None:
             prs |= ix.issue_prs(target)
     return {ix.shipped[pid] for pid in prs if pid in ix.shipped}

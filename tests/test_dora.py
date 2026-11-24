@@ -213,6 +213,22 @@ def test_catalogue_entries():
     assert cat.get("dora.lead_time").min_n == 5
 
 
+def test_incident_relation_stored_on_ticket_side_is_attributed():
+    # Move the EXA-169 <-> EXA-164 link to the ticket: EXA-164.relations -> exa-169, and
+    # EXA-169.relations empty. EXA-164's PR #38 shipped in dep-3 -> still attributed there.
+    from em.model import Relation
+    ctx = synth_ctx()
+    ctx.issues = [
+        i.model_copy(update={"relations": []}) if i.key == "EXA-169"
+        else i.model_copy(update={"relations": [Relation(type="related", issue_id="exa-169")]})
+        if i.key == "EXA-164" else i
+        for i in ctx.issues]
+    f = [x for x in failures(ctx) if x.kind == "incident"]
+    assert len(f) == 1 and f[0].deploy_id == f"{REPO}:dep-3"
+    w43 = by_id(compute_dora(ctx), "2026-W43")["dora.unattributed_failures"]
+    assert w43.value == 0 and w43.extras["attribution_coverage"] == pytest.approx(1.0)
+
+
 def test_incident_linked_only_to_later_deploy_is_unattributed():
     # EXA-900 (created Wed W46 13:00Z) links to PR #49, which only ships in dep-12 (Fri W47):
     # a deploy after detection cannot have caused it.

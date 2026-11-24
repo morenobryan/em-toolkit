@@ -434,7 +434,8 @@ metrics:
       Per attributed failure detected in the week: (restored_at - detected_at) in hours, where reverts and
       hotfixes are detected at PR creation and restored when the fix deploys, and incidents run from
       creation to completion. value = median; extras.p85; extras.unrestored = failures not yet restored
-      (excluded from the median).
+      (excluded from the median). One outage can contribute two observations (e.g. an incident and the
+      revert that fixed it), since each failure source is counted separately.
     sources: [github, linear]
     unit: hours
     period_kind: week
@@ -448,7 +449,8 @@ metrics:
       Share of the week's non-baseline team deploys that ship at least one revert or hotfix PR.
     formula: >-
       deploys shipping >=1 revert or hotfix PR / non-baseline team deploys in the week;
-      extras.rework_deploys. Null when there were no deploys.
+      extras.rework_deploys. Null when there were no deploys. Only PRs attributed to the team are seen
+      (under linked_linear_team, a revert/hotfix PR without a team ticket key is not counted).
     sources: [github]
     unit: fraction
     period_kind: week
