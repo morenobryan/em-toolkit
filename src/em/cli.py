@@ -549,18 +549,28 @@ def ceremonies_set_parent(person: str, page_id: str, config: ConfigOpt = Path("c
 
 
 @ceremonies_app.command("set")
-def ceremonies_set(key: str, value: str, config: ConfigOpt = Path("config"),
-                   data: DataOpt = Path("data")) -> None:
-    """Set bryan_email, manager_email, timezone, team, notes.default, notes.by_type.<type> or notes.by_person.<id>."""
+def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] = None,
+                   unset: Annotated[bool, typer.Option("--unset", help="Clear an optional value.")] = False,
+                   config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Set bryan_email, manager_email, timezone, team, notes.default, notes.by_type.<type> or notes.by_person.<id>.
+
+    --unset clears manager_email or removes a notes.by_type / notes.by_person entry."""
     parts = key.split(".")
     ok = key in _SETTABLE or (len(parts) == 3 and parts[0] == "notes" and parts[1] in ("by_type", "by_person"))
     if not ok:
         _fail(f"unknown key {key!r}; expected one of {', '.join(_SETTABLE)}, notes.by_type.<type>, notes.by_person.<id>")
+    if unset == (value is not None):
+        _fail("give exactly one of VALUE or --unset")
+    if unset and not (key == "manager_email" or len(parts) == 3):
+        _fail(f"{key} is required and cannot be unset")
 
     def mutate(raw):
         node = raw
         for p in parts[:-1]:
             node = node[p]
+        if unset:
+            node.pop(parts[-1], None) if len(parts) == 3 else node.__setitem__(parts[-1], None)
+            return
         node[parts[-1]] = value
         if parts[:2] == ["notes", "by_type"] and parts[2] not in ("report_1on1", "manager_1on1", "retro", "daily"):
             raise ValueError(f"unknown meeting type {parts[2]!r}")
@@ -569,7 +579,82 @@ def ceremonies_set(key: str, value: str, config: ConfigOpt = Path("config"),
                 raise ValueError("notes source must be granola, gemini or manual")
 
     _edit_ceremonies(config, data, mutate)
-    typer.echo(f"{key}: {value}")
+    typer.echo(f"{key}: {'(unset)' if unset else value}")
+
+
+def _load_cer(config: Path, data: Path) -> CeremoniesConfig:
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    return load_ceremonies(path)
+
+
+def _aware(text: str, tz: ZoneInfo, what: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        _fail(f"invalid {what} {text!r}; expected an ISO datetime")
+    return dt.astimezone(tz) if dt.tzinfo else dt.replace(tzinfo=tz)
+
+
+@ceremonies_app.command("capture-window")
+def ceremonies_capture_window(now: Annotated[str, typer.Option("--now", help="ISO datetime.")],
+                              config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                              json_out: JsonOpt = False) -> None:
+    """Start (00:00 local) of the previous working day before --now: fetch events ended since then."""
+    from em.ceremonies.workdays import previous_working_day
+    cfg = _load_cer(config, data)
+    tz = ZoneInfo(cfg.timezone)
+    day = previous_working_day(_aware(now, tz, "--now").date(), cfg.holidays)
+    out = {"fetch_since": datetime.combine(day, time(0, 0), tzinfo=tz).isoformat()}
+    _emit(out, json_out, lambda o: typer.echo(o["fetch_since"]))
+
+
+@ceremonies_app.command("notes-cutoff")
+def ceremonies_notes_cutoff(ended: Annotated[str, typer.Option("--ended", help="ISO datetime the meeting ended.")],
+                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                            json_out: JsonOpt = False) -> None:
+    """07:00 local on the next working day after the meeting's local end date."""
+    from em.ceremonies.workdays import next_working_day as _nwd
+    cfg = _load_cer(config, data)
+    tz = ZoneInfo(cfg.timezone)
+    day = _nwd(_aware(ended, tz, "--ended").date(), cfg.holidays)
+    out = {"cutoff": datetime.combine(day, time(7, 0), tzinfo=tz).isoformat()}
+    _emit(out, json_out, lambda o: typer.echo(o["cutoff"]))
+
+
+@ceremonies_app.command("next-working-day")
+def ceremonies_next_working_day(date_: Annotated[str, typer.Option("--date", help="YYYY-MM-DD.")],
+                                config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                                json_out: JsonOpt = False) -> None:
+    """The next working day after --date, skipping weekends and configured holidays."""
+    from em.ceremonies.workdays import next_working_day as _nwd
+    cfg = _load_cer(config, data)
+    try:
+        d = date.fromisoformat(date_)
+    except ValueError:
+        _fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
+    _emit({"date": _nwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+
+
+@ceremonies_app.command("check")
+def ceremonies_check(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                     json_out: JsonOpt = False) -> None:
+    """Fail if the data repo still holds synthetic seed values (@example.com, team exa)."""
+    real = Path(data) / "config" / "ceremonies.yaml"
+    problems: list[str] = []
+    if not real.exists():
+        problems.append(f"{real} does not exist")
+    else:
+        if load_ceremonies(real).team == "exa":
+            problems.append(f"{real}: team is the synthetic 'exa'")
+        for f in [real, *sorted((Path(data) / "config").rglob("*.yaml"))]:
+            if f.exists() and "@example.com" in f.read_text():
+                problems.append(f"{f}: contains an @example.com value")
+    _emit({"ok": not problems, "problems": sorted(set(problems))}, json_out,
+          lambda o: typer.echo("ok" if o["ok"] else "\n".join(o["problems"])))
+    if problems:
+        raise typer.Exit(1)
 
 
 @ceremonies_app.command("validate-capture")

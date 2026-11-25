@@ -126,3 +126,40 @@ def test_capture_skill_states_every_fallback():
     t = (ROOT / "skills/em-capture/SKILL.md").read_text()
     assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send"))
     assert "ceremonies show --json" in t
+
+
+def test_parent_page_check_and_per_person_closing_text():
+    for rel in ("skills/em-capture/SKILL.md", "skills/em-ceremonies-setup/SKILL.md"):
+        t = (ROOT / rel).read_text()
+        assert "person_parent_pages" in t and "never rely on a person property" in t.lower(), rel
+    t = (ROOT / "skills/em-capture/SKILL.md").read_text()
+    assert "parent id" in t and "person_id" in t
+
+
+def test_linear_spike_requires_explicit_approval():
+    t = (ROOT / "skills/em-ceremonies-setup/SKILL.md").read_text()
+    assert "explicit approval" in t and "visible to the team" in t and "notify" in t
+    assert "em-toolkit capability test, please ignore" in t and "no `retro` label" in t
+
+
+def test_data_push_always_has_message():
+    for f in [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/ceremonies-capture.md", *ROOT.glob("docs/ceremonies*.md")]:
+        for m in re.finditer(r"`uv run em data push([^`]*)`", f.read_text()):
+            assert "-m " in m.group(1), (f, m.group(0))
+
+
+def test_capture_uses_date_commands_and_idempotent_retry():
+    t = (ROOT / "skills/em-capture/SKILL.md").read_text()
+    assert "capture-window" in t and "notes-cutoff" in t and "waiting" in t.lower()
+    assert "asked" in t and "source_event" in t
+
+
+def test_setup_clears_seed_values_and_spikes_before_structure():
+    t = (ROOT / "skills/em-ceremonies-setup/SKILL.md").read_text()
+    assert "--unset" in t and "uv run em ceremonies check" in t and "set team" in t
+    assert t.index("Run the capability spike") < t.index("Create the Notion structure")
+
+
+def test_capture_schedule_checks_granola_from_cloud():
+    t = (ROOT / "schedules/ceremonies-capture.md").read_text()
+    assert "granola_search" in t and "set-capability" in t

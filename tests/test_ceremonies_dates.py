@@ -1,0 +1,85 @@
+import json
+
+from typer.testing import CliRunner
+
+from em.cli import app
+
+
+def _setup(tmp_path, holidays="[]"):
+    cfgdir = tmp_path / "config"
+    cfgdir.mkdir()
+    (cfgdir / "ceremonies.example.yaml").write_text(
+        f"team: t\nbryan_email: b@corp.test\ntimezone: Europe/Berlin\nholidays: {holidays}\n")
+    data = tmp_path / "data"
+    data.mkdir()
+    return ["--config", str(cfgdir), "--data", str(data), "--json"], data
+
+
+def _run(args, *a):
+    r = CliRunner().invoke(app, ["ceremonies", *a, *args])
+    return r, (json.loads(r.output) if r.exit_code == 0 and r.output.startswith(("{", "[")) else None)
+
+
+def test_cutoff_friday_meeting_is_monday_0700_local(tmp_path):
+    args, _ = _setup(tmp_path)
+    r, out = _run(args, "notes-cutoff", "--ended", "2026-11-27T16:30:00+01:00")
+    assert r.exit_code == 0, r.output
+    assert out["cutoff"] == "2026-11-30T07:00:00+01:00"
+
+
+def test_cutoff_uses_local_date_and_skips_holiday(tmp_path):
+    args, _ = _setup(tmp_path, "[2026-12-25]")
+    # 23:30 UTC on Thu 24th is Fri 25th (holiday) 00:30 in Berlin -> next working day is Mon 28th
+    r, out = _run(args, "notes-cutoff", "--ended", "2026-12-24T23:30:00Z")
+    assert out["cutoff"] == "2026-12-28T07:00:00+01:00"
+    r, out = _run(args, "notes-cutoff", "--ended", "2026-12-24T10:00:00+01:00")
+    assert out["cutoff"] == "2026-12-28T07:00:00+01:00"
+
+
+def test_capture_window_on_monday_starts_friday_midnight_local(tmp_path):
+    args, _ = _setup(tmp_path)
+    r, out = _run(args, "capture-window", "--now", "2026-11-30T08:37:00+01:00")
+    assert out["fetch_since"] == "2026-11-27T00:00:00+01:00"
+    r, out = _run(args, "capture-window", "--now", "2026-12-01T08:37:00+01:00")
+    assert out["fetch_since"] == "2026-11-30T00:00:00+01:00"
+
+
+def test_capture_window_skips_holiday(tmp_path):
+    args, _ = _setup(tmp_path, "[2026-11-27]")
+    r, out = _run(args, "capture-window", "--now", "2026-11-30T08:37:00+01:00")
+    assert out["fetch_since"] == "2026-11-26T00:00:00+01:00"
+
+
+def test_next_working_day(tmp_path):
+    args, _ = _setup(tmp_path, "[2026-11-30]")
+    r, out = _run(args, "next-working-day", "--date", "2026-11-27")
+    assert out == {"date": "2026-12-01"}
+    assert _run(args, "next-working-day", "--date", "nope")[0].exit_code == 1
+
+
+def test_unset_manager_email_and_by_person(tmp_path):
+    args, data = _setup(tmp_path)
+    plain = args[:-1]
+    run = lambda *a: CliRunner().invoke(app, ["ceremonies", "set", *a, *plain])  # noqa: E731
+    assert run("manager_email", "m@corp.test").exit_code == 0
+    assert run("notes.by_person.alex", "manual").exit_code == 0
+    assert run("manager_email", "--unset").exit_code == 0
+    assert run("notes.by_person.alex", "--unset").exit_code == 0
+    shown = json.loads(CliRunner().invoke(app, ["ceremonies", "show", *args]).output)
+    assert shown["manager_email"] is None and shown["notes"]["by_person"] == {}
+    assert run("bryan_email", "--unset").exit_code == 1
+    assert run("manager_email").exit_code == 1
+
+
+def test_check_fails_on_seed_values(tmp_path):
+    args, data = _setup(tmp_path)
+    plain = args[:-1]
+    (tmp_path / "config/ceremonies.example.yaml").write_text(
+        "team: exa\nbryan_email: bryan@example.com\ntimezone: Europe/Berlin\n")
+    CliRunner().invoke(app, ["ceremonies", "set", "timezone", "Europe/Berlin", *plain])
+    r = CliRunner().invoke(app, ["ceremonies", "check", *args])
+    assert r.exit_code == 1 and "exa" in r.output and "@example.com" in r.output
+    for k, v in (("team", "real"), ("bryan_email", "b@corp.test")):
+        CliRunner().invoke(app, ["ceremonies", "set", k, v, *plain])
+    r = CliRunner().invoke(app, ["ceremonies", "check", *args])
+    assert r.exit_code == 0 and json.loads(r.output)["ok"] is True

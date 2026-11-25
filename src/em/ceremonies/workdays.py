@@ -40,3 +40,11 @@ def working_days_overdue(due: date, today: date, holidays: Iterable[date]) -> in
 
 def next_working_day(d: date, holidays: Iterable[date]) -> date:
     return add_working_days(d, 1, holidays)
+
+
+def previous_working_day(d: date, holidays: Iterable[date]) -> date:
+    off = set(holidays)
+    current = d - timedelta(days=1)
+    while current.weekday() in _WEEKEND or current in off:
+        current -= timedelta(days=1)
+    return current
