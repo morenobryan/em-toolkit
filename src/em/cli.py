@@ -13,6 +13,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from em.ceremonies.classify import classify
 from em.ceremonies.events import CalendarEvent
+from em.ceremonies.items import ActionItem
+from em.ceremonies.nudges import select_nudges
 from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
 from em.compute import ISSUE_AREAS, build_context, compute_all
 from em.config import (
@@ -46,6 +48,8 @@ ceremonies_app = typer.Typer(help="Ceremonies (1:1s, retros, dailies).", no_args
 app.add_typer(ceremonies_app, name="ceremonies")
 meetings_app = typer.Typer(help="Calendar meeting classification.", no_args_is_help=True)
 app.add_typer(meetings_app, name="meetings")
+nudges_app = typer.Typer(help="Action item nudge selection.", no_args_is_help=True)
+app.add_typer(nudges_app, name="nudges")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -530,5 +534,44 @@ def meetings_classify(events: Annotated[Path, typer.Option("--events", help="JSO
     def human(rows_):
         for c in rows_:
             typer.echo(f"{c['start']}  {c['type']}  {c['person_id'] or '-'}  {c['event_id']}")
+
+    _emit(out, json_out, human)
+
+
+# ------------------------------------------------------------------- nudges
+
+
+@nudges_app.command("due")
+def nudges_due(items: Annotated[Path, typer.Option("--items", help="JSON array of open action items.")],
+               today: Annotated[str, typer.Option("--today", help="Today, YYYY-MM-DD.")],
+               config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+               team: TeamOpt = None, json_out: JsonOpt = False) -> None:
+    """Decide which overdue action items get a nudge draft and which are only listed for Bryan."""
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    cfg = load_ceremonies(path)
+    teams = _team_files(config, data, team)
+    if not teams:
+        _fail("no teams configured")
+    if len(teams) > 1:
+        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+    try:
+        day = date.fromisoformat(today)
+    except ValueError:
+        _fail(f"invalid --today {today!r}; expected YYYY-MM-DD")
+    try:
+        parsed = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
+    except (ValidationError, OSError) as exc:
+        _fail(f"invalid items file {items}: {exc}")
+    drafts, for_bryan = select_nudges(parsed, day, cfg, teams[0][1])
+    out = {"drafts": [d.model_dump(mode="json") for d in drafts],
+           "for_bryan": [f.model_dump(mode="json") for f in for_bryan]}
+
+    def human(o):
+        for d in o["drafts"]:
+            typer.echo(f"draft  {d['person_id']}  {d['channel']}  {','.join(d['item_ids'])}")
+        for f in o["for_bryan"]:
+            typer.echo(f"bryan  {f['item_id']}  {f['reason']}")
 
     _emit(out, json_out, human)
