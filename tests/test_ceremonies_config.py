@@ -53,3 +53,30 @@ def test_cli_set_capability_round_trip(tmp_path):
     assert json.loads(r.output)["capabilities"]["notion_todo_blocks"] == "ok"
     bad = CliRunner().invoke(app, ["ceremonies", "set-capability", "nope", "ok", *args])
     assert bad.exit_code == 1
+
+
+def test_set_capability_never_touches_example(tmp_path):
+    cfgdir = tmp_path / "config"
+    cfgdir.mkdir()
+    ex = cfgdir / "ceremonies.example.yaml"
+    ex.write_text(Path("config/ceremonies.example.yaml").read_text())
+    before = ex.read_bytes()
+    data = tmp_path / "data"
+    data.mkdir()
+    r = CliRunner().invoke(app, ["ceremonies", "set-capability", "gmail_send", "ok",
+                                 "--config", str(cfgdir), "--data", str(data)])
+    assert r.exit_code == 0, r.output
+    assert ex.read_bytes() == before
+    assert load_ceremonies(data / "config/ceremonies.yaml").capabilities["gmail_send"] == "ok"
+    s = CliRunner().invoke(app, ["ceremonies", "show", "--config", str(cfgdir), "--data", str(data)])
+    assert s.output.splitlines()[0].startswith("# read ") and "data repo" in s.output.splitlines()[0]
+
+
+def test_save_is_byte_stable(tmp_path):
+    from em.ceremonies.config import save_ceremonies
+    c = load_ceremonies(Path("config/ceremonies.example.yaml"))
+    p = tmp_path / "a.yaml"
+    save_ceremonies(c, p)
+    first = p.read_bytes()
+    save_ceremonies(load_ceremonies(p), p)
+    assert p.read_bytes() == first

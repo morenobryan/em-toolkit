@@ -105,6 +105,15 @@ def ceremonies_path(config_dir: Path, data_dir: Path) -> Path:
     return real if real.exists() else Path(config_dir) / EXAMPLE_FILE
 
 
+def writable_ceremonies_path(config_dir: Path, data_dir: Path) -> Path:
+    """Always <data>/config/ceremonies.yaml; seeded from the example if missing, so write
+    commands never touch the code repo."""
+    real = Path(data_dir) / DATA_CEREMONIES
+    if not real.exists():
+        atomic_write(real, (Path(config_dir) / EXAMPLE_FILE).read_text())
+    return real
+
+
 def load_ceremonies(path: Path) -> CeremoniesConfig:
     raw = yaml.safe_load(Path(path).read_text()) or {}
     return CeremoniesConfig.model_validate(raw)

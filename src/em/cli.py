@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import typer
 
-from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies
+from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
 from em.compute import ISSUE_AREAS, build_context, compute_all
 from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
@@ -480,7 +480,8 @@ def ceremonies_show(config: ConfigOpt = Path("config"), data: DataOpt = Path("da
         _fail(f"no ceremonies config at {path}")
     cfg = load_ceremonies(path)
     _emit(cfg.model_dump(mode="json"), as_json,
-          lambda d: typer.echo(f"# {path}\n" + yaml.safe_dump(d, sort_keys=False)))
+          lambda d: typer.echo(f"# read {path} ({'example fallback' if path.name == 'ceremonies.example.yaml' else 'data repo'})\n"
+                               + yaml.safe_dump(d, sort_keys=False)))
 
 
 @ceremonies_app.command("set-capability")
@@ -491,7 +492,7 @@ def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("co
         _fail(f"unknown capability {key!r}; expected one of {', '.join(CAPABILITY_KEYS)}")
     if value not in ("ok", "missing", "unknown"):
         _fail("value must be ok, missing or unknown")
-    path = ceremonies_path(config, data)
+    path = writable_ceremonies_path(config, data)
     cfg = load_ceremonies(path)
     cfg.capabilities[key] = value  # type: ignore[assignment]
     save_ceremonies(cfg, path)
