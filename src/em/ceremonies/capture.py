@@ -6,7 +6,9 @@ from datetime import date
 from typing import Literal
 
 from em.ceremonies.config import CeremoniesConfig, MeetingType
-from em.ceremonies.items import ActionItem
+from pydantic import field_validator
+
+from em.ceremonies.items import ActionItem, normalize_id
 from em.config import ConfigModel
 
 OwnerKind = Literal["bryan", "report", "manager", "team_member", "other"]
@@ -31,6 +33,11 @@ class ItemUpdate(ConfigModel):
     due: date | None = None
     note: str | None = None
     evidence: str
+
+    @field_validator("item_id", mode="before")
+    @classmethod
+    def _norm_id(cls, v: str) -> str:
+        return normalize_id(v)
 
 
 class RetroPart(ConfigModel):
@@ -110,17 +117,22 @@ def validate_capture(raw: dict, known_items: list[ActionItem],
         if n.owner_kind in ("report", "team_member") and not n.person_id:
             raise CaptureError(f"new item {n.title!r}: owner_kind {n.owner_kind} needs a person_id")
 
-    open_by_key = {(_norm(k.title), k.person_id): k for k in known_items if k.status == "open"}
+    open_by_key = {(_norm(k.title), k.person_id, k.owner_kind): k for k in known_items if k.status == "open"}
     questions: list[str] = []
     kept: list[NewItem] = []
     for n in res.new_items:
         if n.confidence == "low":
             questions.append(f"Did {n.person_id or n.owner_kind} commit to: {n.title}?")
             continue
-        match = open_by_key.get((_norm(n.title), n.person_id))
+        match = open_by_key.get((_norm(n.title), n.person_id, n.owner_kind))
         if match is not None:
             res.updates.append(ItemUpdate(item_id=match.id, evidence=n.evidence))
             continue
         kept.append(n)
     res.new_items = kept
+    seen: set[str] = set()
+    for u in res.updates:
+        if u.item_id in seen:
+            raise CaptureError(f"more than one update for {u.item_id} (restated items count as updates)")
+        seen.add(u.item_id)
     return res, questions

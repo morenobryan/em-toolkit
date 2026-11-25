@@ -87,7 +87,8 @@ def test_low_confidence_question_falls_back_to_owner_kind():
 
 
 def test_restated_open_item_is_not_duplicated():
-    r, _ = validate_capture(result(new_items=[new(title="  Write the  RFC ", person_id="alex")]),
+    # owner_kind must match too (final finding 19): A1 is a report-owned item.
+    r, _ = validate_capture(result(new_items=[new(title="  Write the  RFC ", owner_kind="report", person_id="alex")]),
                             [known("A1", title="write the rfc", person_id="alex")], cfg())
     assert r.new_items == []
     assert [(u.item_id, u.status, u.due, u.note) for u in r.updates] == [("A1", None, None, None)]
@@ -196,3 +197,48 @@ def test_r2_vague_caching_talk_is_not_an_item_or_question():
     r, q = validate_capture(raw, fixture_known_items(), cfg())
     assert not any("caching" in i.title.lower() or "caching" in i.evidence.lower() for i in r.new_items)
     assert not any("caching" in x.lower() for x in q)
+
+
+# Final finding 3 (Ruling P14): Notion Unique IDs ("A-12") normalize to "A12".
+@pytest.mark.parametrize("raw", ["A-12", "A12"])
+def test_action_item_id_normalizes(raw):
+    assert known(raw).id == "A12"
+
+
+@pytest.mark.parametrize("bad", ["A-", "B12", "A-1-2", "12", "a12"])
+def test_action_item_id_rejects_other_shapes(bad):
+    with pytest.raises(ValueError):
+        known(bad)
+
+
+def test_parse_tag_accepts_both_forms_and_tag_emits_compact():
+    from em.ceremonies.items import parse_tag, tag
+    assert parse_tag("Send the RFC [A-12]") == "A12"
+    assert parse_tag("Send the RFC [A12]") == "A12"
+    assert parse_tag("[A-1] then [A2]") == "A2"
+    assert tag("A-12") == "[A12]" and tag("A12") == "[A12]"
+
+
+def test_update_item_id_normalizes_against_known():
+    r, _ = validate_capture(result(updates=[upd("A-1", status="done")]), [known("A-1")], cfg())
+    assert [u.item_id for u in r.updates] == ["A1"]
+
+
+# Final finding 19: the restated-item key includes owner_kind; duplicate updates are rejected.
+def test_restated_title_with_other_owner_kind_is_new():
+    # A1 is alex's own (report) item; Bryan committing to the same title for alex is a new item.
+    r, _ = validate_capture(result(new_items=[new(title="Write the RFC", owner_kind="bryan", person_id="alex")]),
+                            [known("A1", title="Write the RFC", person_id="alex")], cfg())
+    assert len(r.new_items) == 1 and r.updates == []
+
+
+def test_two_updates_for_one_item_rejected():
+    with pytest.raises(CaptureError, match="more than one update for A1"):
+        validate_capture(result(updates=[upd("A1", status="done"), upd("A-1", note="x")]), [known("A1")], cfg())
+
+
+def test_restated_item_plus_explicit_update_rejected():
+    with pytest.raises(CaptureError, match="more than one update for A1"):
+        validate_capture(result(new_items=[new(title="Write the RFC", owner_kind="report", person_id="alex")],
+                                updates=[upd("A1", status="done")]),
+                         [known("A1", title="Write the RFC", person_id="alex")], cfg())
