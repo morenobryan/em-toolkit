@@ -242,3 +242,21 @@ def test_restated_item_plus_explicit_update_rejected():
         validate_capture(result(new_items=[new(title="Write the RFC", owner_kind="report", person_id="alex")],
                                 updates=[upd("A1", status="done")]),
                          [known("A1", title="Write the RFC", person_id="alex")], cfg())
+
+
+# Final finding 6 (Ruling P16): each question carries its cleaned low-confidence item, so
+# "yes N" in em-approve can create it through validate-capture without re-extracting.
+def test_cli_validate_capture_returns_low_confidence_items(tmp_path):
+    (tmp_path / "data" / "config").mkdir(parents=True)
+    (tmp_path / "data" / "config" / "ceremonies.yaml").write_text(
+        "team: exa\nbryan_email: bryan@example.com\nmanager_email: manager@example.com\ntimezone: UTC\n")
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([i.model_dump(mode="json") for i in fixture_known_items()]))
+    good = tmp_path / "good.json"
+    good.write_text((FIX / "r2.expected.json").read_text())
+    args = ["--items", str(items), "--config", str(tmp_path), "--data", str(tmp_path / "data"), "--json"]
+    body = json.loads(CliRunner().invoke(app, ["ceremonies", "validate-capture", "--file", str(good), *args]).output)
+    assert body["low_confidence"] == [{
+        "question": "Did blake commit to: Write the runbook?",
+        "item": {"title": "Write the runbook", "owner_kind": "report", "person_id": "blake", "due": None,
+                 "confidence": "low", "evidence": "the runbook was mentioned in passing"}}]

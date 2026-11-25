@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import typer
 from pydantic import TypeAdapter, ValidationError
 
-from em.ceremonies.capture import CaptureError, validate_capture
+from em.ceremonies.capture import CaptureError, validate_capture_detail
 from em.ceremonies.classify import classify
 from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
@@ -758,12 +758,13 @@ def ceremonies_validate_capture(
     try:
         raw = json.loads(Path(file).read_text())
         known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
-        result, questions = validate_capture(raw, known, cfg)
+        result, questions, low = validate_capture_detail(raw, known, cfg)
     except CaptureError as exc:
         _fail(f"capture rejected: {exc}")
     except (ValidationError, ValueError, OSError) as exc:
         _fail(f"invalid capture input: {exc}")
-    out = {"result": result.model_dump(mode="json"), "questions": questions}
+    out = {"result": result.model_dump(mode="json"), "questions": questions,
+           "low_confidence": [{"question": q, "item": n.model_dump(mode="json")} for q, n in zip(questions, low)]}
     _emit(out, True, lambda d: None)
 
 

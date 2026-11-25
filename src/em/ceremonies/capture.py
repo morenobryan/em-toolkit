@@ -65,6 +65,13 @@ def _norm(title: str) -> str:
 def validate_capture(raw: dict, known_items: list[ActionItem],
                      cfg: CeremoniesConfig) -> tuple[CaptureResult, list[str]]:
     """Parse and check a capture. Returns the cleaned result plus questions for Bryan."""
+    res, questions, _ = validate_capture_detail(raw, known_items, cfg)
+    return res, questions
+
+
+def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig
+                            ) -> tuple[CaptureResult, list[str], list[NewItem]]:
+    """As validate_capture, plus the cleaned low-confidence items, aligned with the questions."""
     res = CaptureResult.model_validate(raw)
     mt = res.meeting_type
     limit = cfg.evidence_max_chars
@@ -119,10 +126,12 @@ def validate_capture(raw: dict, known_items: list[ActionItem],
 
     open_by_key = {(_norm(k.title), k.person_id, k.owner_kind): k for k in known_items if k.status == "open"}
     questions: list[str] = []
+    low: list[NewItem] = []
     kept: list[NewItem] = []
     for n in res.new_items:
         if n.confidence == "low":
             questions.append(f"Did {n.person_id or n.owner_kind} commit to: {n.title}?")
+            low.append(n)
             continue
         match = open_by_key.get((_norm(n.title), n.person_id, n.owner_kind))
         if match is not None:
@@ -135,4 +144,4 @@ def validate_capture(raw: dict, known_items: list[ActionItem],
         if u.item_id in seen:
             raise CaptureError(f"more than one update for {u.item_id} (restated items count as updates)")
         seen.add(u.item_id)
-    return res, questions
+    return res, questions, low
