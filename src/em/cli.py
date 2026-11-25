@@ -22,6 +22,7 @@ from em.config import (
 )
 from em.datarepo import DataRepoError, pull, push
 from em.metrics.forecast import forecast_how_many, forecast_when
+from em.metrics.person import person_facts
 from em.periods import week_id
 from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run, teams_dir
 from em.query import describe, rows
@@ -50,6 +51,8 @@ meetings_app = typer.Typer(help="Calendar meeting classification.", no_args_is_h
 app.add_typer(meetings_app, name="meetings")
 nudges_app = typer.Typer(help="Action item nudge selection.", no_args_is_help=True)
 app.add_typer(nudges_app, name="nudges")
+person_app = typer.Typer(help="Plain per-person facts for 1:1 prep.", no_args_is_help=True)
+app.add_typer(person_app, name="person")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -573,5 +576,35 @@ def nudges_due(items: Annotated[Path, typer.Option("--items", help="JSON array o
             typer.echo(f"draft  {d['person_id']}  {d['channel']}  {','.join(d['item_ids'])}")
         for f in o["for_bryan"]:
             typer.echo(f"bryan  {f['item_id']}  {f['reason']}")
+
+    _emit(out, json_out, human)
+
+
+# ------------------------------------------------------------------- person
+
+
+@person_app.command("facts")
+def person_facts_cmd(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                     team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                     json_out: JsonOpt = False, now: NowOpt = None) -> None:
+    """Last N closed weeks vs the person's own previous M weeks (plain facts, no signals)."""
+    path = ceremonies_path(config, data)
+    weeks = load_ceremonies(path).person_facts if path.exists() else None
+    _, ctxs = _contexts(config, data, _now(now), team)
+    found = [ctx for t, ctx in ctxs if any(p.id == person for p in t.people)]
+    if not found:
+        _fail(f"unknown person: {person}")
+    if len(found) > 1:
+        _fail(f"{person} is in several teams; pass --team " + " | ".join(c.team.key for c in found))
+    kw = {"current_weeks": weeks.current_weeks, "previous_weeks": weeks.previous_weeks} if weeks else {}
+    out = person_facts(found[0], person, **kw).model_dump(mode="json")
+
+    def human(o):
+        typer.echo(f"{o['person_id']}: {o['status']}" + (" (ramping)" if o["ramping"] else ""))
+        typer.echo(f"  current {', '.join(o['current_weeks']) or '-'}; "
+                   f"previous {', '.join(o['previous_weeks']) or '-'}")
+        for f in o["facts"]:
+            typer.echo(f"  {f['id']}: current {f['current']} (n={f['n_current']}), "
+                       f"previous median {f['previous_median']} (n={f['n_previous']})")
 
     _emit(out, json_out, human)
