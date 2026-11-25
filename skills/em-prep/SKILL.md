@@ -9,7 +9,7 @@ Goal: give Bryan a short, factual brief for one meeting. A brief is private: it 
 
 ## Before you start
 
-- Run `uv run em data pull`, then `uv run em ceremonies show --json`. Note the Notion ids, `person_parent_pages`, the `retro` settings (`recurring_theme_min`, `recurring_theme_window`, `theme_metric_areas`, `label`) and the `capabilities` map. If a needed Notion id is missing, stop and point Bryan to `em-ceremonies-setup`.
+- Run `uv run em data pull`, then `uv run em ceremonies show --json`. Note the Notion ids, `person_parent_pages`, `person_one_on_one_dbs`, the `retro` settings (`recurring_theme_min`, `recurring_theme_window`, `theme_metric_areas`, `label`) and the `capabilities` map. If a needed Notion id is missing, stop and point Bryan to `em-ceremonies-setup`.
 - Today's date is `uv run em ceremonies today --json` (field `date`).
 - Identify the meeting: from the event (when called by `em-brief`) or by asking Bryan. If the event is not yet classified, save the event to a temp JSON file as an array and run `uv run em meetings classify --events <file> --json`. The type is `report_1on1`, `manager_1on1` or `retro`.
 - Every date, working-day count and number comes from an `em` command. Never compute a date, a ratio, a change or a ranking yourself: quote what `em` returns.
@@ -24,10 +24,11 @@ For the person in the event (`person_id` from the classifier):
 3. **Metrics worth a look.** Run `uv run em person facts --person <ID> --json` (add `--team <KEY>` if the person is in several teams).
    - If `status` is not `ok`, show nothing for this section (no placeholder numbers) and say once "no metrics available" without naming the reason.
    - Otherwise list the `facts` ordered by their `order` field, ascending. Quote each fact's `current`, `previous_median`, `n_current` and `n_previous` verbatim, with the fact id in plain words (items completed, PRs merged, reviews given, cycle time in days).
+   - Label the units exactly. For the three count facts (items completed, PRs merged, reviews given), `current` is "per week (mean of the last N weeks)" with N = `n_current`, and `previous_median` is "per week (median of the previous M weeks)" with M = `n_previous`; the line reads "PRs merged: <current> per week (mean of the last <n_current> weeks), previous <previous_median> per week (median of the previous <n_previous> weeks)". For cycle time, both values are a median in days over completed items, and `n_current` / `n_previous` are item counts: "cycle time: <current> days (median of <n_current> items), previous <previous_median> days (median of <n_previous> items)".
    - If `ramping` is true, show the ramp flag next to the section heading: the person is inside the ramp period, so their history is short.
    - Never compute or display a ratio, percentage, difference, colour, signal or ranking. `order` already carries the ranking; the facts are plain values, not a verdict.
 4. **How they're doing.** From the last 3 Private Notes for that person, newest first: quote or summarise the observations, each with the note's date. Do not mix in other people's notes.
-5. **Their topics.** From the person's next 1:1 page (found under that person's `person_parent_pages` entry): the "Your topics" section as the report wrote it. Read only that page, and only after confirming its parent is that person's configured parent page.
+5. **Their topics.** From the person's 1:1 page for this meeting: the row in that person's `person_one_on_one_dbs` database whose Calendar event id is this event id. Read the "Your topics" section as the report wrote it. Read only that row, and only after confirming its database is that person's configured `person_one_on_one_dbs` entry and that database's parent is their `person_parent_pages` entry. If there is no such row, write "none".
 
 ## Manager 1:1 brief
 
@@ -54,7 +55,7 @@ Create one page in the Briefs database: Date (today, from the run's date), Kind 
 
 ## Privacy rules
 
-1. Before reading a shared 1:1 page, verify that its parent is that person's configured `person_parent_pages` entry (never rely on a Person property). Write nothing to shared pages from this skill.
+1. Before reading a shared 1:1 page, verify that it is a row of that person's configured `person_one_on_one_dbs` database and that this database's parent is that person's configured `person_parent_pages` entry (never rely on a Person property). Write nothing to shared pages from this skill.
 2. Private Notes, observations and briefs are never written to shared pages, Slack (except Bryan's DM to himself) or email.
 3. Notes or transcripts are never copied anywhere. Only extracted items and short evidence quotes (max 200 characters) are stored, in Bryan's private Notion.
 4. Nothing per-person goes into the code repo, logs, or `em` output files outside the data repo. Keep temp files out of the code repo and delete them when done.
