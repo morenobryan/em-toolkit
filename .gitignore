@@ -7,3 +7,5 @@ __pycache__/
 # (<data>/config/teams/); only the synthetic example belongs in this repo.
 config/teams/*.yaml
 !config/teams/example.yaml
+# Real ceremonies config holds per-person data; it lives in the data repo.
+config/ceremonies.yaml

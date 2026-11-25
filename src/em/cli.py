@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import typer
 
+from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies
 from em.compute import ISSUE_AREAS, build_context, compute_all
 from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
@@ -38,6 +39,8 @@ app.add_typer(forecast_app, name="forecast")
 app.add_typer(ramp_app, name="ramp")
 app.add_typer(baseline_app, name="baseline")
 app.add_typer(config_app, name="config")
+ceremonies_app = typer.Typer(help="Ceremonies (1:1s, retros, dailies).", no_args_is_help=True)
+app.add_typer(ceremonies_app, name="ceremonies")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -462,3 +465,34 @@ def detect(
             typer.echo(f"  - {t}")
 
     _emit({"needs_review": sorted(todo), "path": str(target) if target else None}, json_out, human)
+
+
+# ------------------------------------------------------------------ ceremonies
+
+
+@ceremonies_app.command("show")
+def ceremonies_show(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                    as_json: JsonOpt = False) -> None:
+    """Print the resolved ceremonies config."""
+    import yaml
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    cfg = load_ceremonies(path)
+    _emit(cfg.model_dump(mode="json"), as_json,
+          lambda d: typer.echo(f"# {path}\n" + yaml.safe_dump(d, sort_keys=False)))
+
+
+@ceremonies_app.command("set-capability")
+def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("config"),
+                              data: DataOpt = Path("data")) -> None:
+    """Record a connector capability: ok, missing or unknown."""
+    if key not in CAPABILITY_KEYS:
+        _fail(f"unknown capability {key!r}; expected one of {', '.join(CAPABILITY_KEYS)}")
+    if value not in ("ok", "missing", "unknown"):
+        _fail("value must be ok, missing or unknown")
+    path = ceremonies_path(config, data)
+    cfg = load_ceremonies(path)
+    cfg.capabilities[key] = value  # type: ignore[assignment]
+    save_ceremonies(cfg, path)
+    typer.echo(f"{key}: {value}")
