@@ -1,0 +1,6 @@
+{"event_id": "evt-r2", "meeting_type": "report_1on1",
+ "decisions": ["Skip the Friday demo this month"],
+ "new_items": [
+  {"title": "Pair with Casey on the release checklist", "owner_kind": "report", "person_id": "blake", "due": "2026-11-18", "confidence": "high", "evidence": "I'll pair with Casey on the checklist before the 18th."},
+  {"title": "Write the runbook", "owner_kind": "report", "person_id": "blake", "due": null, "confidence": "low", "evidence": "the runbook was mentioned in passing"}],
+ "updates": [], "blockers": [], "observations": [], "growth_mentions": [], "retro": null}

@@ -1,0 +1,7 @@
+{"event_id": "evt-m1", "meeting_type": "manager_1on1",
+ "decisions": ["Hold hiring until the plan lands"],
+ "new_items": [
+  {"title": "Share the Q1 headcount plan", "owner_kind": "manager", "person_id": null, "due": "2026-11-20", "confidence": "high", "evidence": "I'll get you the headcount plan by the 20th."},
+  {"title": "Draft the reorg proposal", "owner_kind": "bryan", "person_id": null, "due": null, "confidence": "high", "evidence": "Bryan will draft the reorg proposal."}],
+ "updates": [], "blockers": [], "observations": ["Manager noted the team seemed stretched"],
+ "growth_mentions": [], "retro": null}

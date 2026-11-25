@@ -1,0 +1,6 @@
+{"event_id": "evt-t1", "meeting_type": "retro",
+ "decisions": [],
+ "new_items": [
+  {"title": "Draft a review SLA proposal", "owner_kind": "team_member", "person_id": "devon", "due": null, "confidence": "high", "evidence": "I can draft a review SLA proposal."}],
+ "updates": [], "blockers": [], "observations": [], "growth_mentions": [],
+ "retro": {"went_well": ["New deploy pipeline saved time", "Pairing on incidents"], "didnt": ["Unclear ticket scope", "Late reviews"], "themes": ["review latency"]}}

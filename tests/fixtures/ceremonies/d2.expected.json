@@ -1,0 +1,6 @@
+{"event_id": "evt-d2", "meeting_type": "daily",
+ "decisions": [],
+ "new_items": [
+  {"title": "Fix the flaky checkout test", "owner_kind": "team_member", "person_id": "casey", "due": "2026-11-18", "confidence": "high", "evidence": "I'll fix the flaky checkout test today."}],
+ "updates": [{"item_id": "A2", "status": "done", "due": null, "note": null, "evidence": "finished the release checklist pairing"}],
+ "blockers": [], "observations": [], "growth_mentions": [], "retro": null}

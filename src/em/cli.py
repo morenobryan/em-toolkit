@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import typer
 from pydantic import TypeAdapter, ValidationError
 
+from em.ceremonies.capture import CaptureError, validate_capture
 from em.ceremonies.classify import classify
 from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
@@ -509,6 +510,29 @@ def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("co
     cfg.capabilities[key] = value  # type: ignore[assignment]
     save_ceremonies(cfg, path)
     typer.echo(f"{key}: {value}")
+
+
+@ceremonies_app.command("validate-capture")
+def ceremonies_validate_capture(
+        file: Annotated[Path, typer.Option("--file", help="CaptureResult JSON.")],
+        items: Annotated[Path, typer.Option("--items", help="JSON array of open action items.")],
+        config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+        json_out: JsonOpt = False) -> None:
+    """Strictly validate an extracted capture before anything is written."""
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    cfg = load_ceremonies(path)
+    try:
+        raw = json.loads(Path(file).read_text())
+        known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
+        result, questions = validate_capture(raw, known, cfg)
+    except CaptureError as exc:
+        _fail(f"capture rejected: {exc}")
+    except (ValidationError, ValueError, OSError) as exc:
+        _fail(f"invalid capture input: {exc}")
+    out = {"result": result.model_dump(mode="json"), "questions": questions}
+    _emit(out, True, lambda d: None)
 
 
 # ------------------------------------------------------------------ meetings

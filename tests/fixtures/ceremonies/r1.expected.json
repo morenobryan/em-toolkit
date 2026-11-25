@@ -1,0 +1,8 @@
+{"event_id": "evt-r1", "meeting_type": "report_1on1",
+ "decisions": ["Keep the weekly deploy window as is"],
+ "new_items": [
+  {"title": "Send the design doc for the billing retry", "owner_kind": "report", "person_id": "alex", "due": "2026-11-13", "confidence": "high", "evidence": "I'll send the design doc to you by Friday."},
+  {"title": "Review the PR backlog", "owner_kind": "bryan", "person_id": null, "due": null, "confidence": "high", "evidence": "Bryan will review the PR backlog next week."}],
+ "updates": [{"item_id": "A1", "status": "done", "due": null, "note": null, "evidence": "the onboarding checklist is done now"}],
+ "blockers": [], "observations": ["Seemed a bit tired but upbeat about the new project"],
+ "growth_mentions": ["system design"], "retro": null}
