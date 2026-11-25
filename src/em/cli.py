@@ -518,7 +518,8 @@ def _edit_ceremonies(config: Path, data: Path, mutate) -> None:
     path = writable_ceremonies_path(config, data)
     raw = load_ceremonies(path).model_dump(mode="json")
     try:
-        mutate(raw)
+        if mutate(raw) is False:  # no-op: leave the file untouched
+            return
         cfg = CeremoniesConfig.model_validate(raw)
     except (_VE, KeyError, ValueError) as exc:
         _fail(f"rejected: {exc}")
@@ -567,9 +568,19 @@ def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] =
     def mutate(raw):
         node = raw
         for p in parts[:-1]:
-            node = node.setdefault(p, {})
+            nxt = node.get(p) if unset else node[p]
+            if nxt is None:  # only reachable when unsetting: nothing to remove
+                return False
+            node = nxt
         if unset:
-            node.pop(parts[-1], None) if len(parts) == 3 else node.__setitem__(parts[-1], None)
+            if len(parts) == 3:
+                if parts[-1] not in node:
+                    return False
+                node.pop(parts[-1])
+            else:
+                if node.get(parts[-1]) is None:
+                    return False
+                node[parts[-1]] = None
             return
         node[parts[-1]] = value
         if parts[:2] == ["notes", "by_type"] and parts[2] not in ("report_1on1", "manager_1on1", "retro", "daily"):

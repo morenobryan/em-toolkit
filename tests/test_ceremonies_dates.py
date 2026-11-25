@@ -88,6 +88,10 @@ def test_check_fails_on_seed_values(tmp_path):
 def test_unset_missing_entries_is_noop(tmp_path):
     args, data = _setup(tmp_path)
     plain = args[:-1]
+    CliRunner().invoke(app, ["ceremonies", "set", "timezone", "Europe/Berlin", *plain])
+    f = data / "config/ceremonies.yaml"
+    before = f.read_bytes()
     for k in ("notes.by_type.retro", "notes.by_person.nobody", "manager_email"):
         r = CliRunner().invoke(app, ["ceremonies", "set", k, "--unset", *plain])
         assert r.exit_code == 0, (k, r.output)
+        assert f.read_bytes() == before, k
