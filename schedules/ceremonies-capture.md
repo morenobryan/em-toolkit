@@ -1,11 +1,11 @@
-Scheduled capture for em-toolkit, every 2 hours on weekdays at :37 (cron `37 8,10,12,14,16,18 * * 1-5`, offset from the sync schedule). Two repos are selected: the code repo (read-only) and the private data repo. Connectors enabled: Calendar, Notion, Granola, Drive (Gemini notes), Slack, Gmail, Linear. This run is non-interactive and only drafts.
+Scheduled capture for em-toolkit, every 2 hours on weekdays at :37 (cron `CRON_TZ=<tz> 37 8-18/2 * * 1-5`, in the team's timezone, offset from the sync schedule). Two repos are selected: the code repo (read-only) and the private data repo. Connectors enabled: only Google Calendar, Notion, Granola and Google Drive (Gemini notes). No Slack, Gmail or Linear: this task cannot send anything or create tickets. This run is non-interactive and only drafts.
 
 Run these steps in order:
 
 1. `uv sync`
 2. `uv run em data pull`
 3. If `uv run em ceremonies show --json` has `granola_search` as `unknown` and the notes source is granola, check it now from this cloud run: search Granola for a recent meeting of Bryan's and confirm the notes are detailed enough for owners and dates. Record the result with `uv run em ceremonies set-capability granola_search ok` (or `missing` if the search fails).
-4. Run the `em-capture` skill non-interactively. Where it would ask Bryan something (a missing notes source, a failed validation, a low-confidence item), record the question in Notion for the next brief and continue.
+4. Run the `em-capture` skill non-interactively. Where it would ask Bryan something (a missing notes source, a failed validation, a low-confidence item), record the question on the meeting's Captured Meetings row for the next brief and continue.
 5. Only if the ceremonies config changed during the run (for example a capability flag), run `uv run em data push -m "ceremonies: capture config"`. Otherwise do not push.
 6. End with a short summary: meetings captured, meetings waiting for notes, and questions recorded for Bryan.
 
