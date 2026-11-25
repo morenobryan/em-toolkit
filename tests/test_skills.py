@@ -54,7 +54,7 @@ def test_schedule_and_setup_docs_exist():
 
 def _command_lines():
     files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "schedules/ceremonies-capture.md",
-             ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md"]
+             ROOT / "schedules/ceremonies-brief.md", ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md"]
     for f in files:
         for line in f.read_text().splitlines():
             for code in re.findall(r"`([^`]*)`", line):
@@ -91,7 +91,7 @@ def test_partial_run_instruction_and_no_push_chain():
 NEW = ["em-ceremonies-setup", "em-capture", "em-prep", "em-brief", "em-approve"]
 
 
-@pytest.mark.parametrize("name", ["em-ceremonies-setup", "em-capture"])
+@pytest.mark.parametrize("name", ["em-ceremonies-setup", "em-capture", "em-prep", "em-brief", "em-approve"])
 def test_new_skill_frontmatter_rules(name):
     text = (ROOT / f"skills/{name}/SKILL.md").read_text()
     fm = yaml.safe_load(text.split("---")[1])
@@ -143,7 +143,8 @@ def test_linear_spike_requires_explicit_approval():
 
 
 def test_data_push_always_has_message():
-    for f in [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/ceremonies-capture.md", *ROOT.glob("docs/ceremonies*.md")]:
+    for f in [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/ceremonies-capture.md",
+              ROOT / "schedules/ceremonies-brief.md", *ROOT.glob("docs/ceremonies*.md")]:
         for m in re.finditer(r"`uv run em data push([^`]*)`", f.read_text()):
             assert "-m " in m.group(1), (f, m.group(0))
 
@@ -169,3 +170,41 @@ def test_setup_step4_lists_source_meeting_and_question_properties():
     t = (ROOT / "skills/em-ceremonies-setup/SKILL.md").read_text()
     step4 = t[t.index("Create the Notion structure"):t.index("Record the ids")]
     assert "Drafts also carry Source meeting (event id)" in step4 and "Question property" in step4
+
+
+def test_approve_only_acts_on_explicit_approval():
+    t = (ROOT / "skills/em-approve/SKILL.md").read_text().lower()
+    assert "expired" in t and "current session" in t and "parent" in t
+    assert "person_parent_pages" in t and "notion_todo_blocks" in t and "linear_create_issue" in t
+    assert "slack_dm_as_user" in t and "gmail_send" in t and "action items" in t
+
+
+def test_prep_quotes_person_facts_verbatim():
+    t = (ROOT / "skills/em-prep/SKILL.md").read_text()
+    assert "uv run em person facts" in t and "never compute" in t.lower()
+    assert "`order`" in t and "briefs database" in t.lower()
+
+
+def test_brief_creates_pages_and_expires_drafts():
+    t = (ROOT / "skills/em-brief/SKILL.md").read_text()
+    assert "person_parent_pages" in t and "Development focus" in t and "next-working-day" in t
+    assert "working-days-between" in t and "draft_expiry_working_days" in t
+    assert "nudges due" in t and "self-DM" in t
+
+
+def test_brief_schedule_only_self_dm():
+    t = (ROOT / "schedules/ceremonies-brief.md").read_text().lower()
+    assert "self-dm" in t and "never send" in t
+    assert "1-5" not in t or "0 7" in t
+
+
+def test_setup_docs_project2_section():
+    t = (ROOT / "docs/setup.md").read_text()
+    assert "CRON_TZ=<tz> 0 7 * * 1-5" in t and "CRON_TZ=<tz> 37 8-18/2 * * 1-5" in t
+    assert "em-ceremonies-setup" in t and "works council" in t.lower() and "Granola" in t
+
+
+def test_every_new_skill_uses_uv_run_em():
+    for n in NEW:
+        for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", (ROOT / f"skills/{n}/SKILL.md").read_text()):
+            assert cmd.startswith("uv run em "), (n, cmd)

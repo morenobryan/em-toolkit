@@ -25,6 +25,7 @@ class Fact(BaseModel):
     previous_median: float | None
     n_current: int
     n_previous: int
+    order: int = 0  # 1 = largest relative change against the person's own history
 
 
 class PersonFacts(BaseModel):
@@ -34,6 +35,18 @@ class PersonFacts(BaseModel):
     current_weeks: list[str]
     previous_weeks: list[str]
     facts: list[Fact]
+
+
+def rank_facts(facts: list[Fact]) -> list[Fact]:
+    """Set `order` (1-based): |current - previous_median| / previous_median descending; facts with
+    no current value or a missing/zero previous median rank last; ties broken by fact id.
+    The ratio is used for ordering only and is never exposed."""
+    def key(f: Fact):
+        if f.current is None or not f.previous_median:
+            return (1, 0.0, f.id)
+        return (0, -abs(f.current - f.previous_median) / f.previous_median, f.id)
+    ranked = sorted(facts, key=key)
+    return [f.model_copy(update={"order": i}) for f in facts for i, r in enumerate(ranked, 1) if r.id == f.id]
 
 
 def _find(ctx: ComputeContext, person_id: str) -> Person:
@@ -108,9 +121,9 @@ def person_facts(ctx: ComputeContext, person_id: str, current_weeks: int = 4,
                 and not is_bot(r.author) and not same_login(r.author, authors[r.pr_id])]
     cycle = [(t.done_at, (t.done_at - t.first_active_at).total_seconds() / 86400)
              for t in done if t.first_active_at is not None]
-    return result("ok", [
+    return result("ok", rank_facts([
         _count_fact("items_completed", [t.done_at for t in done], cur, prev),
         _count_fact("prs_merged", merged, cur, prev),
         _count_fact("reviews_given", reviewed, cur, prev),
         _cycle_fact(cycle, cur, prev),
-    ])
+    ]))

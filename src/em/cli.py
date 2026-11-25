@@ -648,6 +648,21 @@ def ceremonies_next_working_day(date_: Annotated[str, typer.Option("--date", hel
     _emit({"date": _nwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
 
 
+@ceremonies_app.command("working-days-between")
+def ceremonies_working_days_between(from_: Annotated[str, typer.Option("--from", help="YYYY-MM-DD.")],
+                                    to: Annotated[str, typer.Option("--to", help="YYYY-MM-DD.")],
+                                    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                                    json_out: JsonOpt = False) -> None:
+    """Working days after --from up to and including --to (0 if --to is not later); holidays skipped."""
+    from em.ceremonies.workdays import working_days_overdue
+    cfg = _load_cer(config, data)
+    try:
+        a, b = date.fromisoformat(from_), date.fromisoformat(to)
+    except ValueError:
+        _fail("invalid --from/--to; expected YYYY-MM-DD")
+    _emit({"days": working_days_overdue(a, b, cfg.holidays)}, json_out, lambda o: typer.echo(o["days"]))
+
+
 @ceremonies_app.command("check")
 def ceremonies_check(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                      json_out: JsonOpt = False) -> None:
