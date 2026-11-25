@@ -174,3 +174,30 @@ def test_cli_person_facts_json(tmp_path):
     human = runner.invoke(app, args(config, data, "person", "facts", "--person", "ada", "--team", "EXA",
                                     "--now", NOW.isoformat()))
     assert human.exit_code == 0 and "items_completed" in human.stdout
+
+
+# Final finding 7: reviews are counted per (PR, reviewer), keeping the earliest submission.
+# Both tests use the opt-in `extra_reviews` synth param, so no existing value changes.
+def _ada_rev(pr: int, when, suffix: str) -> PrReview:
+    return PrReview(id=f"example-org/app#{pr}:rev-{suffix}", pr_id=f"example-org/app#{pr}",
+                    author="Ada-Synth", state="COMMENTED", submitted_at=when)
+
+
+def test_second_submission_on_same_pr_counts_once():
+    # ada already reviewed #43 on Wed W45 (2026-11-04). A second submission on #43 in W46
+    # would make W46 [#45, #43] = 2 and the mean (0, 1, 2, 2) / 4 = 1.25 if counted per
+    # submission. Deduped by (pr, reviewer) keeping the earliest, W45 keeps it: mean stays 1.0.
+    ctx = synth_ctx(extra_reviews=[_ada_rev(43, at(46, 3, 10), "again")])
+    rv = facts_by_id(person_facts(ctx, "ada"))["reviews_given"]
+    assert rv.current == pytest.approx(EXPECTED_ADA_REVIEWS)
+    assert rv.previous_median == pytest.approx(EXPECTED_ADA_PREV_REVIEWS)
+
+
+def test_dedupe_keeps_earliest_submission():
+    # An EARLIER submission by ada on #43, in W40 (previous window), becomes the one kept:
+    #   current W44..W47 -> [0, 0 (#43 moved out), 1, 2] -> mean 0.75;
+    #   previous W36..W43 -> [0, 1, 1, 0, 1 (#43), 0, 1, 1] -> median 1.0.
+    ctx = synth_ctx(extra_reviews=[_ada_rev(43, at(40, 2, 10), "early")])
+    rv = facts_by_id(person_facts(ctx, "ada"))["reviews_given"]
+    assert rv.current == pytest.approx(0.75)
+    assert rv.previous_median == pytest.approx(1.0)

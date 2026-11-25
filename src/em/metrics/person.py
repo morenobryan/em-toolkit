@@ -116,9 +116,16 @@ def person_facts(ctx: ComputeContext, person_id: str, current_weeks: int = 4,
     prs = team_prs(ctx)
     authors = {p.id: p.author for p in prs}
     merged = [p.merged_at for p in prs if p.merged_at is not None and same_login(p.author, login)]
-    reviewed = [r.submitted_at for r in ctx.reviews
-                if r.pr_id in authors and same_login(r.author, login)
-                and not is_bot(r.author) and not same_login(r.author, authors[r.pr_id])]
+    # One review per (PR, reviewer): several submissions on the same PR count once, at the
+    # earliest submitted_at. All submissions here are by `login`, so keying by PR suffices.
+    first_review: dict[str, datetime] = {}
+    for r in ctx.reviews:
+        if (r.pr_id in authors and same_login(r.author, login)
+                and not is_bot(r.author) and not same_login(r.author, authors[r.pr_id])):
+            prev_t = first_review.get(r.pr_id)
+            if prev_t is None or r.submitted_at < prev_t:
+                first_review[r.pr_id] = r.submitted_at
+    reviewed = list(first_review.values())
     cycle = [(t.done_at, (t.done_at - t.first_active_at).total_seconds() / 86400)
              for t in done if t.first_active_at is not None]
     return result("ok", rank_facts([
