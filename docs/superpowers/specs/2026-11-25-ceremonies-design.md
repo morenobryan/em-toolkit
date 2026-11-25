@@ -1,6 +1,6 @@
 # EM Toolkit — Project 2: Ceremony follow-up + 1:1 prep
 
-Status: draft for Bryan's approval · Date: 2026-11-25 · Owner: Bryan (Engineering Manager)
+Status: approved (amended by build rulings P1–P16) · Date: 2026-11-25 · Owner: Bryan (Engineering Manager)
 Builds on: `2026-11-24-foundation-design.md` (Project 1, merged)
 
 ## 1. Intent
@@ -29,7 +29,7 @@ Meetings in scope: **1:1s with his reports, 1:1s with his own manager, retros, a
 8. **Nudges:** drafts for overdue items owned by others, approved by Bryan in a Claude session.
 9. **The 07:00 weekday brief:**
    - today's meetings, each with its prep brief;
-   - blockers from yesterday's syncs;
+   - blockers from the previous working day's syncs;
    - Bryan's own overdue items;
    - meetings whose notes couldn't be found;
    - everything waiting for approval.
@@ -91,7 +91,7 @@ All of this sits in a page tree private to Bryan, except the shared 1:1 pages.
 
 | Database | Visible to | Purpose | Key properties |
 |---|---|---|---|
-| **1:1 Pages** | Each page is shared with Bryan and that one report only | The shared agenda and agreements for one 1:1 | Person, Date, Calendar event id, Status (upcoming / held / captured) |
+| **1:1 Pages** (one inline database per report, inside that report's shared parent page — Ruling P12) | Rows inherit the parent page's sharing: Bryan and that one report only | The shared agenda and agreements for one 1:1 | Person, Date, Calendar event id, Status (upcoming / held / captured) |
 | **Private Notes** | Bryan | Bryan's notes per meeting: observations, wellbeing threads, decisions | Meeting type, Person (if any), Date, Event id, Notes source link |
 | **Action Items** | Bryan | The single tracker | Title, Owner (Bryan / report / manager / other), Person, Source type (1:1, manager 1:1, retro, daily), Source meeting (event id), Due, Status (open / done / dropped), Created, Last nudged, Confidence, Evidence (a short quote, max 200 characters) |
 | **Growth Plans** | Bryan | Development topics per person per review cycle | Person, Cycle (e.g. "2027 H1"), Topic, Agreed on, Last discussed |
@@ -161,7 +161,7 @@ calendar alone.
   becomes an update, never a new row. Updates to the private database apply immediately; ticking
   the matching to-do on a shared page waits for approval like any shared-page write.
 - **Closing items** also happens three other ways: the report ticks a to-do on their shared page;
-  Bryan says so in a session ("done 3", "drop 5") during `em-approve` or `em-brief`; or a retro
+  Bryan says so in a session ("done A12", "drop A15", by item id) during `em-approve` or `em-brief`; or a retro
   ticket's Linear status becomes done.
 
 **Where outputs go:**
@@ -195,6 +195,8 @@ and an unmatched tick is shown to Bryan instead of guessing.
 After a report 1:1 is captured, or in the 07:00 run for any 1:1 tomorrow that has no page yet,
 a 1:1 Pages entry is created for the next scheduled occurrence. It has these sections:
 - **Agreed actions:** to-dos for that person's open items, in both directions (approval-gated).
+  em-brief queues one `shared_page_update` draft per new page listing them; items owned by the manager,
+  team members or others never appear on a report's page (Ruling P13). Pages are created by em-brief only (P10).
 - **Development focus:** that person's current growth topics, shown automatically, with no approval needed (decided by Bryan: they were agreed with the report in the review).
 - **Your topics:** empty, for the report to fill.
 - **Notes:** empty, and private notes never go here.
@@ -253,14 +255,19 @@ list. Bryan replies in plain language ("send 1 and 3, skip 2", "edit 4: …"). T
 - approved shared-page to-dos are written;
 - each Draft's status is updated.
 
-Drafts expire after 3 working days (status `expired`), so stale nudges are never sent. Nothing
+Nudge and agenda-reminder drafts expire after 3 working days (status `expired`), so stale nudges are never
+sent. Linear-ticket and shared-page drafts never expire; the brief shows their age (Ruling P15). Drafts
+waiting on a manual step (copy-paste, Gmail draft, manual ticket) stay `approved` and are listed until
+Bryan confirms. Open questions and "no notes" meetings are resolved with "yes N", "no N", "skip N" or
+"paste N" (Ruling P16). Action-item ids come from a Notion Unique ID property, normalized to `A12` (P14).
+Nothing
 is ever sent or written without an explicit approval in the current session.
 
 ### 7.9 The 07:00 brief (skill `em-brief`, cloud schedule)
 
 1. A Briefs page is created with:
    - today's meetings, with links to their prep briefs;
-   - blockers from yesterday's dailies;
+   - blockers from the previous working day's dailies;
    - Bryan's overdue items;
    - manager-owned open items;
    - meetings with no notes, and low-confidence questions;
