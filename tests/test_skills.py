@@ -163,3 +163,9 @@ def test_setup_clears_seed_values_and_spikes_before_structure():
 def test_capture_schedule_checks_granola_from_cloud():
     t = (ROOT / "schedules/ceremonies-capture.md").read_text()
     assert "granola_search" in t and "set-capability" in t
+
+
+def test_setup_step4_lists_source_meeting_and_question_properties():
+    t = (ROOT / "skills/em-ceremonies-setup/SKILL.md").read_text()
+    step4 = t[t.index("Create the Notion structure"):t.index("Record the ids")]
+    assert "Source meeting (event id)" in step4 and "Question property" in step4

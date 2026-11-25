@@ -83,3 +83,11 @@ def test_check_fails_on_seed_values(tmp_path):
         CliRunner().invoke(app, ["ceremonies", "set", k, v, *plain])
     r = CliRunner().invoke(app, ["ceremonies", "check", *args])
     assert r.exit_code == 0 and json.loads(r.output)["ok"] is True
+
+
+def test_unset_missing_entries_is_noop(tmp_path):
+    args, data = _setup(tmp_path)
+    plain = args[:-1]
+    for k in ("notes.by_type.retro", "notes.by_person.nobody", "manager_email"):
+        r = CliRunner().invoke(app, ["ceremonies", "set", k, "--unset", *plain])
+        assert r.exit_code == 0, (k, r.output)

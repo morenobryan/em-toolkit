@@ -567,7 +567,7 @@ def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] =
     def mutate(raw):
         node = raw
         for p in parts[:-1]:
-            node = node[p]
+            node = node.setdefault(p, {})
         if unset:
             node.pop(parts[-1], None) if len(parts) == 3 else node.__setitem__(parts[-1], None)
             return
