@@ -20,7 +20,7 @@ class NudgeDraft(ConfigModel):
 
 class ForBryan(ConfigModel):
     item_id: str
-    reason: Literal["bryan_owned", "manager_owned", "other_owner", "no_contact"]
+    reason: Literal["bryan_owned", "manager_owned", "other_owner", "no_contact", "from_manager_1on1"]
 
 
 def _num(item_id: str) -> int:
@@ -47,18 +47,23 @@ def select_nudges(items: list[ActionItem], today: date, cfg: CeremoniesConfig,
             continue
         if it.owner_kind == "bryan":
             for_bryan.append(ForBryan(item_id=it.id, reason="bryan_owned"))
+            continue
         elif it.owner_kind == "manager":
             for_bryan.append(ForBryan(item_id=it.id, reason="manager_owned"))
+            continue
         elif it.owner_kind == "other":
             for_bryan.append(ForBryan(item_id=it.id, reason="other_owner"))
-        elif it.source_type == "report_1on1" and it.owner_kind in ("report", "team_member"):
+            continue
+        elif it.source_type == "retro":
+            continue
+        elif it.source_type == "manager_1on1":
+            for_bryan.append(ForBryan(item_id=it.id, reason="from_manager_1on1"))
+            continue
+        elif it.source_type == "report_1on1":
             reason = "overdue_1on1"
-        elif it.source_type == "daily" and it.owner_kind in ("report", "team_member") \
-                and over > n.daily_overdue_working_days:
+        elif it.source_type == "daily" and over > n.daily_overdue_working_days:
             reason = "overdue_daily"
         else:
-            continue
-        if it.owner_kind in ("bryan", "manager", "other"):
             continue
         if it.last_nudged is not None and \
                 working_days_overdue(it.last_nudged, today, hol) < n.nudge_every_working_days:

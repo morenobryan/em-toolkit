@@ -120,3 +120,33 @@ def test_cli_due(tmp_path):
 def test_cli_rejects_bad_items(tmp_path):
     r = _cli(tmp_path, [{"id": "X1"}])
     assert r.exit_code == 1
+
+
+def test_holidays_pass_through():
+    c = cfg()
+    c.holidays = [date(2026, 11, 30)]
+    i = item("A1", due=date(2026, 11, 27))
+    assert select_nudges([i], date(2026, 11, 30), c, team())[0] == []
+    assert select_nudges([i], date(2026, 12, 1), c, team())[0] != []
+
+
+def test_retro_item_with_report_owner_ignored():
+    assert select_nudges([item("A1", source_type="retro")], TODAY, cfg(), team()) == ([], [])
+
+
+def test_team_member_owned_report_1on1_drafted():
+    d, _ = select_nudges([item("A1", owner_kind="team_member")], TODAY, cfg(), team())
+    assert [(x.person_id, x.item_ids) for x in d] == [("alex", ["A1"])]
+
+
+def test_unknown_person_is_no_contact():
+    d, b = select_nudges([item("A1", person_id="ghost")], TODAY, cfg(), team())
+    assert d == [] and [(x.item_id, x.reason) for x in b] == [("A1", "no_contact")]
+
+
+def test_manager_1on1_report_item_listed_for_bryan():
+    d, b = select_nudges([item("A1", source_type="manager_1on1"),
+                          item("A2", source_type="manager_1on1", owner_kind="team_member"),
+                          item("A3", source_type="manager_1on1", due=TODAY)], TODAY, cfg(), team())
+    assert d == [] and [(x.item_id, x.reason) for x in b] == [("A1", "from_manager_1on1"),
+                                                             ("A2", "from_manager_1on1")]
