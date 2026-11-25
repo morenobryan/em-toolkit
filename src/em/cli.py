@@ -16,7 +16,7 @@ from em.ceremonies.classify import classify
 from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
-from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
+from em.ceremonies.config import CAPABILITY_KEYS, CeremoniesConfig, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
 from em.compute import ISSUE_AREAS, build_context, compute_all
 from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
@@ -509,6 +509,66 @@ def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("co
     cfg = load_ceremonies(path)
     cfg.capabilities[key] = value  # type: ignore[assignment]
     save_ceremonies(cfg, path)
+    typer.echo(f"{key}: {value}")
+
+
+def _edit_ceremonies(config: Path, data: Path, mutate) -> None:
+    """Apply mutate(raw_dict) to the data-repo ceremonies.yaml; re-validate against the model before saving."""
+    from pydantic import ValidationError as _VE
+    path = writable_ceremonies_path(config, data)
+    raw = load_ceremonies(path).model_dump(mode="json")
+    try:
+        mutate(raw)
+        cfg = CeremoniesConfig.model_validate(raw)
+    except (_VE, KeyError, ValueError) as exc:
+        _fail(f"rejected: {exc}")
+    save_ceremonies(cfg, path)
+
+
+_NOTION_KEYS = ("action_items", "private_notes", "one_on_one_pages", "growth_plans", "retro_summaries",
+                "drafts", "captured_meetings", "briefs", "template_id")
+_SETTABLE = ("bryan_email", "manager_email", "timezone", "team", "notes.default")
+
+
+@ceremonies_app.command("set-notion")
+def ceremonies_set_notion(key: str, value: str, config: ConfigOpt = Path("config"),
+                          data: DataOpt = Path("data")) -> None:
+    """Record a Notion database id (or the template id) in the data-repo config."""
+    if key not in _NOTION_KEYS:
+        _fail(f"unknown notion key {key!r}; expected one of {', '.join(_NOTION_KEYS)}")
+    _edit_ceremonies(config, data, lambda raw: raw["notion"].__setitem__(key, value))
+    typer.echo(f"notion.{key}: {value}")
+
+
+@ceremonies_app.command("set-parent")
+def ceremonies_set_parent(person: str, page_id: str, config: ConfigOpt = Path("config"),
+                          data: DataOpt = Path("data")) -> None:
+    """Record the Notion parent page of a person's shared 1:1 pages."""
+    _edit_ceremonies(config, data, lambda raw: raw["notion"]["person_parent_pages"].__setitem__(person, page_id))
+    typer.echo(f"parent page for {person}: {page_id}")
+
+
+@ceremonies_app.command("set")
+def ceremonies_set(key: str, value: str, config: ConfigOpt = Path("config"),
+                   data: DataOpt = Path("data")) -> None:
+    """Set bryan_email, manager_email, timezone, team, notes.default, notes.by_type.<type> or notes.by_person.<id>."""
+    parts = key.split(".")
+    ok = key in _SETTABLE or (len(parts) == 3 and parts[0] == "notes" and parts[1] in ("by_type", "by_person"))
+    if not ok:
+        _fail(f"unknown key {key!r}; expected one of {', '.join(_SETTABLE)}, notes.by_type.<type>, notes.by_person.<id>")
+
+    def mutate(raw):
+        node = raw
+        for p in parts[:-1]:
+            node = node[p]
+        node[parts[-1]] = value
+        if parts[:2] == ["notes", "by_type"] and parts[2] not in ("report_1on1", "manager_1on1", "retro", "daily"):
+            raise ValueError(f"unknown meeting type {parts[2]!r}")
+        if parts[:2] == ["notes", "by_type"] or parts[:2] == ["notes", "by_person"]:
+            if value not in ("granola", "gemini", "manual"):
+                raise ValueError("notes source must be granola, gemini or manual")
+
+    _edit_ceremonies(config, data, mutate)
     typer.echo(f"{key}: {value}")
 
 

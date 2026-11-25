@@ -80,3 +80,52 @@ def test_save_is_byte_stable(tmp_path):
     first = p.read_bytes()
     save_ceremonies(load_ceremonies(p), p)
     assert p.read_bytes() == first
+
+
+def _setup_dirs(tmp_path):
+    cfgdir = tmp_path / "config"
+    cfgdir.mkdir()
+    ex = cfgdir / "ceremonies.example.yaml"
+    ex.write_text(Path("config/ceremonies.example.yaml").read_text())
+    data = tmp_path / "data"
+    data.mkdir()
+    return cfgdir, ex, data, ["--config", str(cfgdir), "--data", str(data)]
+
+
+def test_set_notion_and_parent_write_data_repo_only(tmp_path):
+    cfgdir, ex, data, args = _setup_dirs(tmp_path)
+    before = ex.read_bytes()
+    run = lambda *a: CliRunner().invoke(app, ["ceremonies", *a, *args])  # noqa: E731
+    assert run("set-notion", "action_items", "db1").exit_code == 0
+    assert run("set-notion", "template_id", "tpl").exit_code == 0
+    assert run("set-parent", "alex", "page9").exit_code == 0
+    cfg = load_ceremonies(data / "config/ceremonies.yaml")
+    assert cfg.notion.action_items == "db1" and cfg.notion.template_id == "tpl"
+    assert cfg.notion.person_parent_pages == {"alex": "page9"}
+    assert ex.read_bytes() == before
+
+
+def test_set_notion_rejects_unknown_key(tmp_path):
+    _, _, data, args = _setup_dirs(tmp_path)
+    for key in ("nope", "person_parent_pages"):
+        r = CliRunner().invoke(app, ["ceremonies", "set-notion", key, "x", *args])
+        assert r.exit_code == 1
+
+
+def test_set_scalar_keys(tmp_path):
+    cfgdir, ex, data, args = _setup_dirs(tmp_path)
+    before = ex.read_bytes()
+    run = lambda *a: CliRunner().invoke(app, ["ceremonies", "set", *a, *args])  # noqa: E731
+    assert run("manager_email", "boss@example.com").exit_code == 0
+    assert run("bryan_email", "me@example.com").exit_code == 0
+    assert run("notes.default", "gemini").exit_code == 0
+    assert run("notes.by_person.alex", "manual").exit_code == 0
+    assert run("notes.by_type.retro", "manual").exit_code == 0
+    cfg = load_ceremonies(data / "config/ceremonies.yaml")
+    assert cfg.manager_email == "boss@example.com" and cfg.bryan_email == "me@example.com"
+    assert cfg.notes.default == "gemini" and cfg.notes.by_person == {"alex": "manual"}
+    assert cfg.notes.by_type == {"retro": "manual"}
+    assert ex.read_bytes() == before
+    for bad in (("nope", "x"), ("notes.default", "carrier-pigeon"), ("notes.by_type.bogus", "manual"),
+                ("evidence_max_chars", "5")):
+        assert run(*bad).exit_code == 1, bad

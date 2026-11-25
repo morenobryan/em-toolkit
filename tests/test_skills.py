@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from em.ceremonies.config import CAPABILITY_KEYS
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -51,7 +53,8 @@ def test_schedule_and_setup_docs_exist():
 
 
 def _command_lines():
-    files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "docs/setup.md"]
+    files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "schedules/ceremonies-capture.md",
+             ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md"]
     for f in files:
         for line in f.read_text().splitlines():
             for code in re.findall(r"`([^`]*)`", line):
@@ -83,3 +86,43 @@ def test_partial_run_instruction_and_no_push_chain():
     assert "Always run" in sched and "Always run" in sync
     assert "never run `git push`" in sched.lower()
     assert "claude/data" in sched
+
+
+NEW = ["em-ceremonies-setup", "em-capture", "em-prep", "em-brief", "em-approve"]
+
+
+@pytest.mark.parametrize("name", ["em-ceremonies-setup", "em-capture"])
+def test_new_skill_frontmatter_rules(name):
+    text = (ROOT / f"skills/{name}/SKILL.md").read_text()
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text and "200" in text
+
+
+def test_capture_never_writes_shared_pages_directly():
+    t = (ROOT / "skills/em-capture/SKILL.md").read_text().lower()
+    assert "shared_page_update" in t and "validate-capture" in t and "captured meetings" in t
+    assert "linear_ticket" in t and "--items" in t
+
+
+def test_capture_schedule_never_sends():
+    t = (ROOT / "schedules/ceremonies-capture.md").read_text().lower()
+    assert "never send" in t and "linear" in t and "uv run em" in t
+
+
+def test_capabilities_doc_lists_all_keys():
+    t = (ROOT / "docs/ceremonies-capabilities.md").read_text()
+    assert all(k in t for k in CAPABILITY_KEYS)
+
+
+def test_setup_skill_runs_spike_for_every_key_and_records_it():
+    t = (ROOT / "skills/em-ceremonies-setup/SKILL.md").read_text()
+    assert "set-capability" in t and "docs/ceremonies-capabilities.md" in t
+    assert "set-notion" in t and "set-parent" in t and "uv run em data push" in t
+
+
+def test_capture_skill_states_every_fallback():
+    t = (ROOT / "skills/em-capture/SKILL.md").read_text()
+    assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send"))
+    assert "ceremonies show --json" in t
