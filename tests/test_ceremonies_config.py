@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies
+from em.ceremonies.config import CAPABILITY_KEYS, CeremoniesConfig, ceremonies_path, load_ceremonies
 from em.cli import app
 
 MIN = "team: exa\nbryan_email: b@example.com\ntimezone: Europe/Berlin\n"
@@ -129,3 +129,23 @@ def test_set_scalar_keys(tmp_path):
     for bad in (("nope", "x"), ("notes.default", "carrier-pigeon"), ("notes.by_type.bogus", "manual"),
                 ("evidence_max_chars", "5")):
         assert run(*bad).exit_code == 1, bad
+
+
+# Final finding 1 (Ruling P12): one inline 1:1 database per report, recorded per person.
+def test_set_one_on_one_db_writes_data_repo_only(tmp_path):
+    cfgdir, ex, data, args = _setup_dirs(tmp_path)
+    before = ex.read_bytes()
+    run = lambda *a: CliRunner().invoke(app, ["ceremonies", *a, *args])  # noqa: E731
+    r = run("set-one-on-one-db", "alex", "db-alex")
+    assert r.exit_code == 0, r.output
+    assert run("set-one-on-one-db", "blake", "db-blake").exit_code == 0
+    assert run("set-one-on-one-db", "alex", "db-alex2").exit_code == 0
+    cfg = load_ceremonies(data / "config/ceremonies.yaml")
+    assert cfg.notion.person_one_on_one_dbs == {"alex": "db-alex2", "blake": "db-blake"}
+    assert ex.read_bytes() == before
+    assert run("set-notion", "person_one_on_one_dbs", "x").exit_code == 1
+
+
+def test_person_one_on_one_dbs_defaults_empty():
+    c = CeremoniesConfig(team="t", bryan_email="b@corp.test", timezone="UTC")
+    assert c.notion.person_one_on_one_dbs == {}

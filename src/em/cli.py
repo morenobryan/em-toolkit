@@ -3,7 +3,7 @@
 import json
 import os
 import subprocess
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
@@ -549,6 +549,15 @@ def ceremonies_set_parent(person: str, page_id: str, config: ConfigOpt = Path("c
     typer.echo(f"parent page for {person}: {page_id}")
 
 
+@ceremonies_app.command("set-one-on-one-db")
+def ceremonies_set_one_on_one_db(person: str, db_id: str, config: ConfigOpt = Path("config"),
+                                 data: DataOpt = Path("data")) -> None:
+    """Record a person's inline 1:1 Pages database (created inside their parent page)."""
+    _edit_ceremonies(config, data,
+                     lambda raw: raw["notion"]["person_one_on_one_dbs"].__setitem__(person, db_id))
+    typer.echo(f"1:1 database for {person}: {db_id}")
+
+
 @ceremonies_app.command("set")
 def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] = None,
                    unset: Annotated[bool, typer.Option("--unset", help="Clear an optional value.")] = False,
@@ -625,13 +634,43 @@ def ceremonies_capture_window(now: Annotated[str, typer.Option("--now", help="IS
 def ceremonies_notes_cutoff(ended: Annotated[str, typer.Option("--ended", help="ISO datetime the meeting ended.")],
                             config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                             json_out: JsonOpt = False) -> None:
-    """07:00 local on the next working day after the meeting's local end date."""
+    """first_try_at = ended + capture.first_try_minutes; cutoff = 07:00 local on the next working
+    day after the meeting's local end date. Both in the team timezone."""
     from em.ceremonies.workdays import next_working_day as _nwd
     cfg = _load_cer(config, data)
     tz = ZoneInfo(cfg.timezone)
-    day = _nwd(_aware(ended, tz, "--ended").date(), cfg.holidays)
-    out = {"cutoff": datetime.combine(day, time(7, 0), tzinfo=tz).isoformat()}
-    _emit(out, json_out, lambda o: typer.echo(o["cutoff"]))
+    end = _aware(ended, tz, "--ended")
+    day = _nwd(end.date(), cfg.holidays)
+    out = {"cutoff": datetime.combine(day, time(7, 0), tzinfo=tz).isoformat(),
+           "first_try_at": (end + timedelta(minutes=cfg.capture.first_try_minutes)).isoformat()}
+    _emit(out, json_out, lambda o: typer.echo(f"first try {o['first_try_at']}, cutoff {o['cutoff']}"))
+
+
+@ceremonies_app.command("previous-working-day")
+def ceremonies_previous_working_day(date_: Annotated[str, typer.Option("--date", help="YYYY-MM-DD.")],
+                                    config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                                    json_out: JsonOpt = False) -> None:
+    """The working day before --date (Monday -> Friday), skipping weekends and configured holidays."""
+    from em.ceremonies.workdays import previous_working_day as _pwd
+    cfg = _load_cer(config, data)
+    try:
+        d = date.fromisoformat(date_)
+    except ValueError:
+        _fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
+    _emit({"date": _pwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+
+
+@ceremonies_app.command("is-past")
+def ceremonies_is_past(at: Annotated[str, typer.Option("--at", help="ISO datetime to check.")],
+                       now: Annotated[str | None, typer.Option("--now", help="ISO datetime (default: now).")] = None,
+                       config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                       json_out: JsonOpt = False) -> None:
+    """Whether --at has been reached (now >= at). Naive datetimes are read in the team timezone."""
+    cfg = _load_cer(config, data)
+    tz = ZoneInfo(cfg.timezone)
+    t = _aware(at, tz, "--at")
+    n = _aware(now, tz, "--now") if now else datetime.now(tz)
+    _emit({"past": n >= t}, json_out, lambda o: typer.echo("past" if o["past"] else "not yet"))
 
 
 @ceremonies_app.command("next-working-day")

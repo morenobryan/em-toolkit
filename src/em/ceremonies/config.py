@@ -63,6 +63,8 @@ class Notion(ConfigModel):
     captured_meetings: str | None = None
     briefs: str | None = None
     person_parent_pages: dict[str, str] = Field(default_factory=dict)
+    # Ruling P12: each report's inline "1:1 Pages" database, created inside their parent page.
+    person_one_on_one_dbs: dict[str, str] = Field(default_factory=dict)
     template_id: str | None = None
 
 

@@ -95,3 +95,36 @@ def test_unset_missing_entries_is_noop(tmp_path):
         r = CliRunner().invoke(app, ["ceremonies", "set", k, "--unset", *plain])
         assert r.exit_code == 0, (k, r.output)
         assert f.read_bytes() == before, k
+
+
+# Final finding 9: Monday's "previous working day" is Friday (holidays skipped).
+def test_previous_working_day(tmp_path):
+    args, _ = _setup(tmp_path, "[2026-11-27]")
+    assert _run(args, "previous-working-day", "--date", "2026-11-30")[1] == {"date": "2026-11-26"}
+    assert _run(args, "previous-working-day", "--date", "2026-12-02")[1] == {"date": "2026-12-01"}
+    assert _run(args, "previous-working-day", "--date", "bad")[0].exit_code == 1
+
+
+def test_previous_working_day_monday_is_friday(tmp_path):
+    args, _ = _setup(tmp_path)
+    assert _run(args, "previous-working-day", "--date", "2026-11-30")[1] == {"date": "2026-11-27"}
+
+
+# Final finding 11: the 15-minute first try comes from em, and "has it passed" too.
+def test_notes_cutoff_returns_first_try_at(tmp_path):
+    args, _ = _setup(tmp_path)
+    r, out = _run(args, "notes-cutoff", "--ended", "2026-11-27T16:30:00+01:00")
+    assert out == {"cutoff": "2026-11-30T07:00:00+01:00", "first_try_at": "2026-11-27T16:45:00+01:00"}
+    # UTC input is reported in the team timezone
+    r, out = _run(args, "notes-cutoff", "--ended", "2026-11-27T15:50:00Z")
+    assert out["first_try_at"] == "2026-11-27T17:05:00+01:00"
+
+
+def test_is_past(tmp_path):
+    args, _ = _setup(tmp_path)
+    when = "2026-11-27T16:45:00+01:00"
+    assert _run(args, "is-past", "--at", when, "--now", "2026-11-27T16:44:59+01:00")[1] == {"past": False}
+    assert _run(args, "is-past", "--at", when, "--now", "2026-11-27T16:45:00+01:00")[1] == {"past": True}
+    assert _run(args, "is-past", "--at", when, "--now", "2026-11-27T15:46:00Z")[1] == {"past": True}
+    assert _run(args, "is-past", "--at", "2000-01-01T00:00:00Z")[1] == {"past": True}
+    assert _run(args, "is-past", "--at", "nope")[0].exit_code == 1
