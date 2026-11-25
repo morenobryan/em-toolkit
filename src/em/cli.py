@@ -663,6 +663,28 @@ def ceremonies_working_days_between(from_: Annotated[str, typer.Option("--from",
     _emit({"days": working_days_overdue(a, b, cfg.holidays)}, json_out, lambda o: typer.echo(o["days"]))
 
 
+@ceremonies_app.command("today")
+def ceremonies_today(now: Annotated[str | None, typer.Option("--now", help="ISO datetime (default: now).")] = None,
+                     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                     json_out: JsonOpt = False) -> None:
+    """Today's date in the team timezone."""
+    cfg = _load_cer(config, data)
+    tz = ZoneInfo(cfg.timezone)
+    dt = _aware(now, tz, "--now") if now else datetime.now(tz)
+    _emit({"date": dt.astimezone(tz).date().isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+
+
+@ceremonies_app.command("local-date")
+def ceremonies_local_date(at: Annotated[str, typer.Option("--at", help="ISO datetime, e.g. a Notion created_time.")],
+                          config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                          json_out: JsonOpt = False) -> None:
+    """The team-local date of a timestamp (UTC timestamps may fall on another local day)."""
+    cfg = _load_cer(config, data)
+    tz = ZoneInfo(cfg.timezone)
+    _emit({"date": _aware(at, tz, "--at").astimezone(tz).date().isoformat()}, json_out,
+          lambda o: typer.echo(o["date"]))
+
+
 @ceremonies_app.command("check")
 def ceremonies_check(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                      json_out: JsonOpt = False) -> None:

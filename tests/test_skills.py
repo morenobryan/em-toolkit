@@ -195,7 +195,6 @@ def test_brief_creates_pages_and_expires_drafts():
 def test_brief_schedule_only_self_dm():
     t = (ROOT / "schedules/ceremonies-brief.md").read_text().lower()
     assert "self-dm" in t and "never send" in t
-    assert "1-5" not in t or "0 7" in t
 
 
 def test_setup_docs_project2_section():
@@ -208,3 +207,40 @@ def test_every_new_skill_uses_uv_run_em():
     for n in NEW:
         for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", (ROOT / f"skills/{n}/SKILL.md").read_text()):
             assert cmd.startswith("uv run em "), (n, cmd)
+
+
+def test_dates_come_from_em_commands():
+    for n in ("em-brief", "em-approve", "em-prep"):
+        t = (ROOT / f"skills/{n}/SKILL.md").read_text()
+        assert "uv run em ceremonies today" in t, n
+    for n in ("em-brief", "em-approve"):
+        assert "uv run em ceremonies local-date --at" in (ROOT / f"skills/{n}/SKILL.md").read_text(), n
+    assert "Today is the local date" not in (ROOT / "skills/em-brief/SKILL.md").read_text()
+
+
+def test_self_dm_is_counts_and_link_only():
+    t = (ROOT / "skills/em-brief/SKILL.md").read_text()
+    assert "only counts" in t and "no names, item text, observations or brief content" in t
+
+
+def test_prep_overdue_comes_from_nudges_due():
+    t = (ROOT / "skills/em-prep/SKILL.md").read_text()
+    assert "uv run em nudges due" in t and "bryan_owned" in t and "still open after 2 retros" in t
+    assert "past their retro" not in t
+
+
+def test_approve_manual_delivery_stays_approved_and_refuses_missing_ids():
+    t = (ROOT / "skills/em-approve/SKILL.md").read_text()
+    assert "confirms in the session" in t and "stays `approved`" in t
+    assert "no stored target page id or parent id" in t
+
+
+def test_brief_keeps_created_date_when_replacing_nudge_draft():
+    assert "keep its original created date" in (ROOT / "skills/em-brief/SKILL.md").read_text()
+
+
+def test_setup_docs_have_both_cron_strings():
+    t = (ROOT / "docs/setup.md").read_text()
+    assert "`CRON_TZ=<tz> 0 7 * * 1-5`" in t and "`CRON_TZ=<tz> 37 8-18/2 * * 1-5`" in t
+    b = (ROOT / "schedules/ceremonies-brief.md").read_text()
+    assert "0 7 * * 1-5" in b

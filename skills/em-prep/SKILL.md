@@ -10,6 +10,7 @@ Goal: give Bryan a short, factual brief for one meeting. A brief is private: it 
 ## Before you start
 
 - Run `uv run em data pull`, then `uv run em ceremonies show --json`. Note the Notion ids, `person_parent_pages`, the `retro` settings (`recurring_theme_min`, `recurring_theme_window`, `theme_metric_areas`, `label`) and the `capabilities` map. If a needed Notion id is missing, stop and point Bryan to `em-ceremonies-setup`.
+- Today's date is `uv run em ceremonies today --json` (field `date`).
 - Identify the meeting: from the event (when called by `em-brief`) or by asking Bryan. If the event is not yet classified, save the event to a temp JSON file as an array and run `uv run em meetings classify --events <file> --json`. The type is `report_1on1`, `manager_1on1` or `retro`.
 - Every date, working-day count and number comes from an `em` command. Never compute a date, a ratio, a change or a ranking yourself: quote what `em` returns.
 - Capability fallbacks (design spec 7.12a): if `notion_create_under_parent` is not `ok`, show the brief in the session instead of saving it. If `linear_create_issue` or `granola_search` are not `ok`, this skill is unaffected (it only reads Linear and Notion). `unknown` is treated like not ok.
@@ -31,9 +32,9 @@ For the person in the event (`person_id` from the classifier):
 ## Manager 1:1 brief
 
 1. **Commitments both ways.** Open Action Items with source type manager 1:1: what Bryan owes the manager and what the manager owes Bryan.
-2. **Team highlights.** `uv run em query --last 2 --json` (add `--team <KEY>`) for the team's metrics; report only metrics whose rows carry a signal in the latest period, and the current DORA bands, exactly as returned. Overdue retro tickets: from Linear (label from `retro.label`), those still open past their retro's date.
+2. **Team highlights.** `uv run em query --last 2 --json` (add `--team <KEY>`) for the team's metrics; report only metrics whose rows carry a signal in the latest period, and the current DORA bands, exactly as returned. Retro tickets: from Linear (label from `retro.label`), those still open after 2 retros are marked stale (the same rule as the retro brief); other open ones are listed as open, with no overdue judgment. Bryan's overdue and manager-owned overdue items come from `uv run em nudges due` (see Risks).
 3. **Wins.** Linear projects completed since the date of the last manager 1:1 (the last manager 1:1 row in Captured Meetings or Private Notes). List titles and completion dates as Linear gives them.
-4. **Risks.** Open signals from `uv run em query` and Bryan's own overdue items.
+4. **Risks.** Open signals from `uv run em query`. Overdue items: load the open Action Items to a temp JSON file as an array (id, title, owner_kind, person_id, source_type, source_event, due, status, created, last_nudged), run `uv run em nudges due --items <file> --today <date> --json` and list the items it returns as `bryan_owned` and `manager_owned`; never judge overdue yourself.
 
 ## Retro brief
 
