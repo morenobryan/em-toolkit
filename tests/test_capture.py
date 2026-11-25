@@ -155,3 +155,44 @@ def test_eval_script_smoke():
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "eval_capture.py")], capture_output=True, text=True)
     assert p.returncode == 0
     assert "r1.md" in p.stdout and "EXPECTED" in p.stdout
+
+
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_update_to_closed_item_rejected(status):
+    with pytest.raises(CaptureError):
+        validate_capture(result(updates=[upd("A1", status="done")]), [known("A1", status=status)], cfg())
+
+
+def test_text_cap_300_ok_301_rejected():
+    r, _ = validate_capture(result(decisions=["x" * 300]), [], cfg())
+    assert len(r.decisions[0]) == 300
+    with pytest.raises(CaptureError, match="decisions"):
+        validate_capture(result(decisions=["x" * 301]), [], cfg())
+    with pytest.raises(CaptureError, match="retro.themes"):
+        validate_capture(result(meeting_type="retro", retro={"themes": ["x" * 301]}), [], cfg())
+    with pytest.raises(CaptureError, match="note"):
+        validate_capture(result(updates=[upd("A1", note="x" * 301)]), [known("A1")], cfg())
+    with pytest.raises(CaptureError, match="title"):
+        validate_capture(result(new_items=[new(title="x" * 301)]), [], cfg())
+
+
+def test_text_is_stripped_before_cap_and_stored():
+    r, _ = validate_capture(result(decisions=["  " + "x" * 300 + " "], new_items=[new(evidence="  hi  ")]), [], cfg())
+    assert r.decisions == ["x" * 300] and r.new_items[0].evidence == "hi"
+
+
+def test_evidence_200_accepted():
+    r, _ = validate_capture(result(new_items=[new(evidence="x" * 200)]), [], cfg())
+    assert len(r.new_items[0].evidence) == 200
+
+
+def test_team_member_without_person_rejected():
+    with pytest.raises(CaptureError):
+        validate_capture(result(new_items=[new(owner_kind="team_member", person_id=None)]), [], cfg())
+
+
+def test_r2_vague_caching_talk_is_not_an_item_or_question():
+    raw = json.loads((FIX / "r2.expected.json").read_text())
+    r, q = validate_capture(raw, fixture_known_items(), cfg())
+    assert not any("caching" in i.title.lower() or "caching" in i.evidence.lower() for i in r.new_items)
+    assert not any("caching" in x.lower() for x in q)

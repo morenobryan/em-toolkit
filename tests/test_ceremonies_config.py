@@ -19,7 +19,7 @@ def write_minimal(p: Path) -> None:
 def test_example_loads_with_defaults():
     c = load_ceremonies(Path("config/ceremonies.example.yaml"))
     assert c.nudges.daily_overdue_working_days == 2 and c.nudges.max_nudges_per_person_per_day == 2
-    assert c.capture.first_try_minutes == 15 and c.evidence_max_chars == 200
+    assert c.capture.first_try_minutes == 15 and c.evidence_max_chars == 200 and c.text_max_chars == 300
     assert set(c.capabilities) == set(CAPABILITY_KEYS) and set(c.capabilities.values()) == {"unknown"}
 
 

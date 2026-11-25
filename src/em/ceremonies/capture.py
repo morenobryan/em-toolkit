@@ -73,20 +73,40 @@ def validate_capture(raw: dict, known_items: list[ActionItem],
     if mt != "retro" and res.retro is not None:
         raise CaptureError(f"retro part is not allowed for {mt}")
 
-    def check_evidence(ev: str, what: str) -> None:
-        ev = ev.strip()
-        if not ev:
-            raise CaptureError(f"{what}: evidence is required")
-        if len(ev) > limit:
-            raise CaptureError(f"{what}: evidence is {len(ev)} characters, max {limit}")
+    text_limit = cfg.text_max_chars
+
+    def clean(v: str, what: str, limit: int, required: bool = False) -> str:
+        v = v.strip()
+        if required and not v:
+            raise CaptureError(f"{what}: value is required")
+        if len(v) > limit:
+            raise CaptureError(f"{what}: {len(v)} characters, max {limit}")
+        return v
+
+    def clean_list(vals: list[str], what: str) -> list[str]:
+        return [clean(v, f"{what}[{i}]", text_limit) for i, v in enumerate(vals)]
+
+    res.decisions = clean_list(res.decisions, "decisions")
+    res.blockers = clean_list(res.blockers, "blockers")
+    res.observations = clean_list(res.observations, "observations")
+    res.growth_mentions = clean_list(res.growth_mentions, "growth_mentions")
+    if res.retro is not None:
+        res.retro.went_well = clean_list(res.retro.went_well, "retro.went_well")
+        res.retro.didnt = clean_list(res.retro.didnt, "retro.didnt")
+        res.retro.themes = clean_list(res.retro.themes, "retro.themes")
 
     known = {k.id: k for k in known_items}
     for u in res.updates:
-        check_evidence(u.evidence, f"update {u.item_id}")
+        u.evidence = clean(u.evidence, f"update {u.item_id} evidence", limit, required=True)
+        if u.note is not None:
+            u.note = clean(u.note, f"update {u.item_id} note", text_limit)
         if u.item_id not in known:
             raise CaptureError(f"update refers to unknown item {u.item_id}")
+        if known[u.item_id].status != "open":
+            raise CaptureError(f"update targets {u.item_id}, which is {known[u.item_id].status}, not open")
     for n in res.new_items:
-        check_evidence(n.evidence, f"new item {n.title!r}")
+        n.title = clean(n.title, "new item title", text_limit, required=True)
+        n.evidence = clean(n.evidence, f"new item {n.title!r} evidence", limit, required=True)
         if n.owner_kind in ("report", "team_member") and not n.person_id:
             raise CaptureError(f"new item {n.title!r}: owner_kind {n.owner_kind} needs a person_id")
 

@@ -97,6 +97,7 @@ class CeremoniesConfig(ConfigModel):
     person_facts: PersonFacts = Field(default_factory=PersonFacts)
     capabilities: dict[str, Capability] = Field(default_factory=_unknown_caps)
     evidence_max_chars: int = 200
+    text_max_chars: int = 300
 
 
 def ceremonies_path(config_dir: Path, data_dir: Path) -> Path:
