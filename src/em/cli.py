@@ -9,7 +9,10 @@ from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import typer
+from pydantic import TypeAdapter, ValidationError
 
+from em.ceremonies.classify import classify
+from em.ceremonies.events import CalendarEvent
 from em.ceremonies.config import CAPABILITY_KEYS, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
 from em.compute import ISSUE_AREAS, build_context, compute_all
 from em.config import (
@@ -41,6 +44,8 @@ app.add_typer(baseline_app, name="baseline")
 app.add_typer(config_app, name="config")
 ceremonies_app = typer.Typer(help="Ceremonies (1:1s, retros, dailies).", no_args_is_help=True)
 app.add_typer(ceremonies_app, name="ceremonies")
+meetings_app = typer.Typer(help="Calendar meeting classification.", no_args_is_help=True)
+app.add_typer(meetings_app, name="meetings")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -497,3 +502,33 @@ def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("co
     cfg.capabilities[key] = value  # type: ignore[assignment]
     save_ceremonies(cfg, path)
     typer.echo(f"{key}: {value}")
+
+
+# ------------------------------------------------------------------ meetings
+
+
+@meetings_app.command("classify")
+def meetings_classify(events: Annotated[Path, typer.Option("--events", help="JSON array of calendar events.")],
+                      config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      team: TeamOpt = None, json_out: JsonOpt = False) -> None:
+    """Classify saved calendar events as report 1:1, manager 1:1, retro or daily."""
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    cfg = load_ceremonies(path)
+    teams = _team_files(config, data, team)
+    if not teams:
+        _fail("no teams configured")
+    if len(teams) > 1:
+        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+    try:
+        evs = TypeAdapter(list[CalendarEvent]).validate_json(Path(events).read_text())
+    except (ValidationError, OSError) as exc:
+        _fail(f"invalid events file {events}: {exc}")
+    out = [c.model_dump(mode="json") for c in classify(evs, cfg, teams[0][1])]
+
+    def human(rows_):
+        for c in rows_:
+            typer.echo(f"{c['start']}  {c['type']}  {c['person_id'] or '-'}  {c['event_id']}")
+
+    _emit(out, json_out, human)
