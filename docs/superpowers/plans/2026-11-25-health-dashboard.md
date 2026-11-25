@@ -140,7 +140,7 @@ def test_set_url_writes_data_repo_only(tmp_path):
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_health_config.py -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The catalogue check must wait until Task 2 and Task 3b add their metric ids, so in this task `load_health` accepts `followthrough.*` and `wellbeing.*` ids that are missing from the catalogue only if they are listed in a module constant `PENDING_IDS`. Task 2 and Task 6 remove that constant.
+- [ ] **Step 3: Implement.** The catalogue check must wait until Task 2 and Task 6 add their metric ids, so in this task `load_health` accepts `followthrough.*` and `wellbeing.*` ids that are missing from the catalogue only if they are listed in a module constant `PENDING_IDS`. Task 2 and Task 6 remove that constant.
 - [ ] **Step 4: Run.** Expected: PASS. Then run the full suite.
 - [ ] **Step 5: Commit** `feat: health config and dashboard settings`.
 
