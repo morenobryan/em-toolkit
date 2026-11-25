@@ -510,3 +510,18 @@ metrics:
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
+  - id: wellbeing.after_hours_share
+    area: wellbeing
+    definition: >-
+      Share of team PR activity (PR created, PR merged, review submitted) by team members
+      that happened outside working hours.
+    formula: >-
+      Events outside 08:00-19:00 on working days, plus all events on weekends and holidays,
+      in the team timezone, / all such events. Only identity-map people count; bot reviews are excluded.
+    sources: [github]
+    unit: fraction
+    period_kind: week
+    min_n: 10
+    method_version: 1
+    requires: [repos, people]
+    cross_team_safe: false

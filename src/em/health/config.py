@@ -14,9 +14,8 @@ from em.store.jsonl import atomic_write
 Role = Literal["signal", "band", "threshold", "health_check"]
 Direction = Literal["higher_better", "lower_better"]
 
-# Ids allowed to be missing from the catalogue until Tasks 2 and 6 add them; those tasks remove this.
+# Ids allowed to be missing from the catalogue until Task 6 adds them; that task removes this.
 PENDING_IDS = frozenset({
-    "wellbeing.after_hours_share",
     "followthrough.overdue_items",
     "followthrough.stale_retro_tickets",
 })

@@ -51,7 +51,7 @@ def test_roles_and_thresholds():
         ("followthrough.stale_retro_tickets", "threshold", 5, 0)]
     rel = {m.id: m.role for m in next(a for a in h.areas if a.id == "reliability").metrics}
     assert rel["dora.rework_rate"] == "signal" and rel["dora.deploy_frequency"] == "band"
-    assert PENDING_IDS == {"wellbeing.after_hours_share", "followthrough.overdue_items",
+    assert PENDING_IDS == {"followthrough.overdue_items",
                            "followthrough.stale_retro_tickets"}
 
 

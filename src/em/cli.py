@@ -25,7 +25,7 @@ from em.datarepo import DataRepoError, pull, push
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.metrics.person import person_facts
 from em.periods import week_id
-from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run, teams_dir
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
 from em.sources.github import GitHubClient
@@ -106,7 +106,8 @@ def _contexts(config: Path, data: Path, now: datetime, team: str | None):
     _, catalogue, _ = load_config(config, data)
     store = JsonlStore(data)
     freshness = data_as_of(last_success(store))
-    return store, [(t, build_context(store, t, catalogue, now, freshness))
+    holidays = load_holidays(config, data)
+    return store, [(t, build_context(store, t, catalogue, now, freshness, holidays))
                    for _, t in _team_files(config, data, team)]
 
 
@@ -182,7 +183,8 @@ def compute(
     teams, catalogue, bands = load_config(config, data)
     store = JsonlStore(data)
     last = last_success(store)
-    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands)
+    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands,
+                      load_holidays(config, data))
     rebuild(store, data / "cache.sqlite")
     out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
 

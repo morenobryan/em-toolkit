@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -72,6 +72,8 @@ class ComputeContext:
     # Ruling R7: stable per-area series start {area: week_id}; areas absent use all weeks.
     # A None start means the area has no activity yet: no weekly rows.
     series_start: dict[str, str | None] = field(default_factory=dict)
+    # Ceremonies-config holidays (Ruling Q3); empty when no config loads.
+    holidays: tuple[date, ...] = ()
 
     def area_weeks(self, area: str) -> list[Period]:
         """`weeks` from the area's series start (Ruling R7) onwards."""
