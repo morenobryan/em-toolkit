@@ -1,0 +1,4 @@
+{"event_id": "evt-d1", "meeting_type": "daily",
+ "decisions": [], "new_items": [], "updates": [],
+ "blockers": ["Emery is blocked on staging credentials for the payments service"],
+ "observations": [], "growth_mentions": [], "retro": null}

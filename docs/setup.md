@@ -75,10 +75,24 @@ See https://developers.openai.com/codex/skills and https://developers.openai.com
 
 ## 8. Connect claude.ai connectors
 
-Connect Linear, Notion, Slack, Gmail, Calendar and Docs in claude.ai. They carry over to cloud runs (locally installed plugins do not). Not needed until Project 2.
+Connect Linear, Notion, Slack, Gmail, Calendar and Docs in claude.ai. They carry over to cloud runs (locally installed plugins do not). Project 2 (ceremonies) also needs Drive and Granola: see "Project 2" below.
 
 ## First run
 
 Run the `em-setup` skill: it detects your team's conventions and walks you through confirming each one (timezone first), then runs the first sync.
 
 The team config holds per-person data (the identity map: names, emails, GitHub and Linear ids), so it lives in the data repo, not the code repo: `uv run em detect --team-key <KEY> --write` writes `data/config/teams/<key>.yaml`, and `uv run em data push -m "config: <team>"` commits it to `claude/data`. Every `em` command reads team configs from `data/config/teams/` when that directory exists, and falls back to the synthetic `config/teams/example.yaml` otherwise. Commands that change a team config (`uv run em config set-status`, `uv run em baseline reset`, `uv run em ramp fit --write`) write back to the file they loaded; push afterwards. Never commit a real team config to the code repo (`.gitignore` blocks everything in `config/teams/` except the example).
+
+## Project 2: ceremonies (1:1s, retros, dailies)
+
+Do this only after the first run above works. Never create the two cloud scheduled tasks before setup is done: they write to Notion and expect the structure, config and capability results that setup creates.
+
+1. **Connectors.** In claude.ai, add and authorise the connectors Notion, Google Calendar, Google Drive (for Gemini notes), Gmail, Slack, Linear and Granola. They carry over to cloud runs.
+2. **Run `em-ceremonies-setup`.** It creates the Notion structure, collects the manager email and notes sources, runs the capability spike (the tests are described in `docs/ceremonies-capabilities.md`; the results are recorded only in the data-repo config `<data>/config/ceremonies.yaml`, under `capabilities`, never in that doc) and pushes the config to the data repo with `uv run em data push -m "ceremonies: setup"`. Check it with `uv run em ceremonies check`.
+3. **Share each report's parent page by hand.** Setup creates one "1:1 - <name>" parent page per report, with an inline "1:1 Pages" database inside it; every 1:1 with that report is a row in that database and inherits the parent page's sharing. Notion connectors cannot change sharing, so share each parent page with Bryan and that one report only, once. Check that nothing else is shared before relying on it.
+4. **Recording consent and works council.** Before using meeting notes, confirm everyone in the meetings has agreed to recording and AI summaries. In Germany and some other countries, tooling that processes data about employees' work may need a works council (Betriebsrat) agreement. Check this with HR or legal; the toolkit does not decide it for you. Reports see only their shared 1:1 page; private notes, observations and briefs stay in Bryan's private Notion.
+5. **Create the two cloud scheduled tasks** (select both repos). Enable only the connectors each task needs:
+   - Morning brief: prompt is the contents of `schedules/ceremonies-brief.md`; cron `CRON_TZ=<tz> 0 7 * * 1-5` (07:00 on weekdays). Connectors: Google Calendar, Notion, Slack (only for the DM to yourself) and Linear (read-only, for retro ticket status). No Gmail.
+   - Capture: prompt is the contents of `schedules/ceremonies-capture.md`; cron `CRON_TZ=<tz> 37 8-18/2 * * 1-5` (08:37 to 18:37 every 2 hours on weekdays). Connectors: only Google Calendar, Notion, Granola and Google Drive. No Slack, Gmail or Linear, so capture cannot send anything.
+   Use the team's timezone for `<tz>`, for example `Europe/Berlin`.
+6. **Daily use.** The 07:00 brief sends you one DM. Open Claude and say "approvals" to run `em-approve`; nothing is sent to others until you approve it in that session.

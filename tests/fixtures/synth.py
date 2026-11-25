@@ -692,15 +692,20 @@ def synth_weeks() -> list[Period]:
 def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_prs=(),
               bot_review_on: int | None = None, extra_incident_unlinked: bool = False,
               extra_scope_removed: bool = False, now=None,
-              attribution: str | None = None) -> ComputeContext:
+              attribution: str | None = None, extra_reviews=(),
+              left_person: str | None = None) -> ComputeContext:
     """`attribution` overrides the repo attribution mode (e.g. "whole_repo", under which
-    dep-8/9/10 count as team deploys: W46 has 4 non-baseline deploys, CFR 1/4)."""
+    dep-8/9/10 count as team deploys: W46 has 4 non-baseline deploys, CFR 1/4).
+    `extra_reviews` appends PrReviews; `left_person` gives that person team_end 2026-11-16
+    (Mon W47), so they are not a member at the end of W47."""
     d = synth_team()
     team = d.config
     team.cycles.enabled = cycles_enabled
     if attribution is not None:
         for repo in team.repos:
             repo.attribution = attribution
+    if left_person is not None:
+        next(p for p in team.people if p.id == left_person).team_end = date(2026, 11, 16)
     issues, events = list(d.issues), list(d.events)
     if extra_incident_unlinked:
         inc, evs = _unlinked_incident()
@@ -711,7 +716,7 @@ def synth_ctx(*, cycles_enabled: bool = True, weeks: int | None = None, extra_pr
         issues.append(dropped)
         events += evs
     prs = [*d.prs, *extra_prs]
-    reviews = list(d.reviews)
+    reviews = [*d.reviews, *extra_reviews]
     if bot_review_on is not None:
         pr = next(p for p in prs if p.number == bot_review_on)
         reviews.append(PrReview(id=f"{pr.id}:rev-bot", pr_id=pr.id, author=BOT, state="COMMENTED",
