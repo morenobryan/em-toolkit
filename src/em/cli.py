@@ -865,3 +865,38 @@ def person_facts_cmd(person: Annotated[str, typer.Option("--person", help="Perso
                        f"previous median {f['previous_median']} (n={f['n_previous']})")
 
     _emit(out, json_out, human)
+
+
+# ------------------------------------------------------------------ dashboard
+
+dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
+app.add_typer(dashboard_app, name="dashboard")
+
+
+@dashboard_app.command("set-url")
+def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Record the published artifact URL (data repo only)."""
+    from em.health.config import DashboardConfig, save_dashboard, writable_dashboard_path
+    save_dashboard(DashboardConfig(artifact_url=url), writable_dashboard_path(data))
+    typer.echo(f"artifact_url: {url}")
+
+
+@dashboard_app.command("show-config")
+def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                          json_out: JsonOpt = False) -> None:
+    """Show the health config and the dashboard settings."""
+    from em.health.config import load_dashboard, load_health
+    try:
+        health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
+        dash = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    out = {"health": health.model_dump(mode="json"), "dashboard": dash.model_dump(mode="json")}
+
+    def human(o):
+        typer.echo(f"artifact_url: {o['dashboard']['artifact_url'] or '(not set)'}")
+        for a in sorted(o["health"]["areas"], key=lambda a: a["order"]):
+            typer.echo(f"{a['order']}. {a['name']} (weight {a['weight']}): {', '.join(m['id'] for m in a['metrics'])}")
+        typer.echo(f"health-check topics: {', '.join(o['health']['health_check_topics'])}")
+
+    _emit(out, json_out, human)
