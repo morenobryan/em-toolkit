@@ -172,6 +172,13 @@ class CatalogueParams(ConfigModel):
     composition_threshold: float = 0.20
     backfill_months: int = 12
     seed: int = 20261124
+    plan_band_high: float = 0.85
+    plan_band_low: float = 0.40
+    plan_min_history_weeks: int = 4
+    plan_own_window_weeks: int = 8
+    plan_horizon_weeks: int = 104
+    plan_sprint_weeks: int = 2
+    plan_backtest_trials: int = 1000
 
 
 class Catalogue(ConfigModel):

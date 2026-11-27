@@ -395,6 +395,20 @@ def test_q4_source_stale_is_grey_with_reason():
     assert (mc.colour, mc.reason) == ("grey", "Source data is stale")
 
 
+def test_non_ok_row_reason_from_extras():
+    ref = MetricRef(id="plan.projects_at_risk", direction="lower_better", role="threshold",
+                    red_above=1, yellow_above=0)
+    r = row("W46", None, metric="plan.projects_at_risk", status="not_configured", n=0,
+            extras={"reason": "No tracked projects"})
+    mc = metric_colour(ref, [r], TODAY, cfg(), "projects")
+    assert (mc.colour, mc.reason) == ("grey", "No tracked projects")
+    # A non-string reason falls back to the status reason; an ok row ignores it.
+    odd = row("W46", None, status="not_configured", extras={"reason": 3})
+    assert metric_colour(ref_lower("flow.cycle_time"), [odd], TODAY, cfg(), "days").reason == "Not configured"
+    ok = row("W46", 0, metric="plan.projects_at_risk", extras={"reason": "ignored"})
+    assert metric_colour(ref, [ok], TODAY, cfg(), "projects").reason == "Within normal range"
+
+
 def test_q4_overall_grey_when_every_area_is_grey_or_none():
     assert overall([a("grey"), a("grey")]) == ("grey", 0, 0)
     assert overall([]) == ("grey", 0, 0)

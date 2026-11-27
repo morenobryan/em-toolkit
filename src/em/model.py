@@ -58,6 +58,8 @@ class Issue(Record):
     updated_at: UtcDatetime
     relations: list[Relation] = []
     pr_urls: list[str] = []
+    sort_order: float | None = None
+    project_milestone_id: str | None = None
 
 
 class IssueEvent(Record):
@@ -68,7 +70,7 @@ class IssueEvent(Record):
     id: str
     issue_id: str
     at: UtcDatetime
-    kind: Literal["state", "estimate", "cycle", "assignee"]
+    kind: Literal["state", "estimate", "cycle", "assignee", "project"]
     from_value: str | float | None = None
     to_value: str | float | None = None
 
@@ -93,6 +95,18 @@ class Project(Record):
     name: str
     status: str
     target_date: date | None = None
+    start_date: date | None = None
+
+
+class ProjectMilestone(Record):
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "project_milestones"
+
+    id: str
+    project_id: str
+    name: str
+    target_date: date | None = None
+    sort_order: float | None = None
 
 
 class State(Record):

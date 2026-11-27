@@ -1,12 +1,13 @@
 import json
+from datetime import date
 from pathlib import Path
 
 import httpx
 import pytest
 import respx
 
-from em.model import Cycle, Issue, IssueEvent, LinearUser, Project, State, TeamSettings
-from em.sources import SourceError
+from em.model import Cycle, Issue, IssueEvent, LinearUser, Project, ProjectMilestone, State, TeamSettings
+from em.sources import SourceError, backfill_since
 from em.sources.linear import LinearClient, fetch_settings, sync_linear
 from em.store.jsonl import JsonlStore
 from conftest import NOW, example_team
@@ -229,3 +230,82 @@ def test_other_http_errors_raise(status):
     respx.post(URL).mock(return_value=httpx.Response(status, json={"errors": [{"message": "bad"}]}))
     with pytest.raises(SourceError):
         client().query("q", {})
+
+
+def _planning_pages():
+    page = load("issues_page1.json")
+    page["data"]["issues"]["pageInfo"] = {"hasNextPage": False, "endCursor": None}
+    first = page["data"]["issues"]["nodes"][0]
+    first["sortOrder"] = -12.5
+    first["projectMilestone"] = {"id": "ms1"}
+    first["history"]["nodes"].append(
+        {"id": "hp1", "createdAt": "2026-11-04T10:00:00.000Z", "fromProjectId": None, "toProjectId": "p1"})
+    settings = load("settings.json")
+    p = settings["data"]["team"]["projects"]["nodes"][0]
+    p["id"] = "p1"
+    p["startDate"] = "2026-10-01"
+    p["projectMilestones"] = {"nodes": [
+        {"id": "ms1", "name": "MVP", "targetDate": "2027-03-06", "sortOrder": 1.0}]}
+    return page, settings
+
+
+def _planning_route(r, page, settings):
+    def handler(request):
+        if "team(id" in json.loads(request.content)["query"]:
+            return httpx.Response(200, json=settings)
+        return httpx.Response(200, json=page)
+
+    r.post(URL).mock(side_effect=handler)
+
+
+@respx.mock
+def test_issue_sort_order_and_milestone_parsed(tmp_path):
+    page, settings = _planning_pages()
+    _planning_route(respx, page, settings)
+    assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
+    first = next(i for i in JsonlStore(tmp_path).load(Issue) if i.id == "iss-001")
+    assert first.sort_order == -12.5 and first.project_milestone_id == "ms1"
+
+
+@respx.mock
+def test_project_start_date_and_milestones_stored(tmp_path):
+    page, settings = _planning_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    store = JsonlStore(tmp_path)
+    assert store.load(ProjectMilestone) == [
+        ProjectMilestone(id="ms1", project_id="p1", name="MVP", target_date=date(2027, 3, 6), sort_order=1.0)]
+    assert next(p for p in store.load(Project) if p.id == "p1").start_date == date(2026, 10, 1)
+
+
+@respx.mock
+def test_project_history_events(tmp_path):
+    page, settings = _planning_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    ev = next(e for e in JsonlStore(tmp_path).load(IssueEvent) if e.kind == "project")
+    assert (ev.issue_id, ev.from_value, ev.to_value) == ("iss-001", None, "p1")
+
+
+def test_old_store_without_new_fields_loads(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.upsert([Issue(id="a", key="EXA-9", team_id="t", title="x", state_id="s",
+                        created_at=NOW, updated_at=NOW)])
+    f = next((tmp_path / "raw" / "linear" / "issues").glob("*.jsonl"))
+    row = json.loads(f.read_text().strip())
+    row.pop("sort_order", None)
+    row.pop("project_milestone_id", None)
+    f.write_text(json.dumps(row) + "\n")
+    got = store.load(Issue)[0]
+    assert got.sort_order is None and got.project_milestone_id is None
+
+
+@respx.mock
+def test_sync_full_history_ignores_cursor(tmp_path):
+    page, settings = _planning_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {"linear:EXA": "2026-11-01T00:00:00Z"}, NOW,
+                full_history=True)
+    team = example_team()
+    assert (json.loads(issue_calls()[0].request.content)["variables"]["since"]
+            == backfill_since(NOW, team.backfill_months))

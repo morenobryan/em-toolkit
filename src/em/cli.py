@@ -27,6 +27,8 @@ from em.health.config import load_after_hours
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.metrics.person import person_facts
 from em.periods import week_id
+from em.plan.capacity_cli import capacity_app
+from em.plan.cli import plan_app
 from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
@@ -56,6 +58,8 @@ nudges_app = typer.Typer(help="Action item nudge selection.", no_args_is_help=Tr
 app.add_typer(nudges_app, name="nudges")
 person_app = typer.Typer(help="Plain per-person facts for 1:1 prep.", no_args_is_help=True)
 app.add_typer(person_app, name="person")
+app.add_typer(plan_app, name="plan")
+app.add_typer(capacity_app, name="capacity")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -166,13 +170,15 @@ def sync(
     source: Annotated[Optional[str], typer.Option("--source", help="linear or github (default: both).")] = None,
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
     now: NowOpt = None,
+    full_history: Annotated[bool, typer.Option(
+        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).")] = False,
 ) -> None:
     """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
     if source is not None and source not in SOURCES:
         _fail(f"unknown source: {source} (expected one of {', '.join(SOURCES)})")
     wanted = {source} if source else set(SOURCES)
     linear, github = _tokens(wanted)
-    rec = run(config, data, _now(now), linear, github, wanted, compute=False)
+    rec = run(config, data, _now(now), linear, github, wanted, compute=False, full_history=full_history)
     _emit(_record_dict(rec), json_out, _print_run)
     raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
 

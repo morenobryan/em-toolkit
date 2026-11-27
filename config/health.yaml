@@ -27,6 +27,7 @@ areas:
       - {id: commitment.say_do, direction: higher_better, role: signal}
       - {id: velocity.cv, direction: lower_better, role: signal}
       - {id: forecast.backtest_calibration, direction: higher_better, role: signal}
+      - {id: plan.projects_at_risk, direction: lower_better, role: threshold, red_above: 1, yellow_above: 0}
   - id: follow_through
     name: Follow-through
     order: 4

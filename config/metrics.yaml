@@ -510,6 +510,37 @@ metrics:
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
+  - id: plan.backtest_calibration
+    area: forecast
+    definition: >-
+      How often a project forecast's P85 finish was met or beaten in backtests, with scope growth
+      modelled and without.
+    formula: >-
+      For each completed project with at least plan_min_history_weeks series weeks, and each week k from plan_min_history_weeks to the second-to-last week: forecast the remaining scope from the project's series before k, with its own growth (segment growth) and with no growth (segment no_growth); a hit when the actual finish week <= the forecast P85. Windows before the project's first done week are skipped. Runs plan_backtest_trials trials; each completed project's results are cached. Value = hits / n. n = windows. Null when no windows.
+    sources: [linear]
+    unit: fraction
+    period_kind: window
+    min_n: 8
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
+  - id: plan.projects_at_risk
+    area: forecast
+    definition: >-
+      Tracked projects showing an early warning: a low chance, a sharp drop in the chance, or scope
+      added outrunning work done. A point-in-time count; for fixed-date projects the chance is the
+      MVP's.
+    formula: >-
+      Count of tracked projects with a low_chance, sharp_drop or scope_outrunning flag from the day's
+      planning snapshots, written for the week containing the day of the run. n = tracked projects.
+      With no tracked projects the row is not_configured.
+    sources: [linear]
+    unit: projects
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
   - id: wellbeing.after_hours_share
     area: wellbeing
     definition: >-

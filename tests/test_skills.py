@@ -57,7 +57,8 @@ def test_schedule_and_setup_docs_exist():
 
 def _command_lines():
     files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "schedules/ceremonies-capture.md",
-             ROOT / "schedules/ceremonies-brief.md", ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md"]
+             ROOT / "schedules/ceremonies-brief.md", ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md",
+             ROOT / "docs/planning.md"]
     for f in files:
         for line in f.read_text().splitlines():
             for code in re.findall(r"`([^`]*)`", line):
@@ -127,7 +128,7 @@ def test_setup_skill_runs_spike_for_every_key_and_records_it():
 
 def test_capture_skill_states_every_fallback():
     t = (ROOT / "skills/em-capture/SKILL.md").read_text()
-    assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send"))
+    assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send", "slack_post_channel", "notion_write_page"))
     assert "ceremonies show --json" in t
 
 
@@ -309,10 +310,14 @@ def test_f4_approved_drafts_wait_for_confirmation_and_are_not_renudged():
 def test_f5_only_nudges_and_agenda_reminders_expire():
     for n in ("em-brief", "em-approve"):
         t = _skill(n)
-        assert "Only `nudge` and `agenda_reminder` Drafts expire" in t, n
+        assert "`nudge`, `agenda_reminder` and `stakeholder_update` Drafts expire" in t, n
+        assert "Only `nudge`" not in t, n
         assert "`linear_ticket` and `shared_page_update` Drafts never expire" in t, n
     assert "each with its age in working days" in _skill("em-brief")
-    assert "only those two kinds expire" in (ROOT / "schedules/ceremonies-brief.md").read_text()
+    sched = (ROOT / "schedules/ceremonies-brief.md").read_text()
+    assert "only those two kinds" not in sched
+    assert "nudge, agenda-reminder and stakeholder-update drafts" in sched
+    assert "`linear_ticket` and `shared_page_update` drafts never expire" in sched
 
 
 def test_f6_questions_stored_and_resolved():
@@ -536,3 +541,75 @@ def test_sync_followthrough_failure_never_blocks_build_or_republish():
     d = (ROOT / "docs/setup.md").read_text()
     p3 = d[d.index("## Project 3"):]
     assert "still builds and republishes" in p3 and "grey" in p3
+
+
+# ------------------------------------------------------------ Project 4: planning
+
+PLAN_SKILLS = ["em-plan-setup", "em-plan", "em-plan-update"]
+
+
+@pytest.mark.parametrize("name", PLAN_SKILLS)
+def test_plan_skill_frontmatter_rules(name):
+    text = _skill(name)
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text
+
+
+def test_plan_skill_never_computes():
+    t = _skill("em-plan")
+    assert "never compute" in t.lower() and "uv run em plan" in t
+    assert "uv run em capacity pto add" in t and "--out-days" in t and "--cut" in t
+
+
+def test_update_skill_rules():
+    t = _skill("em-plan-update")
+    assert "never a single date" in t.lower() and "Drafts database" in t and "data as of" in t
+    assert "`mvp.chance`" in t and "uv run em plan report --json" in t
+    # Ruling Q16: quote tracked_chance, and the MVP lists (MVP issues only).
+    d = (ROOT / "docs/planning.md").read_text()
+    for doc in (t, d):
+        assert "`tracked_chance`" in doc and "`mvp.will`" in doc and "`mvp.at_risk`" in doc
+
+
+def test_sync_plan_steps_order_and_limits():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em plan snapshot`", "`uv run em plan build --out",
+                                  "republish the planning page", "Always run `uv run em data push")]
+    assert order == sorted(order)
+    assert t.index("`uv run em dashboard build --out") < t.index("`uv run em capacity pto import")
+    assert "--source calendar" in t and "read-only" in t
+    assert "--people <id,id,...>" in t and "calendars were actually read" in t  # Ruling Q17
+    # The snapshot runs before the dashboard build, also with nothing tracked, so the
+    # projects-at-risk tile is current (or says "No tracked projects").
+    assert t.index("`uv run em plan snapshot`") < t.index("`uv run em dashboard build --out")
+    assert "No tracked projects" in t
+    assert "never write to Notion or Linear" in t.lower() or "never write to notion or linear" in t.lower()
+    assert "never send" in t.lower() and "planning not set up; run em-plan-setup" in t
+
+
+def test_brief_drafts_update_on_weekday():
+    s = (ROOT / "schedules/ceremonies-brief.md").read_text()
+    assert "uv run em plan update-due --json" in s and "`due` is true" in s and "`week`" in s
+    assert "em-plan-update" in s and "update.weekday" not in s
+    b = _skill("em-brief")
+    assert "uv run em plan flags --json" in b and "Projects" in b
+
+
+def test_approve_and_setup_know_stakeholder_updates():
+    a = _skill("em-approve")
+    assert "stakeholder_update" in a and "slack_post_channel" in a and "notion_write_page" in a
+    s = _skill("em-ceremonies-setup")
+    assert "stakeholder_update" in s and "Slack channel" in s and "Notion page" in s
+    d = (ROOT / "docs/ceremonies-capabilities.md").read_text()
+    assert "slack_post_channel" in d and "notion_write_page" in d
+    assert "docs/planning.md" in (ROOT / "docs/setup.md").read_text()
+
+
+def test_update_skill_gates_on_update_due():
+    t = _skill("em-plan-update")
+    assert "uv run em plan update-due --json" in t and "`week`" in t and "`due`" in t
+    assert "uv run em sync --full-history" in _skill("em-plan-setup")
+    assert "sync --full-history` once" in _skill("em-plan-setup") and "--team" not in _skill("em-plan-setup").split("em sync --full-history")[1].split("\n")[0]
+    assert "--team <KEY>` when several teams are configured" in _skill("em-brief")

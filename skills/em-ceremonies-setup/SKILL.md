@@ -23,10 +23,13 @@ Goal: find out which connector capabilities actually work, create the Notion str
    - `uv run em ceremonies set-capability gmail_send <ok|missing|unknown>`
    - `uv run em ceremonies set-capability granola_search <ok|missing|unknown>`
    - `uv run em ceremonies set-capability linear_create_issue <ok|missing|unknown>`
+   - `uv run em ceremonies set-capability slack_post_channel <ok|missing|unknown>`
+   - `uv run em ceremonies set-capability notion_write_page <ok|missing|unknown>`
 
    Special cases:
    - `notion_create_under_parent` tests exactly the shape the 1:1 pages use: create an inline database inside Bryan's own private test page, add one row to it, and read the row back. `ok` only if the row's parent is that database and the database's parent is the test page.
    - `slack_dm_as_user` and `gmail_send` can only be proven by messaging Bryan himself, so `ok` is provisional: say so to Bryan, and the first approved delivery to someone else confirms it.
+   - `slack_post_channel` and `notion_write_page` are used by the weekly stakeholder update (`em-plan-setup`). Test them only against a private channel or page of Bryan's own, with the harmless test text in `docs/ceremonies-capabilities.md`, never the real update channel or page. Fallbacks: show the update text for Bryan to copy, or write a Notion page under Bryan's own workspace instead.
    - `granola_search` tested from this interactive session does not prove it works from a cloud run. Leave it `unknown` unless it already failed (`missing`); the capture schedule confirms it from a cloud run.
    - `linear_create_issue` creates a real issue that is visible to the team and may notify people. Run this test only after Bryan gives explicit approval in this session, after telling him exactly that. Use the title "em-toolkit capability test, please ignore", no `retro` label, and delete or cancel the issue immediately afterwards. If Bryan declines, record `unknown`.
 4. Create the Notion structure through the Notion connector, all inside a page tree private to Bryan (only if `notion_create_under_parent` is `ok`; otherwise stop and tell Bryan). Use exactly these property names; the other ceremony skills rely on them:
@@ -35,7 +38,7 @@ Goal: find out which connector capabilities actually work, create the Notion str
    - **Action Items**: ID (a Notion Unique ID property with prefix `A`, so Notion shows ids like `A-12`; `em` reads `A-12` and `A12` alike and writes tags as `[A12]`), Title, Owner (bryan / report / manager / team_member / other), Person, Source type (report_1on1 / manager_1on1 / retro / daily), Source meeting (event id), Due, Status (open / done / dropped), Created, Last nudged, Confidence, Evidence (max 200 characters). Ids are only ever assigned by Notion, never written by a skill.
    - **Growth Plans**: Person, Cycle, Topic, Agreed on, Last discussed.
    - **Retro Summaries**: Date, Themes (multi-select), Ticket links, Source meeting (event id).
-   - **Drafts**: Kind with exactly four options (nudge, agenda_reminder, linear_ticket, shared_page_update), Recipient, Channel (slack / email / linear / notion), Text, Related items (action item ids), Status (pending / approved / sent / skipped / expired), Created, Source meeting (event id), Target page id and Target database id (for `shared_page_update`: the 1:1 row and its person's 1:1 database; empty means the target is unset).
+   - **Drafts**: Kind with exactly five options (nudge, agenda_reminder, linear_ticket, shared_page_update, stakeholder_update; shown in Notion as "stakeholder update"), Recipient, Channel (slack / email / linear / notion / Slack channel / Notion page; the last two are for `stakeholder_update`), Text, Related items (action item ids), Status (pending / approved / sent / skipped / expired), Created, Source meeting (event id), Target page id and Target database id (for `shared_page_update`: the 1:1 row and its person's 1:1 database; empty means the target is unset).
    - **Captured Meetings**: Event id, Type, Captured at, Notes source, Result with exactly five options (ok, no notes, asked, waiting, skipped), Questions (a text property holding a numbered list, one open question per line), Questions open (a checkbox, ticked while any question is open).
    - **Briefs**: Date, Kind, Meeting event id.
    If Bryan names an existing Notion template for 1:1 pages, record it too. Delete the spike test pages when the connector allows it.
