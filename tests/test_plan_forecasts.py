@@ -304,6 +304,33 @@ def test_backtest_reestimate_recomputes(monkeypatch, tmp_path):
     assert calls
 
 
+def _late_project(shift=0, cancel_late=False):
+    """Done 2 a week in weeks -12..-3; issue x stays open, or is canceled in week -1 (after the
+    last done week). `shift` moves every offset back so the same dates sit under a later `now`."""
+    issues = [{"id": f"l{w}-{n}", "created_week": -21 - shift, "done_week": w - shift}
+              for w in range(-12, -2) for n in range(2)]
+    x = {"id": "x", "created_week": -21 - shift}
+    if cancel_late:
+        x["canceled_week"] = -1 - shift
+    return {"id": "c1", "status": "completed", "issues": issues + [x]}
+
+
+def test_backtest_late_cancel_recomputes_but_empty_weeks_dont(monkeypatch, tmp_path):
+    ctx, store = plan_ctx([_late_project()], NOW, store_root=tmp_path)
+    calls = _count_sims(monkeypatch)
+    before = backtest_rows(_small(ctx), store, "items")
+    # A week later with no changes: one more empty closed week keeps the cache entry.
+    calls.clear()
+    ctx, store = plan_ctx([_late_project(shift=1)], NOW + timedelta(weeks=1), store_root=tmp_path)
+    backtest_rows(_small(ctx), store, "items")
+    assert calls == []
+    # An issue canceled after the last done week changes remaining, so the entry is recomputed.
+    ctx, store = plan_ctx([_late_project(cancel_late=True)], NOW, store_root=tmp_path)
+    after = backtest_rows(_small(ctx), store, "items")
+    assert calls
+    assert {r.n for r in after} == {r.n for r in before} == {9}
+
+
 def test_backtest_cache_pruned_to_this_run(tmp_path):
     keep, drop = _completed("c1"), _completed("c2")
     ctx, store = plan_ctx([keep, drop], NOW, store_root=tmp_path)

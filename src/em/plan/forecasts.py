@@ -323,11 +323,16 @@ def _project_backtest(ctx: ComputeContext, s: ProjectSeries, trials: int) -> dic
 
 
 def _fingerprint(s: ProjectSeries, unit: Unit) -> str:
-    """sha256 of the project's series up to its last done week (later closed weeks only add zeros),
-    so re-estimates, moves, edits and reopenings invalidate a cached result."""
+    """sha256 of the project's series, so re-estimates, moves, cancels, edits and reopenings
+    invalidate a cached result. `done` is cut after the last done week (all zeros later); `added`
+    is kept in full (a cancel or move-out after the last done changes `remaining`) except for
+    trailing zero weeks, so each newly closed empty week doesn't invalidate the entry."""
     last = _last_done(s)
     end = last + 1 if last is not None else len(s.weeks)
-    payload = {"unit": unit, "weeks": s.weeks[:end], "done": s.done[:end], "added": s.added[:end],
+    nonzero = [i for i, a in enumerate(s.added) if a != 0]
+    added_end = max(end, nonzero[-1] + 1) if nonzero else end
+    payload = {"unit": unit, "weeks": s.weeks[:added_end], "done": s.done[:end],
+               "added": s.added[:added_end],
                # whether the week after the last done has closed: it decides the final window
                "closed_after": len(s.weeks) > end}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
