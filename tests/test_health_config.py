@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 from em.cli import app
 from em.config import load_catalogue
-from em.health.config import PENDING_IDS, load_health, topic_slug
+from em.health.config import load_health, topic_slug
 
 ROOT = Path(__file__).resolve().parent.parent
 HEALTH = ROOT / "config" / "health.yaml"
@@ -51,8 +51,6 @@ def test_roles_and_thresholds():
         ("followthrough.stale_retro_tickets", "threshold", 5, 0)]
     rel = {m.id: m.role for m in next(a for a in h.areas if a.id == "reliability").metrics}
     assert rel["dora.rework_rate"] == "signal" and rel["dora.deploy_frequency"] == "band"
-    assert PENDING_IDS == {"followthrough.overdue_items",
-                           "followthrough.stale_retro_tickets"}
 
 
 def test_topic_slug():

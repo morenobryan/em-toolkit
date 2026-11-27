@@ -14,12 +14,6 @@ from em.store.jsonl import atomic_write
 Role = Literal["signal", "band", "threshold", "health_check"]
 Direction = Literal["higher_better", "lower_better"]
 
-# Ids allowed to be missing from the catalogue until Task 6 adds them; that task removes this.
-PENDING_IDS = frozenset({
-    "followthrough.overdue_items",
-    "followthrough.stale_retro_tickets",
-})
-
 DATA_DASHBOARD = Path("config") / "dashboard.yaml"
 HEALTH_CHECK_PREFIX = "health_check."
 
@@ -76,9 +70,17 @@ def load_health(path: Path, catalogue: Catalogue) -> HealthConfig:
                     raise ValueError(f"area {area.id}: {m.id!r} is not health_check.<configured topic slug>")
             elif m.id.startswith(HEALTH_CHECK_PREFIX):
                 raise ValueError(f"area {area.id}: {m.id!r} must have role health_check")
-            elif m.id not in known and m.id not in PENDING_IDS:
+            elif m.id not in known:
                 raise ValueError(f"area {area.id}: unknown metric {m.id!r}")
     return cfg
+
+
+def load_health_topics(config_dir: Path) -> list[str] | None:
+    """Configured health-check topics from <config>/health.yaml, or None when that file is absent."""
+    path = Path(config_dir) / "health.yaml"
+    if not path.exists():
+        return None
+    return HealthConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).health_check_topics
 
 
 class DashboardConfig(ConfigModel):

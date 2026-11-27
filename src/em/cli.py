@@ -17,7 +17,7 @@ from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
 from em.ceremonies.config import CAPABILITY_KEYS, CeremoniesConfig, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
-from em.compute import ISSUE_AREAS, build_context, compute_all
+from em.compute import ISSUE_AREAS, build_context, compute_all, write_snapshots
 from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
 )
@@ -760,7 +760,8 @@ def ceremonies_validate_capture(
     try:
         raw = json.loads(Path(file).read_text())
         known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
-        result, questions, low = validate_capture_detail(raw, known, cfg)
+        from em.health.config import load_health_topics
+        result, questions, low = validate_capture_detail(raw, known, cfg, load_health_topics(config))
     except CaptureError as exc:
         _fail(f"capture rejected: {exc}")
     except (ValidationError, ValueError, OSError) as exc:
@@ -931,3 +932,55 @@ def dashboard_build(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render_html(model), encoding="utf-8")
     typer.echo(f"wrote {out}")
+
+
+@dashboard_app.command("followthrough")
+def dashboard_followthrough(
+    items: Annotated[Path, typer.Option("--items", help="JSON array of action items.")],
+    tickets: Annotated[Path, typer.Option("--tickets", help="JSON array of retro tickets.")],
+    today: Annotated[str, typer.Option("--today", help="Local date, YYYY-MM-DD.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    now: NowOpt = None,
+) -> None:
+    """Write the follow-through counts as point-in-time snapshots (idempotent)."""
+    from em.health.followthrough import LinearTicket, followthrough_rows
+    teams = _team_files(config, data, team)
+    if len(teams) != 1:
+        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    try:
+        day = date.fromisoformat(today)
+        action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
+        linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())
+    except (ValidationError, ValueError, OSError) as exc:
+        _fail(f"invalid input: {exc}")
+    rows = followthrough_rows(action_items, linear, day, teams[0][1], load_holidays(config, data), _now(now))
+    typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")
+
+
+@dashboard_app.command("health-check")
+def dashboard_health_check(
+    file: Annotated[Path, typer.Option("--file", help="CaptureResult JSON from a retro.")],
+    rated_on: Annotated[str, typer.Option("--rated-on", help="Retro date, YYYY-MM-DD.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    now: NowOpt = None,
+) -> None:
+    """Validate the retro health check against the configured topics, then write its snapshots."""
+    from em.ceremonies.capture import CaptureResult, validate_health_check
+    from em.health.config import load_health
+    from em.health.healthcheck import health_check_rows
+    teams = _team_files(config, data, team)
+    if len(teams) != 1:
+        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    try:
+        health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
+        result = CaptureResult.model_validate_json(Path(file).read_text())
+        validate_health_check(result, load_ceremonies(path).evidence_max_chars, health.health_check_topics)
+        rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, _now(now))
+    except CaptureError as exc:
+        _fail(f"health check rejected: {exc}")
+    except (ValidationError, ValueError, OSError) as exc:
+        _fail(f"invalid input: {exc}")
+    typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")

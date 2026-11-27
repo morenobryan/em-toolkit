@@ -181,3 +181,24 @@ def test_cli_build_json_writes_no_file(tmp_path):
                             "--data", str(data), "--now", "2026-11-25T10:00:00Z"])
     assert r.exit_code == 0, r.output
     assert json.loads(r.output)["team"] == "Example Synthetic Team" and not out.exists()
+
+
+def test_followthrough_row_in_later_week_does_not_move_latest_period(tmp_path):
+    # Q6: follow-through lands in the current (open) week; it must not become latest_period, or
+    # recency ranking (first seen in the latest closed period) silently stops matching anything.
+    store = synth_dashboard_store(tmp_path)
+    # Reliability has been yellow since W46, follow-through only since W47 (the latest closed week).
+    write_snapshots(store, [row("W46", 3.0, metric="dora.deploy_frequency", team=TEAM, band="medium")])
+
+    def ranking():
+        m = build_model(store, team(), cfg(), cat(), FIXED_NOW, [])
+        return [(i, a.area_id, m.metric_id) for i, a, m in m.address_first]
+
+    before = ranking()
+    assert [a for _, a, _ in before] == ["delivery", "follow_through", "reliability"]
+    write_snapshots(store, [row("W48", 4.0, metric="followthrough.overdue_items", team=TEAM, n=4),
+                            hc_row(2, "flat", "2026-11-24", period="W48", metric="health_check.fun")
+                            .model_copy(update={"team": TEAM})])
+    assert [(i, a, m) for i, a, m in ranking()] == [(i, a, m) for i, a, m in before]
+    assert ranking()[1][2] == "followthrough.overdue_items"
+

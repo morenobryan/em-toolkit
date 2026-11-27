@@ -33,6 +33,7 @@ LABELS: dict[str, str] = {"red": "Red", "yellow": "Yellow", "green": "Green", "g
 BADGES = {1: "①", 2: "②", 3: "③"}
 HEALTH_CHECK_NOTE = "team's own rating, not a measured score"
 HEALTH_CHECK_PREFIX = "health_check."
+POINT_IN_TIME_PREFIXES = ("followthrough.", HEALTH_CHECK_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,8 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
             mrows = rows.get(ref.id, [])
             colours.append(metric_colour(ref, mrows, today, cfg, units.get(ref.id, "")))
             closed = [r for r in mrows if not r.extras.get("open_period")]
+            if ref.id.startswith(POINT_IN_TIME_PREFIXES):
+                continue  # Q6: point-in-time rows land in the open week; they never set latest_period
             if closed and (latest is None or closed[-1].period_start > latest[0]):
                 latest = (closed[-1].period_start, closed[-1].period)
         areas.append(area_colour(area, colours))

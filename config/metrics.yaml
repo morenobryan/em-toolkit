@@ -525,3 +525,159 @@ metrics:
     method_version: 1
     requires: [repos, people]
     cross_team_safe: false
+  - id: followthrough.overdue_items
+    area: follow_through
+    definition: >-
+      Open action items whose due date has passed by at least one working day. A point-in-time
+      count; no item text or owner is stored.
+    formula: >-
+      Count of open action items with working_days_overdue(due, today, holidays) > 0, written for
+      the week containing the day of the run. value = n = the count.
+    sources: []
+    unit: items
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: followthrough.stale_retro_tickets
+    area: follow_through
+    definition: >-
+      Open retro-labelled tickets that have outlived two or more retros since they were created.
+      A point-in-time count; no ticket text is stored.
+    formula: >-
+      Count of open tickets with retros_since_created >= 2, written for the week containing the
+      day of the run. value = n = the count.
+    sources: []
+    unit: tickets
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.easy_to_release
+    area: developer_experience
+    definition: >-
+      The team's own retro rating for "Easy to release" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.health_of_codebase
+    area: developer_experience
+    definition: >-
+      The team's own retro rating for "Health of codebase" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.suitable_process
+    area: developer_experience
+    definition: >-
+      The team's own retro rating for "Suitable process" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.fun
+    area: wellbeing
+    definition: >-
+      The team's own retro rating for "Fun" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.sustainable_pace
+    area: wellbeing
+    definition: >-
+      The team's own retro rating for "Sustainable pace" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.teamwork
+    area: culture
+    definition: >-
+      The team's own retro rating for "Teamwork" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.support
+    area: culture
+    definition: >-
+      The team's own retro rating for "Support" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.mission
+    area: culture
+    definition: >-
+      The team's own retro rating for "Mission" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
+  - id: health_check.pawns_or_players
+    area: culture
+    definition: >-
+      The team's own retro rating for "Pawns or players" (green, yellow or red) with a trend. Not a measured score.
+    formula: >-
+      Rating from the retro health check, encoded green=2, yellow=1, red=0; extras hold the trend,
+      the rating date and the source event. n = 1.
+    sources: []
+    unit: rating
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: []
+    cross_team_safe: false
