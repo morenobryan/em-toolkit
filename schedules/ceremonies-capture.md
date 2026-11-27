@@ -6,7 +6,7 @@ Run these steps in order:
 2. `uv run em data pull`
 3. If `uv run em ceremonies show --json` has `granola_search` as `unknown` and the notes source is granola, check it now from this cloud run: search Granola for a recent meeting of Bryan's and confirm the notes are detailed enough for owners and dates. Record the result with `uv run em ceremonies set-capability granola_search ok` (or `missing` if the search fails).
 4. Run the `em-capture` skill non-interactively. Where it would ask Bryan something (a missing notes source, a failed validation, a low-confidence item), record the question on the meeting's Captured Meetings row for the next brief and continue.
-5. Only if the ceremonies config changed during the run (for example a capability flag), run `uv run em data push -m "ceremonies: capture config"`. Otherwise do not push.
+5. Only if the ceremonies config changed during the run (for example a capability flag) or a health check was recorded (`uv run em dashboard health-check` succeeded), run `uv run em data push -m "capture: config or health check"` (it prints "nothing to push" if em-capture already pushed). Otherwise do not push. The cloud clone is discarded after the run, so anything not pushed is lost.
 6. End with a short summary: meetings captured, meetings waiting for notes, and questions recorded for Bryan.
 
 Hard limits:

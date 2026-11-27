@@ -506,3 +506,16 @@ def test_setup_order_and_republish_target_and_direct_entry():
     h = _skill("em-health")
     assert "`artifact_url`" in h and "no runtime capabilities" in h and "em-capture" in h
     assert "Entering a health check directly" in _skill("em-capture")
+
+
+def test_health_check_rows_are_pushed_after_capture():
+    # A1: a recorded health check must reach the data repo, in both capture paths and the schedule.
+    t = _skill("em-capture")
+    for section in (t[t.index("retro health check"):t.index("\n9. ")],
+                    t[t.index("## Entering a health check directly"):t.index("## Rules")]):
+        hc = section.index("uv run em dashboard health-check")
+        push = section.find('uv run em data push -m "capture: health check', hc)
+        assert push > hc, section
+    sched = (ROOT / "schedules/ceremonies-capture.md").read_text()
+    step5 = sched[sched.index("\n5. "):sched.index("\n6. ")]
+    assert "health check was recorded" in step5 and "uv run em data push -m" in step5
