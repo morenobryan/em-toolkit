@@ -172,3 +172,58 @@ def test_whatif_js_matches_python(tmp_path):
     _close(out["sprint"]["low"], want_sprint.low)
     _close(out["sprint"]["high"], want_sprint.high)
     assert out["sprint"]["status"] == want_sprint.status
+
+
+EDGE_HARNESS = """
+const w = require(process.argv[2]);
+const c = JSON.parse(require("fs").readFileSync(process.argv[3], "utf8"));
+const far = w.projectWhatIf(c.project, {target: c.far, outDays: 2.0, growth: 1.0});
+const none = w.projectWhatIf(c.project, {target: null, outDays: 2.0, growth: 1.0});
+const nan = (o) => JSON.stringify(o, (k, v) => (typeof v === "number" && isNaN(v)) ? "NaN!" : v).includes("NaN!");
+console.log(JSON.stringify({
+  nan: nan(far) || nan(none),
+  far: {beyond: far.beyondHorizon, chance: far.chance, mvp: far.mvpChance, items: far.items,
+        ratios: far.ratios, finish: far.finish},
+  none: {finish: none.finish},
+  sprint: w.sprintWhatIf(c.sprint, 1.0)}));
+"""
+
+
+def test_whatif_target_beyond_horizon_and_current_sprint(tmp_path):
+    from em.model import Cycle
+    from fixtures.synth import TEAM_ID, TZ
+    from zoneinfo import ZoneInfo
+    import dataclasses
+
+    ctx, store = plan_ctx([_project()], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    cfg = PlanningConfig(projects=[tp])
+    base = forecast_project(ctx, store, cfg, tp, [], [])
+    params = ctx.catalogue.params
+    week_days, typical = capacity_weeks(ctx, TODAY, params.plan_horizon_weeks, [], [])
+    # Only the current cycle (16 to 30 Nov): the sprint is today to the end, a partial week.
+    cur = Cycle(id="cyc-cur", team_id=TEAM_ID, number=13,
+                starts_at=datetime(2026, 11, 16, tzinfo=ZoneInfo(TZ)).astimezone(UTC),
+                ends_at=datetime(2026, 11, 30, tzinfo=ZoneInfo(TZ)).astimezone(UTC))
+    cctx = dataclasses.replace(ctx, cycles=[cur])
+    sprint = plan_sprint(cctx, store, [], [])
+    assert sprint.days_left == 6 and sprint.inputs["final_fraction"] < 1.0
+    far = TODAY + timedelta(weeks=params.plan_horizon_weeks + 10)
+
+    (tmp_path / "c.json").write_text(json.dumps({
+        "project": _page_inputs(base, week_days, typical, 0.85, 0.40), "far": far.isoformat(),
+        "sprint": sprint.inputs}))
+    (tmp_path / "h.js").write_text(EDGE_HARNESS)
+    r = subprocess.run(["node", str(tmp_path / "h.js"), str(WHATIF), str(tmp_path / "c.json")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["nan"] is False
+    assert out["far"]["beyond"] is True
+    assert out["far"]["chance"] is None and out["far"]["mvp"] is None and out["far"]["items"] == []
+    assert out["far"]["finish"] == out["none"]["finish"]  # the finish range without a target
+
+    want = plan_sprint(cctx, store, [], [], extra_out_days=1.0)
+    _close(out["sprint"]["low"], want.low)
+    _close(out["sprint"]["high"], want.high)
+    assert out["sprint"]["status"] == want.status

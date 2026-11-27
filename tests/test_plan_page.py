@@ -204,3 +204,27 @@ def test_page_shows_calendar_coverage_count_only(tmp_path):
     for p in synth_config().people:
         assert p.name not in page
     assert '"ada"' not in _data_block(page) and '"bo"' not in _data_block(page)
+
+
+def test_page_shows_unit_reason_and_backtest(tmp_path):
+    # The unit and why, on the sprint card and in each project what-if; the latest planning
+    # backtest per segment as a short line.
+    data, team = _data(tmp_path)
+    store = JsonlStore(data)
+    model = build_planning_model(store, CONFIG, data, team, NOW)
+    page = render_planning_html(model)
+    assert page.count("Unit: items (items: not enough backtests)") == 1 + len(model.projects)
+    assert "Planning backtest: no completed projects to check yet." in page
+
+    part = "snapshots/metrics/2026-11.jsonl"
+    rows = store.read_partition(part)
+    for seg, value, start in (("growth", 0.5, "2026-11-09T00:00:00+00:00"), ("no_growth", 0.1, "2026-11-09T00:00:00+00:00"),
+                              ("growth", 0.875, "2026-11-16T00:00:00+00:00"),
+                              ("no_growth", 0.25, "2026-11-16T00:00:00+00:00")):
+        rows[f"bt-{seg}-{start}"] = {"id": f"bt-{seg}-{start}", "metric_id": "plan.backtest_calibration", "team": "EXA", "scope": "team",
+                                     "segment": seg, "period_kind": "window", "period_start": start,
+                                     "value": value, "n": 8, "extras": {"unit": "items", "projects": 2}}
+    store.write_partition(part, rows)
+    page = render_planning_html(build_planning_model(store, CONFIG, data, team, NOW))
+    assert ("Planning backtest (items, 2 completed projects, 8 windows): the P85 finish held in 88% "
+            "with scope growth modelled, 25% without.") in page

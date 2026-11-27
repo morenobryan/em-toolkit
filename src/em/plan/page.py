@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from em.compute import build_context
+from em.compute import SNAPSHOT_DIR, build_context
 from em.config import TeamConfig
 from em.health.config import load_after_hours, load_health
 from em.health.page import CSS as HEALTH_CSS
@@ -26,8 +26,8 @@ from em.health.stale import Staleness, stale_after, staleness
 from em.model import Project
 from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.config import load_planning
-from em.plan.forecasts import ProjectForecast, capacity_weeks, forecast_json, forecast_project
-from em.plan.sprint import plan_sprint, sprint_json
+from em.plan.forecasts import BACKTEST_METRIC, ProjectForecast, capacity_weeks, forecast_json, forecast_project
+from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import (
     PlanSnapshot,
@@ -62,9 +62,31 @@ class PlanningModel:
     stale_after: datetime | None
     sprint: dict
     projects: list[dict]
+    backtests: list[dict] = ()  # latest plan.backtest_calibration per unit: {unit, growth, no_growth, n, projects}
 
 
 # --------------------------------------------------------------------------- model
+
+
+def latest_backtests(store: JsonlStore, team: str) -> list[dict]:
+    """The latest stored `plan.backtest_calibration` window per unit, both segments, sorted by unit."""
+    snap = store.root / SNAPSHOT_DIR
+    by_unit: dict[str, dict[datetime, dict[str, dict]]] = {}
+    for path in sorted(snap.glob("*.jsonl")) if snap.exists() else []:
+        for obj in store.read_partition(f"{SNAPSHOT_DIR}/{path.name}").values():
+            if obj.get("metric_id") != BACKTEST_METRIC or obj.get("team") != team:
+                continue
+            unit = (obj.get("extras") or {}).get("unit")
+            start = datetime.fromisoformat(str(obj["period_start"]).replace("Z", "+00:00"))
+            by_unit.setdefault(unit, {}).setdefault(start, {})[obj.get("segment")] = obj
+    out = []
+    for unit in sorted(u for u in by_unit if u):
+        segs = by_unit[unit][max(by_unit[unit])]
+        any_row = next(iter(segs.values()))
+        out.append({"unit": unit, "growth": (segs.get("growth") or {}).get("value"),
+                    "no_growth": (segs.get("no_growth") or {}).get("value"), "n": int(any_row.get("n") or 0),
+                    "projects": int((any_row.get("extras") or {}).get("projects") or 0)})
+    return out
 
 
 def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, band_high: float,
@@ -125,7 +147,8 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
     return PlanningModel(
         team=team.name, built_at=now, timezone=team.timezone, data_as_of=succ.get("linear"),
         stale=staleness(read_runs(store), now, team.timezone, health, holidays),
-        stale_after=stale_after(now, team.timezone, health, holidays), sprint=sprint, projects=projects)
+        stale_after=stale_after(now, team.timezone, health, holidays), sprint=sprint, projects=projects,
+        backtests=latest_backtests(store, team.key))
 
 
 # --------------------------------------------------------------------------- json
@@ -143,7 +166,7 @@ def model_dict(model: PlanningModel) -> dict:
         "data_as_of": _iso(model.data_as_of), "stale_after": _iso(after),
         "stale": {"stale": s.stale, "reason": s.reason, "last_success": _iso(s.last_success),
                   "missed_slots": s.missed_slots},
-        "sprint": model.sprint, "projects": model.projects,
+        "sprint": model.sprint, "projects": model.projects, "backtests": list(model.backtests),
     }
 
 
@@ -232,7 +255,7 @@ def _out_days(label: str) -> str:
 
 def _sprint_card(s: dict) -> str:
     cap = s["capacity"]
-    label = f"cycle {s['cycle_number']}" if s["cycle_number"] is not None else f"{s['weeks']} weeks"
+    label = sprint_label(s["cycle_number"], s["weeks"], s.get("days_left"))
     if cap["no_data"]:
         off = "no time-off data"
     else:
@@ -248,6 +271,7 @@ def _sprint_card(s: dict) -> str:
         f'<h2>Next sprint · {_e(s["start"])} to {_e(s["end"])} ({_e(label)})</h2>'
         f'<p class="big">Commit {_num(s["low"])} to {_num(s["high"])} {_e(unit)}</p>'
         f'<p class="meta">85% likely to finish {_num(s["low"])}, 50% likely to finish {_num(s["high"])}</p>'
+        f'{_unit_line(s)}'
         f'<p>Pulled in: {_num(s["pulled_in"])} {_e(unit)} ({len(s["candidates"])} issues) · '
         f'<b>{_e(SPRINT_TEXT[s["status"]])}</b></p>'
         f'<p>Capacity: {_num(cap["person_days"])} person-days · {_e(off)}</p>'
@@ -258,6 +282,21 @@ def _sprint_card(s: dict) -> str:
         f'<ol class="ranked">{cands}</ol></details>'
         '</section>'
     )
+
+
+def _unit_line(d: dict) -> str:
+    return f'<p class="meta">Unit: {_e(d["unit"])} ({_e(d["unit_reason"] or "-")})</p>'
+
+
+def _backtest_lines(backtests: list[dict]) -> str:
+    """The planning backtest: how often the P85 finish held on completed projects, per unit."""
+    shown = [b for b in backtests if b["n"] > 0]
+    if not shown:
+        return '<p class="meta">Planning backtest: no completed projects to check yet.</p>'
+    return "".join(
+        f'<p class="meta">Planning backtest ({_e(b["unit"])}, {b["projects"]} completed project'
+        f'{"" if b["projects"] == 1 else "s"}, {b["n"]} windows): the P85 finish held in {_pct(b["growth"])} '
+        f'with scope growth modelled, {_pct(b["no_growth"])} without.</p>' for b in shown)
 
 
 def _chance_cell(p: dict) -> str:
@@ -347,7 +386,7 @@ def _whatif(i: int, p: dict) -> str:
         '<div data-o="hist"><span class="axis">Open to draw the finish-week histogram.</span></div></div>')
     date_view = f'<div class="out-date">{_ranked(p)}</div>'
     notes = "".join(f'<p class="note">{_e(n)}</p>' for n in p["notes"])
-    return head + controls + scope + date_view + notes + "</details>"
+    return head + controls + scope + date_view + _unit_line(p) + notes + "</details>"
 
 
 def render_planning_html(model: PlanningModel) -> str:
@@ -364,7 +403,7 @@ def render_planning_html(model: PlanningModel) -> str:
         f'<p class="meta">{_e(asof)} · Built {_e(_stamp(model.built_at, model.timezone))}</p>\n'
         f"{_banner(model)}\n"
         f"{_sprint_card(model.sprint)}\n"
-        f"<h2>Projects</h2>\n{_table(model.projects)}\n"
+        f"<h2>Projects</h2>\n{_table(model.projects)}\n{_backtest_lines(list(model.backtests))}\n"
         f"<h2>What-if</h2>\n{whatifs}\n"
         f"</main>{_data_block(model)}\n<script>{_STALE_JS}\n{_whatif_js()}</script></body></html>\n"
     )

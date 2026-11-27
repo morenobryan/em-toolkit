@@ -30,7 +30,7 @@ from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
 from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forecast_project
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
-from em.plan.sprint import plan_sprint, sprint_json
+from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import plan_report, project_flags, record_snapshots, update_due
 from em.runlog import last_success
@@ -196,7 +196,7 @@ def plan_sprint_cmd(
     if json_out:
         typer.echo(json.dumps(sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
         return
-    label = f"cycle {plan.cycle_number}" if plan.cycle_number is not None else f"{plan.weeks} weeks"
+    label = sprint_label(plan.cycle_number, plan.weeks, plan.days_left)
     typer.echo(f"sprint {plan.start}..{plan.end} ({label}, {plan.unit}: {plan.unit_reason})")
     typer.echo(f"commit {plan.low:g} to {plan.high:g} {plan.unit} (P85 to P50); pulled in {plan.pulled_in:g}: {plan.status}")
     typer.echo(f"capacity {plan.capacity.person_days:g} person-days, ratio {plan.ratio:.2f}")

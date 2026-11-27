@@ -15,12 +15,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import is_working_day
 from em.metrics.forecast import Unit, _closed_weeks
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import Issue, Project, ProjectMilestone
 from em.periods import Period
-from em.plan.capacity import person_days, typical_week, week_ratios
+from em.plan.capacity import part_of_week, person_days, typical_week, week_ratios
 from em.plan.config import PlanningConfig, TrackedProject, resolve_milestone
 from em.plan.history import (
     MILESTONE_SEEN_STATE,
@@ -76,13 +75,8 @@ def final_week_fraction(today: date, target: date, holidays: Iterable[date]) -> 
     n = weeks_until(today, target)
     if n <= 0:
         return 1.0
-    hol = set(holidays)
     start = today + timedelta(weeks=n - 1)
-    week = [start + timedelta(days=i) for i in range(7)]
-    total = sum(1 for d in week if is_working_day(d, hol))
-    if total == 0:
-        return 1.0
-    return sum(1 for d in week if d <= target and is_working_day(d, hol)) / total
+    return part_of_week(start, target + timedelta(days=1), holidays)
 
 
 @dataclass

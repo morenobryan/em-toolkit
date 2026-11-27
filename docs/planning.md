@@ -43,7 +43,7 @@ A chance is how many of the simulated futures finish in time. 70% means three in
 - **At risk**: chance from 40% up to 70%, or a `sharp_drop` or `scope_outrunning` flag.
 - **Off track**: chance below 40%.
 
-Unit: forecasts count items by default. Points are used only when the backtests on your own completed projects show they predict better. The page shows which unit is used and the backtest result.
+Unit: forecasts count items by default. Points are used only when the backtests on your own completed projects show they predict better. The page shows the unit and the reason for it on the sprint card and in each project's what-if, and a short "Planning backtest" line under the projects: for each unit, how often the P85 finish held on completed projects, with scope growth modelled and without (or that there are no completed projects to check yet).
 
 ## Time off
 
@@ -71,7 +71,7 @@ There are also notes about the data itself, for example that the forecast borrow
 
 ## The page and the weekly update
 
-The planning page is a private artifact for you, separate from the health dashboard. The sync schedule rebuilds it after recording the day's snapshot. It lets you try what-ifs (time off, scope growth, a cut) in the browser using the same simulation as `em`, within about 2 percentage points.
+The planning page is a private artifact for you, separate from the health dashboard. The sync schedule records the day's snapshot before it builds the dashboard (so the projects-at-risk tile is current), and again after importing calendar time off, then rebuilds the planning page. It lets you try what-ifs (time off, scope growth, a cut) in the browser using the same simulation as `em`, within about 2 percentage points.
 
 The weekly stakeholder update is drafted by the 07:00 brief on the configured weekday (default Thursday) from `uv run em plan report --json`, by `em-plan-update`. It has one draft for finance, product leadership and senior tech leadership: status, the forecast in words, what changed, risks and a mitigations placeholder, with a "data as of" line. It goes to the Drafts database as a `stakeholder_update` and is posted to the Slack channel, or added at the top of the Notion page, only after you approve it in `em-approve`. It expires after the configured number of working days.
 

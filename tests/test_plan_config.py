@@ -153,3 +153,18 @@ def test_malformed_planning_yaml_fails_cleanly(tmp_path, cmd):
     assert "error:" in r.output  # a clean message, not an uncaught exception
     assert r.exception is None or isinstance(r.exception, SystemExit)
     assert "Traceback" not in r.output
+
+
+@pytest.mark.parametrize("section,field,bad,ok", [
+    ("flags", "drop_points", -1, 0), ("flags", "drop_days", 0, 1), ("flags", "growth_weeks", 0, 1),
+    ("update", "draft_expiry_working_days", -1, 0)])
+def test_planning_ints_are_bounded(section, field, bad, ok):
+    with pytest.raises(ValidationError):
+        PlanningConfig.model_validate({section: {field: bad}})
+    assert getattr(getattr(PlanningConfig.model_validate({section: {field: ok}}), section), field) == ok
+
+
+def test_set_update_rejects_negative_expiry(tmp_path):
+    data = _data(tmp_path)
+    r = _run(tmp_path, data, "set-update", "--expiry", "-2")
+    assert r.exit_code == 1 and "error:" in r.output and "Traceback" not in r.output

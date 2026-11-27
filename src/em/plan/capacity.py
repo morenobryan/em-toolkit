@@ -71,6 +71,17 @@ def week_ratios(team: TeamConfig, future_weeks: list[tuple[date, date]],
     return out
 
 
+def part_of_week(week_start: date, end: date, holidays: Iterable[date]) -> float:
+    """Working days in [week_start, end) over those in the whole week [week_start, week_start + 7):
+    the share of a partial final forecast week (Ruling Q14). 1.0 when the week has no working days."""
+    hol = set(holidays)
+    days = [week_start + timedelta(days=i) for i in range(7)]
+    total = sum(1 for d in days if is_working_day(d, hol))
+    if total == 0:
+        return 1.0
+    return sum(1 for d in days if d < end and is_working_day(d, hol)) / total
+
+
 def adjusted_since(time_off: Iterable[TimeOff]) -> date | None:
     """Earliest start among the records; history before it is treated as full capacity."""
     starts = [r.start for r in time_off]

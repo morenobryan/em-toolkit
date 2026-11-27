@@ -27,9 +27,9 @@ class TrackedProject(ConfigModel):
 
 class PlanFlags(ConfigModel):
     min_chance: float = 0.70
-    drop_points: int = 20
-    drop_days: int = 14
-    growth_weeks: int = 3
+    drop_points: int = Field(20, ge=0)
+    drop_days: int = Field(14, ge=1)
+    growth_weeks: int = Field(3, ge=1)
 
 
 class UpdateSettings(ConfigModel):
@@ -37,7 +37,7 @@ class UpdateSettings(ConfigModel):
     slack_channel_id: str | None = None
     notion_page_id: str | None = None
     weekday: Literal["mon", "tue", "wed", "thu", "fri"] = "thu"
-    draft_expiry_working_days: int = 2
+    draft_expiry_working_days: int = Field(2, ge=0)
 
 
 class PlanningConfig(ConfigModel):

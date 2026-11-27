@@ -142,21 +142,26 @@ function chanceFor(sim, remaining, today, target) {
   return chanceWithin(sim, weeksUntil(today, target));
 }
 
-/* forecast_project with a target override, extra days out and a growth multiplier. */
+/* forecast_project with a target override, extra days out and a growth multiplier. A target past
+   the weeks the page carries capacity for has no chance: the finish range is shown as without one. */
 function projectWhatIf(inp, ctl) {
-  var n = ctl.target ? weeksUntil(inp.today, ctl.target) : inp.horizon;
+  var target = ctl.target || null;
+  var n = target ? weeksUntil(inp.today, target) : inp.horizon;
+  var beyond = !!target && n > inp.week_days.length;
+  if (beyond) { target = null; n = inp.horizon; }
   var ratios = ratiosFor(inp.week_days, inp.typical, n, ctl.outDays);
-  if (ctl.target && n > 0) ratios[n - 1] *= finalFraction(inp.today, ctl.target, inp.holidays);
+  if (target && n > 0) ratios[n - 1] *= finalFraction(inp.today, target, inp.holidays);
   var scope = simulateScope(inp.remaining, inp.done_samples, inp.add_samples, ratios, inp.trials, inp.seed,
                             inp.horizon, ctl.growth);
-  var res = { ratios: ratios, scope: scope, chance: chanceFor(scope, inp.remaining, inp.today, ctl.target),
+  var res = { ratios: ratios, scope: scope, beyondHorizon: beyond,
+              chance: beyond ? null : chanceFor(scope, inp.remaining, inp.today, target),
               finish: finishPercentiles(scope), mvpChance: null, byDate: null, items: [] };
-  if (inp.mvp) {
+  if (inp.mvp && !beyond) {
     var m = simulateScope(inp.mvp.remaining, inp.done_samples, inp.mvp.add_samples, ratios, inp.trials,
                           inp.seed, inp.horizon, ctl.growth);
-    res.mvpChance = chanceFor(m, inp.mvp.remaining, inp.today, ctl.target);
+    res.mvpChance = chanceFor(m, inp.mvp.remaining, inp.today, target);
   }
-  if (ctl.target) {
+  if (target) {
     res.byDate = simulateByDate(inp.remaining, inp.done_samples, inp.add_samples, ratios, n, inp.trials,
                                 inp.seed, ctl.growth);
     res.items = itemChances(res.byDate, inp.sizes);
@@ -167,6 +172,7 @@ function projectWhatIf(inp, ctl) {
 /* plan_sprint with other extra days out. */
 function sprintWhatIf(inp, outDays) {
   var ratios = ratiosFor(inp.week_days, inp.typical, inp.weeks, outDays);
+  if (inp.final_fraction !== undefined) ratios[inp.weeks - 1] *= inp.final_fraction; // the current sprint's days left
   var sim = simulateByDate(inp.remaining, inp.done_samples, inp.add_samples, ratios, inp.weeks, inp.trials,
                            inp.seed, 1.0);
   var lh = amountPercentiles(sim);
@@ -178,6 +184,7 @@ function sprintWhatIf(inp, outDays) {
 /* ---- page wiring (browser only) ---- */
 
 var BAND_TEXT = { will: "will make it", coin: "coin flip", wont: "won't make it" };
+var BEYOND_TARGET = "target beyond the forecast horizon";
 var SPRINT_TEXT = { comfortable: "comfortable", stretch: "stretch", over: "over-committed",
                     no_candidates: "no candidates yet" };
 
@@ -290,7 +297,7 @@ function setupProject(box, p) {
     var target = targetIn.value || null;
     st.res = projectWhatIf(inp, { target: target, outDays: out.days, growth: growth() });
     var r = st.res, wi = controlsChanged();
-    setText(box, "[data-o=chance]", pct(r.chance));
+    setText(box, "[data-o=chance]", r.beyondHorizon ? BEYOND_TARGET : pct(r.chance));
     setText(box, "[data-o=target]", target || "no target date");
     var names = ["p50", "p85", "p95"];
     r.finish.forEach(function (w, i) {

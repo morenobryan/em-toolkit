@@ -172,3 +172,45 @@ def test_sprint_shows_calendar_coverage_count_only(tmp_path):
     assert "calendar not readable for 3 members" in text
     for p in team.people:
         assert p.name not in r.output + text and f'"{p.id}"' not in r.output
+
+
+def test_unknown_candidate_keys_fail(tmp_path):
+    ctx, store = _ctx(open_in_cycle=2)
+    with pytest.raises(ValueError, match="unknown candidate keys: EXA-nope, EXA-zz"):
+        plan_sprint(ctx, store, [], [], candidate_keys=["EXA-o0", "EXA-zz", "EXA-nope"])
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    _ctx(open_in_cycle=1, store_root=data)
+    r = runner.invoke(app, ["plan", "sprint", "--candidates", "EXA-o0,EXA-zz", "--config", str(CATALOGUE.parent),
+                            "--data", str(data), "--now", NOW.isoformat()])
+    assert r.exit_code == 1 and "unknown candidate keys: EXA-zz" in r.output and "Traceback" not in r.output
+
+
+def test_current_cycle_fallback_simulates_the_days_left(tmp_path):
+    # Only the current cycle (16 to 30 Nov) is known: plan what is left of it, today (Tue 24 Nov)
+    # to the end, with the partial-week rule (Ruling Q14): Tue-Fri of a Tue-Mon week is 4/5.
+    ctx, store = _ctx(open_in_cycle=3)
+    cur = {**CYCLE, "starts_at": datetime(2026, 11, 16, tzinfo=ZoneInfo(TZ)).astimezone(UTC),
+           "ends_at": datetime(2026, 11, 30, tzinfo=ZoneInfo(TZ)).astimezone(UTC)}
+    ctx = dataclasses.replace(ctx, cycles=[Cycle(**cur)])
+    plan = plan_sprint(ctx, store, [], [])
+    assert (plan.start, plan.end, plan.source, plan.days_left) == (date(2026, 11, 24), date(2026, 11, 30), "cycle", 6)
+    assert plan.weeks == 1 and plan.inputs["ratios"] == [0.8] and plan.inputs["final_fraction"] == 0.8
+    assert plan.high == 8.0  # 10 a week x 0.8
+    assert plan.capacity.person_days == 16.0  # 4 veterans x Tue-Fri
+    from em.plan.sprint import sprint_json
+    assert sprint_json(plan)["days_left"] == 6
+    # The next cycle is a whole sprint: no days_left.
+    whole = plan_sprint(_ctx(open_in_cycle=3)[0], store, [], [])
+    assert whole.days_left is None and whole.inputs["final_fraction"] == 1.0
+
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    _ctx(open_in_cycle=1, store_root=data)
+    JsonlStore(data).upsert([Cycle(**cur)])
+    r = runner.invoke(app, ["plan", "sprint", "--config", str(CATALOGUE.parent), "--data", str(data),
+                            "--now", NOW.isoformat()])
+    assert r.exit_code == 0, r.output
+    assert "current sprint, 6 days left" in r.output
