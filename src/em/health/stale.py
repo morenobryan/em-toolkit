@@ -41,6 +41,28 @@ def _missed(last: datetime, now: datetime, zone: ZoneInfo, cfg: HealthConfig, ho
     return count
 
 
+def stale_after(built_at: datetime, tz: str, cfg: HealthConfig, holidays: list[date]) -> datetime | None:
+    """When a page built at `built_at` becomes stale if nothing refreshes it (Ruling Q7): the time of
+    the `stale_missed_slots`-th scheduled slot strictly after `built_at`, in the team timezone, on
+    working days only. The same slots and rule as `staleness`. None when no slot is configured."""
+    slots = sorted(time.fromisoformat(s) for s in cfg.slots)
+    if not slots or cfg.stale_missed_slots < 1:
+        return None
+    zone = ZoneInfo(tz)
+    day = built_at.astimezone(zone).date()
+    seen = 0
+    for _ in range(400):  # a year of holidays at most; never loops forever
+        if is_working_day(day, holidays):
+            for t in slots:
+                inst = datetime.combine(day, t, tzinfo=zone)
+                if inst > built_at:
+                    seen += 1
+                    if seen == cfg.stale_missed_slots:
+                        return inst
+        day += timedelta(days=1)
+    return None
+
+
 def staleness(runs: list[dict], now: datetime, tz: str, cfg: HealthConfig, holidays: list[date]) -> Staleness:
     oks = [r for r in runs if r.get("status") == "ok"]
     if not oks:

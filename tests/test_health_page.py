@@ -88,14 +88,15 @@ def test_snapshot_byte_identical(tmp_path):
 
 def test_self_contained_no_external(tmp_path):
     html = render_html(model(tmp_path))
-    assert "<script" not in html and "http://" not in html and "https://" not in html
+    assert "<script src" not in html and "http://" not in html and "https://" not in html
+    assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
     assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
     assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details>" in html
 
 
 def test_escaping(tmp_path):
     html = render_html(model(tmp_path, team_name="<script>x</script>"))
-    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert "&lt;script&gt;" in html and html.count("<script>") == 1  # only the page's own inline script
 
 
 def test_ribbon_badges_match_ranking(tmp_path):
@@ -132,6 +133,28 @@ def test_stale_banner(tmp_path):
     assert "Data as of: no successful sync yet" in html
 
 
+def test_client_side_stale_banner_hidden_until_stale_after(tmp_path):
+    # Ruling Q7: built Wed 11:00 Berlin; the 2nd slot after it is 14:07 Berlin (13:07 UTC).
+    m = model(tmp_path)
+    assert not m.stale.stale and m.stale_after == datetime(2026, 11, 25, 13, 7, tzinfo=UTC)
+    html = render_html(m)
+    assert ('<p class="banner" id="stale-check" role="alert" hidden '
+            'data-stale-after="2026-11-25T14:07:00+01:00" data-built="2026-11-25 11:00 CET"></p>') in html
+    script = html[html.index("<script>"):html.index("</script>")]
+    assert "Data may be out of date: the page has not refreshed since " in script
+    assert "Date.now()" in script and "staleAfter" in script and "hidden" in script
+    later = render_html(replace(m, built_at=datetime(2026, 11, 26, 9, 0, tzinfo=UTC),
+                                stale_after=datetime(2026, 11, 26, 13, 7, tzinfo=UTC)))
+    assert later[later.index("<script>"):later.index("</script>")] == script  # constant script text
+    assert json.loads(render_json(m))["stale_after"] == "2026-11-25T14:07:00+01:00"
+
+
+def test_server_stale_page_has_no_client_banner(tmp_path):
+    m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    html = render_html(m)
+    assert 'id="stale-check"' not in html and "<script>" in html
+
+
 def test_sparkline_breaks_on_none():
     assert sparkline([1.0, 2.0, None, 3.0, 4.0]).count("<polyline") == 2
     assert "<circle" in sparkline([None, 1.0, None])
@@ -150,7 +173,7 @@ def test_built_only_difference(tmp_path):
     base = render_html(m)
 
     def strip(s):
-        return re.sub(r"Built [^<]*", "", s)
+        return re.sub(r'Built [^<]*|data-stale-after="[^"]*"|data-built="[^"]*"', "", s)
 
     assert strip(base) == strip(later) and base != later
 

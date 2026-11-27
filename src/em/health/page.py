@@ -24,7 +24,7 @@ from em.health.colour import (
 )
 from em.health.config import HealthConfig
 from em.health.rows import latest_rows
-from em.health.stale import Staleness, staleness
+from em.health.stale import Staleness, stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
@@ -45,6 +45,7 @@ class DashboardModel:
     address_first: list[tuple[int, AreaColour, MetricColour]]
     areas: list[AreaColour]
     timezone: str = "UTC"
+    stale_after: datetime | None = None  # Ruling Q7: when the page itself goes stale
 
 
 def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogue: Catalogue,
@@ -66,7 +67,8 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
         stale=staleness(runs, now, team.timezone, cfg, holidays),
         overall=overall(areas),
         address_first=address_first(areas, cfg),
-        areas=areas, timezone=team.timezone)
+        areas=areas, timezone=team.timezone,
+        stale_after=stale_after(now, team.timezone, cfg, holidays))
 
 
 # --------------------------------------------------------------------------- json
@@ -90,6 +92,7 @@ def model_dict(model: DashboardModel) -> dict:
         "timezone": model.timezone,
         "built_at": _iso(model.built_at),
         "data_as_of": _iso(model.data_as_of),
+        "stale_after": _iso(model.stale_after.astimezone(ZoneInfo(model.timezone)) if model.stale_after else None),
         "stale": {"stale": s.stale, "reason": s.reason, "last_success": _iso(s.last_success),
                   "missed_slots": s.missed_slots},
         "overall": {"colour": colour, "red_areas": reds, "yellow_areas": yellows},
@@ -136,6 +139,16 @@ svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
 svg.spark circle{fill:currentColor}
 """.strip()
+
+
+# Ruling Q7: the page's one inline script (no external scripts, spec §7.6). Constant text: only the
+# banner's data attributes change with the build time.
+STALE_SCRIPT = (
+    '<script>(function(){var b=document.getElementById("stale-check");'
+    'if(!b)return;var t=Date.parse(b.dataset.staleAfter);'
+    'if(!isNaN(t)&&Date.now()>=t){b.textContent="Data may be out of date: the page has not refreshed since "'
+    '+b.dataset.built;b.hidden=false}})();</script>'
+)
 
 
 def _e(s: object) -> str:
@@ -212,6 +225,10 @@ def render_html(model: DashboardModel) -> str:
     banner = ""
     if model.stale.stale:
         banner = f'<p class="banner" role="alert">Data may be out of date: {_e(model.stale.reason)}</p>'
+    elif model.stale_after is not None:
+        after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
+        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{_e(after)}" '
+                  f'data-built="{_e(_stamp(model.built_at, model.timezone))}"></p>')
     ribbon = ""
     if model.address_first:
         ribbon = ('<ul class="ribbon" aria-label="Address first">'
@@ -230,5 +247,5 @@ def render_html(model: DashboardModel) -> str:
         f'<p class="overall">Overall: {_tag(colour)} · {reds} red, {yellows} yellow areas</p>\n'
         f"{ribbon}\n"
         f'<div class="grid">\n{tiles}\n</div>\n'
-        "</main></body></html>\n"
+        f"</main>{STALE_SCRIPT}</body></html>\n"
     )
