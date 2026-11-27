@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from em.metrics.forecast import Unit, _closed_weeks, weekly_series
+from em.metrics.forecast import Unit, _closed_weeks
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import Issue, Project, ProjectMilestone
-from em.periods import Period, week_period
+from em.periods import Period
 from em.plan.capacity import week_ratios
 from em.plan.config import PlanningConfig, TrackedProject, resolve_milestone
 from em.plan.history import (
@@ -47,6 +47,7 @@ from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
 BACKTEST_METRIC = "plan.backtest_calibration"
+BACKTEST_CACHE_STATE = "plan_backtest_cache"
 INACTIVE = ("completed", "canceled")
 
 NOTE_NOT_FOUND = "Project not found in Linear data"
@@ -56,6 +57,7 @@ NOTE_NO_MVP = "No MVP milestone set"
 NOTE_GROWTH_UNKNOWN = "scope growth unknown — the forecast assumes no new scope"
 NOTE_GROWTH_BORROWED = "scope growth borrowed from team history"
 NOTE_SHARE_ASSUMED = "work rate assumed: {share:.0%} of team throughput"
+NOTE_COVERAGE = "estimate coverage {coverage:.0%}"
 
 
 def weeks_until(today: date, d: date) -> int:
@@ -69,6 +71,7 @@ class MvpForecast:
     found: bool
     remaining: float
     chance: float | None
+    basis: Basis | None = None  # None when the milestone isn't found
 
 
 @dataclass
@@ -188,6 +191,10 @@ def forecast_project(
     sizes = [r.size for r in ranked_issues]
     mvp_flags = [r.mvp for r in ranked_issues]
     remaining = sum(sizes)
+    if unit == "points" and open_issues:
+        estimated = sum(1 for i in open_issues
+                        if i.id in ctx.timelines and ctx.timelines[i.id].points is not None)
+        notes.append(NOTE_COVERAGE.format(coverage=estimated / len(open_issues)))
 
     # Sampling basis (§7.5).
     series = project_series(ctx, proj.id, unit, start_date=proj.start_date)
@@ -227,7 +234,7 @@ def forecast_project(
             mvp = MvpForecast(milestone_id=None, name=None, found=False, remaining=0.0, chance=None)
             notes.append(NOTE_NO_MVP)
         else:
-            mvp = _mvp_forecast(ctx, store, proj, milestone, unit, series, team_samples, share, pooled,
+            mvp = _mvp_forecast(ctx, store, proj, milestone, unit, series, basis, team_samples, share, pooled,
                                 done_samples, sizes, mvp_flags, ratios, today, target, growth_mult)
 
     ranked: list[tuple[RankedIssue, float, str]] = []
@@ -246,8 +253,8 @@ def forecast_project(
                 "mvp_flags": mvp_flags, "seed": seed, "trials": trials, "horizon": horizon})
 
 
-def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, team_samples, share, pooled,
-                  done_samples, sizes, mvp_flags, ratios, today, target, growth_mult) -> MvpForecast:
+def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, project_basis, team_samples, share,
+                  pooled, done_samples, sizes, mvp_flags, ratios, today, target, growth_mult) -> MvpForecast:
     """The MVP milestone's chance: project work rate, the milestone's own growth, or growth
     borrowed from the project (enough history) or else the team (Ruling Q5)."""
     params = ctx.catalogue.params
@@ -264,7 +271,8 @@ def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, team_sampl
     sim = simulate_scope(m_remaining, done_samples, m_add, ratios, params.mc_trials, params.seed,
                          params.plan_horizon_weeks, growth_mult)
     return MvpForecast(milestone_id=milestone.id, name=milestone.name, found=True,
-                       remaining=m_remaining, chance=_chance(sim, m_remaining, today, target))
+                       remaining=m_remaining, chance=_chance(sim, m_remaining, today, target),
+                       basis=Basis(project_basis.done, m_basis.growth))
 
 
 def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | None:
@@ -279,54 +287,70 @@ def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | No
 # ------------------------------------------------------------------ backtests
 
 
-def _team_samples_before(ctx: ComputeContext, unit: Unit, closed: list[Period], week: str) -> list[float]:
-    start = week_period(week, ctx.team.timezone).start
-    prior = [w for w in closed if w.end <= start][-ctx.catalogue.params.mc_window_weeks:]
-    return weekly_series(ctx, unit, prior) if prior else []
+def _project_backtest(ctx: ComputeContext, p: Project, unit: Unit, trials: int) -> dict[str, int]:
+    """Hits per segment and window count for one completed project. Windows whose done basis is
+    not the project's own (no done yet) are skipped: they would forecast at team throughput."""
+    params = ctx.catalogue.params
+    min_weeks = params.plan_min_history_weeks
+    out = {"growth": 0, "no_growth": 0, "n": 0}
+    s = project_series(ctx, p.id, unit, start_date=p.start_date)
+    last_done = max((i for i, d in enumerate(s.done) if d > 0), default=None)
+    if len(s.weeks) < min_weeks or last_done is None:
+        return out
+    for k in range(min_weeks, min(len(s.weeks) - 1, last_done + 1)):
+        # Remaining at the start of week k: the project ends with nothing left.
+        remaining = sum(s.done[k:]) - sum(s.added[k:])
+        if remaining <= 0:
+            continue
+        past = ProjectSeries(weeks=s.weeks[:k], done=s.done[:k], added=s.added[:k])
+        # k >= min_weeks, so growth is always the project's own: no team samples or pooled ratio.
+        done, add, basis = sample_basis(past, [], 1.0, None, params)
+        if basis.done != "own":
+            continue
+        actual = last_done - k + 1
+        for seg, adds in (("growth", add), ("no_growth", [0.0])):
+            sim = simulate_scope(remaining, done, adds, [], trials, params.seed, params.plan_horizon_weeks)
+            p85 = finish_percentiles(sim)[1]
+            if p85 is not None and actual <= p85:
+                out[seg] += 1
+        out["n"] += 1
+    return out
+
+
+def _cache_key(ctx: ComputeContext, project_id: str, unit: Unit) -> str:
+    p = ctx.catalogue.params
+    version = ctx.catalogue.get(BACKTEST_METRIC).method_version
+    return (f"{project_id}|{unit}|v{version}|t{p.plan_backtest_trials}|s{p.seed}"
+            f"|m{p.plan_min_history_weeks}")
 
 
 def backtest_rows(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> list[MetricRow]:
     """How often a completed project's actual finish fell within the P85 forecast made at past
-    weeks, with growth modelled (`growth`) and without (`no_growth`). n = windows."""
+    weeks, with growth modelled (`growth`) and without (`no_growth`). n = windows.
+
+    Completed projects don't change, so each one's results are cached in store state
+    `plan_backtest_cache` (Ruling Q8), keyed on everything that affects them."""
     closed = _closed_weeks(ctx)
     if not closed:
         return []
-    params = ctx.catalogue.params
-    min_weeks = params.plan_min_history_weeks
+    trials = ctx.catalogue.params.plan_backtest_trials
+    cache = store.read_state(BACKTEST_CACHE_STATE)
+    fresh = dict(cache)
     hits = {"growth": 0, "no_growth": 0}
-    n = 0
-    projects = 0
+    n = projects = 0
     for p in store.load(Project):
         if p.status != "completed":
             continue
-        s = project_series(ctx, p.id, unit, start_date=p.start_date)
-        if len(s.weeks) < min_weeks:
-            continue
-        last_done = max((i for i, d in enumerate(s.done) if d > 0), default=None)
-        if last_done is None:
-            continue
-        used = False
-        for k in range(min_weeks, len(s.weeks) - 1):
-            # Remaining at the start of week k: the project ends with nothing left.
-            remaining = sum(s.done[k:]) - sum(s.added[k:])
-            if remaining <= 0 or k > last_done:
-                continue
-            actual = last_done - k + 1
-            past = ProjectSeries(weeks=s.weeks[:k], done=s.done[:k], added=s.added[:k])
-            # k >= min_weeks, so growth is always the project's own: no pooled ratio needed.
-            done, add, _ = sample_basis(past, _team_samples_before(ctx, unit, closed, s.weeks[k]),
-                                        1.0, None, params)
-            if not done:
-                continue
-            for seg, adds in (("growth", add), ("no_growth", [0.0])):
-                sim = simulate_scope(remaining, done, adds, [], params.mc_trials, params.seed,
-                                     params.plan_horizon_weeks)
-                p85 = finish_percentiles(sim)[1]
-                if p85 is not None and actual <= p85:
-                    hits[seg] += 1
-            n += 1
-            used = True
-        projects += used
+        key = _cache_key(ctx, p.id, unit)
+        if key not in fresh:
+            fresh[key] = _project_backtest(ctx, p, unit, trials)
+        res = fresh[key]
+        hits["growth"] += res["growth"]
+        hits["no_growth"] += res["no_growth"]
+        n += res["n"]
+        projects += res["n"] > 0
+    if fresh != cache:
+        store.write_state(BACKTEST_CACHE_STATE, fresh)
     latest = closed[-1]
     period = Period(kind="window", id=latest.id, start=latest.start, end=latest.end)
     extras = {"unit": unit, "projects": projects}

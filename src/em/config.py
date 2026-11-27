@@ -178,6 +178,7 @@ class CatalogueParams(ConfigModel):
     plan_own_window_weeks: int = 8
     plan_horizon_weeks: int = 104
     plan_sprint_weeks: int = 2
+    plan_backtest_trials: int = 1000
 
 
 class Catalogue(ConfigModel):

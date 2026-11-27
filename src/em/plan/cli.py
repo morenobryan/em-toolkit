@@ -293,7 +293,9 @@ def _forecast_json(fc: ProjectForecast) -> dict:
         "chance": fc.chance,
         "mvp": None if fc.mvp is None else {
             "milestone_id": fc.mvp.milestone_id, "name": fc.mvp.name, "found": fc.mvp.found,
-            "remaining": fc.mvp.remaining, "chance": fc.mvp.chance},
+            "remaining": fc.mvp.remaining, "chance": fc.mvp.chance,
+            "basis": None if fc.mvp.basis is None else {"done": fc.mvp.basis.done,
+                                                        "growth": fc.mvp.basis.growth}},
         "ranked": [{"id": r.id, "key": r.key, "title": r.title, "size": r.size, "mvp": r.mvp,
                     "chance": c, "band": b} for r, c, b in fc.ranked],
         "notes": fc.notes,

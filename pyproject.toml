@@ -26,3 +26,4 @@ packages = ["src/em"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["timing: wall-clock guard with a generous bound (deselect with -m 'not timing')"]

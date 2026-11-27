@@ -1,14 +1,18 @@
 import dataclasses
 import json
+import time
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
 from typer.testing import CliRunner
 
+import em.plan.forecasts as fmod
 from em.cli import app
 from em.config import save_team
 from em.model import Issue
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
 from em.plan.forecasts import backtest_rows, forecast_project, weeks_until
+from em.plan.history import Basis
 from em.store.jsonl import JsonlStore
 from fixtures.planfix import plan_ctx
 from fixtures.synth import CATALOGUE, VETERANS, synth_config
@@ -234,3 +238,110 @@ def test_project_cli_growth_option(tmp_path):
     assert "P50 " + (TODAY + timedelta(weeks=10)).isoformat() in r.output
     r = runner.invoke(app, ["plan", "project", "p1", "--growth", "bogus", *base])
     assert r.exit_code != 0
+
+
+# ------------------------------------------------------------------ fix round (Rulings Q8, Q9)
+
+
+def _count_sims(monkeypatch):
+    calls = []
+    real = fmod.simulate_scope
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(fmod, "simulate_scope", counting)
+    return calls
+
+
+def _completed(pid="c1", weeks=20):
+    return _growth_project(pid=pid, done_per_week=3, added_per_week=1, remaining=0, weeks=weeks,
+                           status="completed")
+
+
+def test_backtest_cache_skips_recompute(monkeypatch):
+    ctx, store = plan_ctx([_completed()], NOW)
+    ctx = _small(ctx)
+    calls = _count_sims(monkeypatch)
+    first = backtest_rows(ctx, store, "items")
+    assert calls and store.read_state("plan_backtest_cache")
+    calls.clear()
+    second = backtest_rows(ctx, store, "items")
+    assert calls == []
+    assert [(r.segment, r.value, r.n) for r in second] == [(r.segment, r.value, r.n) for r in first]
+
+
+def test_backtest_cache_key_change_recomputes(monkeypatch):
+    ctx, store = plan_ctx([_completed()], NOW)
+    ctx = _small(ctx)
+    calls = _count_sims(monkeypatch)
+    backtest_rows(ctx, store, "items")
+    calls.clear()
+    params = ctx.catalogue.params.model_copy(update={"plan_backtest_trials": 50})
+    changed = dataclasses.replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params}))
+    backtest_rows(changed, store, "items")
+    assert calls
+    calls.clear()
+    backtest_rows(ctx, store, "points")  # the unit is part of the key too
+    assert calls
+
+
+def test_backtest_skips_ramp_windows_without_done():
+    # Created 21 weeks ago, nothing done for the first 11 weeks, then 2 a week.
+    issues = [{"id": f"r{w}-{n}", "created_week": -21, "done_week": w} for w in range(-10, 0) for n in range(2)]
+    ctx, store = plan_ctx([{"id": "c1", "status": "completed", "issues": issues}], NOW)
+    rows = backtest_rows(_small(ctx), store, "items")
+    # Series weeks 0..20 with done from index 11: only k = 12..19 have own done history.
+    assert {r.n for r in rows} == {8}
+
+
+@pytest.mark.timing
+def test_backtest_default_params_is_quick():
+    projects = [_completed(pid=f"c{i}", weeks=40) for i in range(5)]
+    ctx, store = plan_ctx(projects, NOW)
+    started = time.perf_counter()
+    rows = backtest_rows(ctx, store, "items")
+    assert time.perf_counter() - started < 10.0  # generous: first run, nothing cached
+    assert all(r.n > 0 for r in rows)
+
+
+def test_remaining_zero_with_past_target_is_certain():
+    done = [{"id": f"d{n}", "created_week": -6, "done_week": -1} for n in range(3)]
+    ctx, store = plan_ctx([{"id": "p1", "issues": done}], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope", target=TODAY - timedelta(weeks=1))
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.chance == 1.0
+    assert "No remaining scope" in fc.notes and "Target date has passed" not in fc.notes
+
+
+def test_mvp_borrowed_growth_from_project():
+    # The project has 13 weeks of own growth; the MVP issues joined last week, so the milestone
+    # has no history and borrows the project's ratio (no completed projects, so no pooled ratio).
+    proj = _growth_project(milestones=[{"id": "m1", "name": "MVP"}])
+    proj["issues"] += [{"id": f"mvp{n}", "created_week": -1, "sort": -10.0 + n, "milestone": "m1"}
+                       for n in range(3)]
+    ctx, store = plan_ctx([proj], NOW)
+    ctx = _small(ctx)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date", target=TODAY + timedelta(weeks=1))
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [])
+    assert fc.mvp.basis == Basis("own", "borrowed")
+    assert fc.mvp.remaining == 3
+    # 4 done a week minus ~2.2 borrowed growth can't clear 3 in one week; without growth it can.
+    assert fc.mvp.chance == 0.0
+    assert forecast_project(ctx, store, _cfg(tp), tp, [], [], growth_mult=0.0).mvp.chance == 1.0
+
+
+def test_mvp_basis_none_when_missing_and_points_coverage_note():
+    ctx, store = plan_ctx([_mvp_project(milestone=False)], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date", target=TODAY + timedelta(weeks=3))
+    assert forecast_project(_small(ctx), store, _cfg(tp), tp, [], []).mvp.basis is None
+    proj = _mvp_project()
+    for s in proj["issues"]:
+        if s["id"] in ("o0", "o1"):
+            s["points"] = 3
+    ctx, store = plan_ctx([proj], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date", unit="points")
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.unit == "points"
+    assert "estimate coverage 25%" in fc.notes  # 2 of 8 remaining issues estimated
