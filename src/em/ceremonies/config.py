@@ -23,6 +23,8 @@ CAPABILITY_KEYS = (
     "gmail_send",
     "granola_search",
     "linear_create_issue",
+    "slack_post_channel",
+    "notion_write_page",
 )
 
 DATA_CEREMONIES = Path("config") / "ceremonies.yaml"

@@ -1,4 +1,4 @@
-Scheduled sync for em-toolkit. Two repos are selected: the code repo (read-only here) and the private data repo. The data repo is written only via `uv run em data push`, which pushes to `claude/data`. Never run `git push` yourself. Connectors enabled: Notion and Linear, both read-only, plus the Artifact publish. Never send messages and never write to Notion or Linear.
+Scheduled sync for em-toolkit. Two repos are selected: the code repo (read-only here) and the private data repo. The data repo is written only via `uv run em data push`, which pushes to `claude/data`. Never run `git push` yourself. Connectors enabled: Notion and Linear, both read-only, Google Calendar (read-only, used only for time off), plus the Artifact publish. Never send messages and never write to Notion or Linear.
 
 Run these steps in order and nothing else:
 
@@ -15,13 +15,21 @@ Run these steps in order and nothing else:
    4. Run `uv run em dashboard build --out <temp html file>`. If it exits non-zero or the file is missing or empty, name this step as failed and skip 4.5.
    5. Run `uv run em dashboard show-config --json`. If `artifact_url` is null, skip the republish and say "dashboard not set up; run em-health-setup" in the summary. If `republish` is `manual`, skip the republish (the summary says it is manual). Otherwise republish the temp page to that same private artifact (the `artifact_url`), with no runtime capabilities, and do not share it. If the republish is refused, name this step as failed.
    6. Delete all temp files, also when an earlier step failed.
-5. Always run `uv run em data push -m "sync <ISO time>: <rows_changed> rows, status <status>"` (fill in the current UTC time, `rows_changed` and `status` from the `uv run em run --json` output), also when dashboard steps failed.
-6. If status is not `ok`, end the session summary with the failing sources (from the `uv run em run --json` output). Whatever the status, also name every failed or skipped dashboard step and why.
-7. Do nothing else and modify no other files. Do not commit to the code repo.
+5. Whatever the exit code of step 3 and whatever happened in step 4, do the planning steps below. A failure in one planning step does not skip the others, except that a failed or empty build skips the republish. They never change the result of step 3. Make every temp file outside the code repo and the data repo (for example from `mktemp`). Keep a list of failed planning steps for the summary.
+   1. Time-off import (read-only). Run `uv run em plan show-config --json`; if no project is tracked, skip the whole planning section and say "planning not set up; run em-plan-setup" in the summary. Otherwise read the team config for the members' ids and, through the Calendar connector, read only the time-off events (out-of-office entries) of those team members whose calendars Bryan can see, for the window from today to 120 days ahead. Never read anything else from a calendar, never write to it, and skip members whose calendar is not visible. Write a JSON array of `{person, start, end, half_day}` (YYYY-MM-DD) to a temp file and run `uv run em capacity pto import --file <temp file> --source calendar --from <YYYY-MM-DD> --to <YYYY-MM-DD>` with the same window. It never touches manual records. If the read or the import fails, name this step as failed.
+   2. Run `uv run em plan snapshot`. If it exits non-zero, name this step as failed.
+   3. Run `uv run em plan build --out <temp html file>`. If it exits non-zero or the file is missing or empty, name this step as failed and skip 5.4.
+   4. Use the `artifact_url` and `republish` from `uv run em plan show-config --json`. If `artifact_url` is null, skip the republish and say "planning not set up; run em-plan-setup" in the summary. If `republish` is `manual`, skip the republish (the summary says it is manual). Otherwise republish the planning page (the temp page) to that same private artifact (the `artifact_url`), with no runtime capabilities, and do not share it. If the republish is refused, name this step as failed.
+   5. Delete all temp files, also when an earlier step failed.
+   The weekly stakeholder update is not drafted here: the 07:00 brief schedule drafts it. Sync never writes it to Notion or posts it anywhere.
+6. Always run `uv run em data push -m "sync <ISO time>: <rows_changed> rows, status <status>"` (fill in the current UTC time, `rows_changed` and `status` from the `uv run em run --json` output), also when dashboard steps failed.
+7. If status is not `ok`, end the session summary with the failing sources (from the `uv run em run --json` output). Whatever the status, also name every failed or skipped dashboard step and every failed or skipped planning step, and why.
+8. Do nothing else and modify no other files. Do not commit to the code repo.
 
-`uv run em run` exits 2 on a partial run and 1 on a failed one. These are results, not errors. Always run step 5 afterwards, and read `status` from the JSON output.
+`uv run em run` exits 2 on a partial run and 1 on a failed one. These are results, not errors. Always run step 6 afterwards, and read `status` from the JSON output.
 
 Hard limits:
 
 - Never send messages (Slack, Gmail or any other channel) and never write to Notion or Linear. The only outward actions are the private artifact republish and `uv run em data push -m "<summary>"`.
-- The dashboard page is private to Bryan. Never share it.
+- Calendar access is read-only and used for time off only; planning output never contains names or anyone's time off.
+- The dashboard page and the planning page are private to Bryan. Never share them.

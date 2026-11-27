@@ -149,3 +149,10 @@ def test_set_one_on_one_db_writes_data_repo_only(tmp_path):
 def test_person_one_on_one_dbs_defaults_empty():
     c = CeremoniesConfig(team="t", bryan_email="b@corp.test", timezone="UTC")
     assert c.notion.person_one_on_one_dbs == {}
+
+
+def test_new_capability_keys():
+    assert {"slack_post_channel", "notion_write_page"} <= set(CAPABILITY_KEYS)
+    c = CeremoniesConfig.model_validate(
+        {"team": "exa", "bryan_email": "b@example.com", "timezone": "Europe/Berlin"})
+    assert c.capabilities["slack_post_channel"] == "unknown" and c.capabilities["notion_write_page"] == "unknown"

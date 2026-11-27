@@ -57,7 +57,8 @@ def test_schedule_and_setup_docs_exist():
 
 def _command_lines():
     files = [*ROOT.glob("skills/*/SKILL.md"), ROOT / "schedules/sync.md", ROOT / "schedules/ceremonies-capture.md",
-             ROOT / "schedules/ceremonies-brief.md", ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md"]
+             ROOT / "schedules/ceremonies-brief.md", ROOT / "docs/setup.md", ROOT / "docs/ceremonies-capabilities.md",
+             ROOT / "docs/planning.md"]
     for f in files:
         for line in f.read_text().splitlines():
             for code in re.findall(r"`([^`]*)`", line):
@@ -127,7 +128,7 @@ def test_setup_skill_runs_spike_for_every_key_and_records_it():
 
 def test_capture_skill_states_every_fallback():
     t = (ROOT / "skills/em-capture/SKILL.md").read_text()
-    assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send"))
+    assert all(k in t for k in CAPABILITY_KEYS if k not in ("slack_dm_as_user", "gmail_send", "slack_post_channel", "notion_write_page"))
     assert "ceremonies show --json" in t
 
 
@@ -536,3 +537,57 @@ def test_sync_followthrough_failure_never_blocks_build_or_republish():
     d = (ROOT / "docs/setup.md").read_text()
     p3 = d[d.index("## Project 3"):]
     assert "still builds and republishes" in p3 and "grey" in p3
+
+
+# ------------------------------------------------------------ Project 4: planning
+
+PLAN_SKILLS = ["em-plan-setup", "em-plan", "em-plan-update"]
+
+
+@pytest.mark.parametrize("name", PLAN_SKILLS)
+def test_plan_skill_frontmatter_rules(name):
+    text = _skill(name)
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text
+
+
+def test_plan_skill_never_computes():
+    t = _skill("em-plan")
+    assert "never compute" in t.lower() and "uv run em plan" in t
+    assert "uv run em capacity pto add" in t and "--out-days" in t and "--cut" in t
+
+
+def test_update_skill_rules():
+    t = _skill("em-plan-update")
+    assert "never a single date" in t.lower() and "Drafts database" in t and "data as of" in t
+    assert "`mvp.chance`" in t and "uv run em plan report --json" in t
+
+
+def test_sync_plan_steps_order_and_limits():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em plan snapshot`", "`uv run em plan build --out",
+                                  "republish the planning page", "Always run `uv run em data push")]
+    assert order == sorted(order)
+    assert t.index("`uv run em dashboard build --out") < t.index("`uv run em capacity pto import")
+    assert "--source calendar" in t and "read-only" in t
+    assert "never write to Notion or Linear" in t.lower() or "never write to notion or linear" in t.lower()
+    assert "never send" in t.lower() and "planning not set up; run em-plan-setup" in t
+
+
+def test_brief_drafts_update_on_weekday():
+    s = (ROOT / "schedules/ceremonies-brief.md").read_text()
+    assert "update.weekday" in s and "em-plan-update" in s and "uv run em plan show-config --json" in s
+    b = _skill("em-brief")
+    assert "uv run em plan flags --json" in b and "Projects" in b
+
+
+def test_approve_and_setup_know_stakeholder_updates():
+    a = _skill("em-approve")
+    assert "stakeholder_update" in a and "slack_post_channel" in a and "notion_write_page" in a
+    s = _skill("em-ceremonies-setup")
+    assert "stakeholder_update" in s and "Slack channel" in s and "Notion page" in s
+    d = (ROOT / "docs/ceremonies-capabilities.md").read_text()
+    assert "slack_post_channel" in d and "notion_write_page" in d
+    assert "docs/planning.md" in (ROOT / "docs/setup.md").read_text()
