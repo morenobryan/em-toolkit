@@ -21,6 +21,13 @@ from em.plan.config import (
     writable_planning_path,
 )
 from em.store.jsonl import JsonlStore
+from em.compute import build_context
+from em.health.config import load_after_hours
+from em.pipeline import data_as_of, load_config, load_holidays
+from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
+from em.plan.sprint import SprintPlan, plan_sprint
+from em.plan.timeoff import active_time_off
+from em.runlog import last_success
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
 
@@ -160,3 +167,48 @@ def plan_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("d
                    f"unit={p['unit']}")
     if not out["projects"]:
         typer.echo("projects: (none tracked)")
+
+
+def _sprint_json(plan: SprintPlan) -> dict:
+    """Sources and counts only: no person names."""
+    return {
+        "start": plan.start.isoformat(), "end": plan.end.isoformat(), "weeks": plan.weeks,
+        "source": plan.source, "cycle_number": plan.cycle_number,
+        "unit": plan.unit, "unit_reason": plan.unit_reason,
+        "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
+        "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
+                     "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
+        "ratio": plan.ratio,
+        "adjusted_since": plan.adjusted_since.isoformat() if plan.adjusted_since else None,
+        "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}
+                       for c in plan.candidates],
+    }
+
+
+@plan_app.command("sprint")
+def plan_sprint_cmd(
+    out_days: Annotated[float, typer.Option("--out-days", help="Extra person-days out this sprint.")] = 0.0,
+    candidates: Annotated[Optional[str], typer.Option("--candidates", help="Comma-separated issue keys.")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """Recommend next sprint's commitment: a range (P85 to P50 amount), adjusted for time off."""
+    team_cfg = _team(config, data, team)
+    try:
+        _, catalogue, _ = load_config(config, data)
+        store = JsonlStore(data)
+        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
+                            load_holidays(config, data), load_after_hours(config))
+        keys = [k.strip() for k in candidates.split(",") if k.strip()] if candidates is not None else None
+        plan = plan_sprint(ctx, store, load_holidays(config, data), active_time_off(store), out_days, keys)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(_sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    label = f"cycle {plan.cycle_number}" if plan.cycle_number is not None else f"{plan.weeks} weeks"
+    typer.echo(f"sprint {plan.start}..{plan.end} ({label}, {plan.unit}: {plan.unit_reason})")
+    typer.echo(f"commit {plan.low:g} to {plan.high:g} {plan.unit} (P85 to P50); pulled in {plan.pulled_in:g}: {plan.status}")
+    typer.echo(f"capacity {plan.capacity.person_days:g} person-days, ratio {plan.ratio:.2f}")
+    for c in plan.candidates:
+        typer.echo(f"  {c.key} {c.title} ({c.size:g})")
