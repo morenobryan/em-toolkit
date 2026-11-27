@@ -340,3 +340,21 @@ def test_address_first_recency_only_counts_metrics_of_the_area_colour():
     new_cycle_red = AreaColour("a2", "A2", 2, "red", [m("red", "cv", first_seen="cycle-9", period="cycle-9")])
     ranked = address_first([old_red_new_yellow, new_cycle_red], cfg([area("a1", 1), area("a2", 2)]))
     assert [(x[1].area_id, x[2].metric_id) for x in ranked] == [("a2", "cv"), ("a1", "old")]
+
+
+def test_followthrough_greys_when_not_updated_since_before_last_week():
+    # A3(b): TODAY is in W47. A W46 row (last week) still colours; a W45 row is too old.
+    def mc(period, mid="followthrough.overdue_items"):
+        return metric_colour(ref_threshold(mid), [row(period, 3, metric=mid, n=3)], TODAY, cfg(), "items")
+
+    assert mc("W46").colour == "yellow" and mc("W47").colour == "yellow"
+    old = mc("W45")
+    assert (old.colour, old.reason, old.first_seen) == ("grey", "Not updated since W45", None)
+    assert mc("W45", "followthrough.stale_retro_tickets").colour == "grey"
+    # Week-local boundary: a Berlin week starting Sunday 23:00 UTC is still that week.
+    berlin = row("W46", 3, metric="followthrough.overdue_items", n=3)
+    berlin = berlin.model_copy(update={"period_start": berlin.period_start - timedelta(hours=1)})
+    assert metric_colour(ref_threshold(), [berlin], TODAY, cfg(), "items").colour == "yellow"
+    # Other metrics never age out this way.
+    sig = metric_colour(ref_lower("flow.cycle_time"), [row("W30", 3, centre=5)], TODAY, cfg(), "days")
+    assert sig.colour == "green"

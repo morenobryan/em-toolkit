@@ -5,7 +5,7 @@ Pure functions: no wall clock (callers pass `today`), no I/O."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from em.health.config import Area, HealthConfig, MetricRef
@@ -27,6 +27,7 @@ STATUS_REASONS = {
 }
 RATINGS = {2: "green", 1: "yellow", 0: "red"}
 ARROWS = {"up": "↑", "flat": "→", "down": "↓"}
+FOLLOWTHROUGH_PREFIX = "followthrough."
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,13 @@ def _classify(ref: MetricRef, closed: list[MetricRow], i: int, today: date, cfg:
     return _signal(ref, closed, i)
 
 
+def _before_last_week(r: MetricRow, today: date) -> bool:
+    """True when a weekly row's week ended before the week before `today` (A3b). The row's
+    mid-week date is used so a team-local Monday stored in UTC (Sunday evening) stays in its week."""
+    last_monday = today - timedelta(days=today.weekday() + 7)
+    return (r.period_start + timedelta(days=3)).date() < last_monday
+
+
 def _as_of(ref: MetricRef, r: MetricRow, today: date) -> date:
     """The date an earlier row is judged on: a health-check row against its own retro date (so an
     old rating is not "too old" relative to itself), everything else against `today`."""
@@ -148,6 +156,10 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
     if not closed:
         return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark)
     last = len(closed) - 1
+    r = closed[last]
+    if ref.id.startswith(FOLLOWTHROUGH_PREFIX) and _before_last_week(r, today):
+        return MetricColour(ref.id, "grey", f"Not updated since {r.period}", r.value, unit, r.n, r.period,
+                            None, spark)
     colour, reason = _classify(ref, closed, last, today, cfg, unit)
     first_seen = None
     if colour in ("red", "yellow"):
@@ -155,7 +167,6 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
         while j > 0 and _classify(ref, closed, j - 1, _as_of(ref, closed[j - 1], today), cfg, unit)[0] == colour:
             j -= 1
         first_seen = closed[j].period
-    r = closed[last]
     return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark)
 
 
