@@ -62,6 +62,10 @@ Goal: turn the notes of finished meetings into validated action items and notes 
 10. Record or update one Captured Meetings row per event id: Event id, Type, Captured at, Notes source, Result (`ok`, `waiting`, `no notes`, `asked`). For an `ok` capture with `low_confidence` entries, write them to the row's Questions as a numbered list (each line: the question, then the item's owner, person, due and evidence quote) and tick Questions open; with none, leave Questions empty and Questions open unticked. On a re-capture, replace the row's Questions instead of adding to them. Write `ok` last, so an interrupted run is retried.
 11. Summarize: meetings captured, meetings waiting for notes, no-notes rows, rejected captures (asked), open questions for Bryan, and any capability fallback in use. Report numbers only as `uv run em` returns them. If the config changed, run `uv run em data push -m "ceremonies: capture config"`; otherwise do not push.
 
+## Entering a health check directly
+
+Bryan can also give the team's health-check ratings in a session instead of through retro notes. Take each topic from `uv run em dashboard show-config --json` (`health.health_check_topics`), with its rating, trend and a short evidence quote from Bryan (at most 200 characters). Never infer a rating Bryan did not state. Ask which retro it belongs to, put its event id and meeting type `retro` in a CaptureResult file with only the `health_check` entries, get the local date from `uv run em ceremonies local-date --at <retro start ISO> --json`, and run `uv run em dashboard health-check --file <result.json> --rated-on <that date>`, which validates it before writing. A non-zero exit records nothing.
+
 ## Rules
 
 - Nothing is written for a meeting whose capture failed validation, apart from its `asked` row and its question.

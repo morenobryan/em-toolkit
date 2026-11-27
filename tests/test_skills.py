@@ -449,7 +449,7 @@ def test_capture_health_check_rules():
 def test_sync_schedule_builds_and_never_sends():
     t = (ROOT / "schedules/sync.md").read_text().lower()
     assert "em dashboard build" in t and "em dashboard followthrough" in t and "never send" in t
-    assert "republish: manual" in t and "never write to notion or linear" in t and "/tmp/" not in t
+    assert "`republish` is `manual`" in t and "never write to notion or linear" in t and "/tmp/" not in t
 
 
 def test_health_check_doc_lists_all_topics():
@@ -460,3 +460,49 @@ def test_health_check_doc_lists_all_topics():
 def test_setup_docs_project3_section():
     t = (ROOT / "docs/setup.md").read_text()
     assert "Project 3" in t and "em-health-setup" in t and "docs/health-check.md" in t
+
+
+def _resolves(words):
+    from typer.testing import CliRunner
+
+    from em.cli import app
+    r = CliRunner().invoke(app, [*words, "--help"])
+    return r.exit_code == 0 and "Usage" in r.output
+
+
+HEALTH_FILES = ["skills/em-health-setup/SKILL.md", "skills/em-health/SKILL.md", "skills/em-capture/SKILL.md",
+                "schedules/sync.md", "docs/setup.md"]
+
+
+@pytest.mark.parametrize("rel", HEALTH_FILES)
+def test_every_em_command_resolves_to_a_real_command(rel):
+    seen = 0
+    for code in re.findall(r"`(uv run em [^`]*)`", (ROOT / rel).read_text()):
+        words = [w for w in code.split()[3:] if not w.startswith(("-", "<", "["))][:2]
+        if not words:
+            continue
+        seen += 1
+        assert _resolves(words), (rel, code)
+    assert seen
+
+
+def test_sync_schedule_order_and_guards():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em dashboard followthrough", "`uv run em dashboard build --out",
+                                  "republish the temp page", "Always run `uv run em data push")]
+    assert order == sorted(order)
+    assert "non-empty" in t or "missing or empty" in t
+    assert "dashboard not set up; run em-health-setup" in t and "Delete all temp files" in t
+    assert "retros_since_created" in t and "strictly after" in t and "notion.retro_summaries" in t
+    assert "retro.label" in t and "`owner_kind`" in t and "`source_event`" in t
+
+
+def test_setup_order_and_republish_target_and_direct_entry():
+    d = (ROOT / "docs/setup.md").read_text()
+    p3 = d[d.index("## Project 3"):]
+    assert p3.index("Update the sync schedule first") < p3.index("Run `em-health-setup`")
+    s = _skill("em-health-setup")
+    assert s.index("schedules/sync.md") < s.index("run the sync schedule once")
+    h = _skill("em-health")
+    assert "`artifact_url`" in h and "no runtime capabilities" in h and "em-capture" in h
+    assert "Entering a health check directly" in _skill("em-capture")
