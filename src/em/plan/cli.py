@@ -26,7 +26,8 @@ from em.compute import build_context
 from em.health.config import load_after_hours
 from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
-from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_project
+from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forecast_project
+from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json
 from em.plan.timeoff import active_time_off
@@ -267,28 +268,6 @@ def _iso(d: date | None) -> str | None:
     return d.isoformat() if d is not None else None
 
 
-def _forecast_json(fc: ProjectForecast) -> dict:
-    """Issue keys, titles and the project name only: no assignees or person names."""
-    return {
-        "project_id": fc.project_id, "name": fc.name, "kind": fc.kind, "found": fc.found,
-        "target": _iso(fc.target), "today": fc.today.isoformat(),
-        "unit": fc.unit, "unit_reason": fc.unit_reason,
-        "remaining": fc.remaining, "added_expected": fc.added_expected,
-        "basis": {"done": fc.basis.done, "growth": fc.basis.growth},
-        "finish": dict(zip(("p50", "p85", "p95"), (_iso(d) for d in fc.finish))),
-        "chance": fc.chance,
-        "mvp": None if fc.mvp is None else {
-            "milestone_id": fc.mvp.milestone_id, "name": fc.mvp.name, "found": fc.mvp.found,
-            "remaining": fc.mvp.remaining, "chance": fc.mvp.chance,
-            "basis": None if fc.mvp.basis is None else {"done": fc.mvp.basis.done,
-                                                        "growth": fc.mvp.basis.growth}},
-        "ranked": [{"id": r.id, "key": r.key, "title": r.title, "size": r.size, "mvp": r.mvp,
-                    "chance": c, "band": b} for r, c, b in fc.ranked],
-        "notes": fc.notes,
-        "inputs": fc.inputs,
-    }
-
-
 def _pct(x: float | None) -> str:
     return "-" if x is None else f"{x:.0%}"
 
@@ -319,7 +298,7 @@ def plan_project_cmd(
     """When will the project be done? P50/P85/P95 finish and the chance by the target, with scope growth."""
     fc = _forecast(project, team, config, data, now, _growth_mult(growth), out_days, _date_opt(target, "--target"))
     if json_out:
-        typer.echo(json.dumps(_forecast_json(fc), sort_keys=True, indent=2, ensure_ascii=False))
+        typer.echo(json.dumps(forecast_json(fc), sort_keys=True, indent=2, ensure_ascii=False))
         return
     _echo_forecast(fc)
 
@@ -341,7 +320,7 @@ def plan_by_date_cmd(
         sim = by_date_sim(fc)
         cut_value = cut_chance(sim, fc.inputs["sizes"], min(cut, len(fc.inputs["sizes"]))) if sim else None
     if json_out:
-        out = _forecast_json(fc)
+        out = forecast_json(fc)
         if cut is not None:
             out["cut"], out["cut_chance"] = cut, cut_value
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
@@ -433,3 +412,29 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
             typer.echo(f"  flag: {fl['text']}")
     s = out["sprint"]
     typer.echo(f"sprint {s['start']}..{s['end']}: commit {s['low']:g} to {s['high']:g} {s['unit']}, {s['status']}")
+
+
+# ------------------------------------------------------------------ the planning page
+
+
+@plan_app.command("build")
+def plan_build_cmd(
+    out: Annotated[Optional[Path], typer.Option("--out", help="Write the HTML page here.")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """Build the self-contained planning page (with --json: print the model, write no file)."""
+    if out is None and not json_out:
+        _fail("pass --out FILE (or --json)")
+    team_cfg = _team(config, data, team)
+    _load(config, data)  # a broken planning.yaml fails here with a clear message
+    try:
+        model = build_planning_model(JsonlStore(data), config, data, team_cfg, _now(now))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(render_planning_json(model), nl=False)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_planning_html(model), encoding="utf-8")
+    typer.echo(f"wrote {out}")

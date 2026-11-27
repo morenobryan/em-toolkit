@@ -7,7 +7,7 @@ overcommit. Output carries capacity as person-days and source counts only, never
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from em.config import CatalogueParams
 from em.metrics.rows import ComputeContext
 from em.model import Issue
-from em.plan.capacity import Capacity, adjusted_since, person_days, week_ratios
+from em.plan.capacity import Capacity, adjusted_since, person_days, typical_week, week_ratios
 from em.plan.history import choose_unit, history_weeks, median_points, size_of, team_weekly
 from em.plan.sim import amount_percentiles, simulate_by_date
 from em.plan.timeoff import TimeOff
@@ -51,6 +51,8 @@ class SprintPlan:
     ratio: float
     adjusted_since: date | None
     candidates: list[RankedIssue]
+    # What the planning page needs to rerun the simulation with other days out (not in sprint_json).
+    inputs: dict = field(default_factory=dict)
 
 
 def rank_issues(issues: Iterable[Issue]) -> list[Issue]:
@@ -95,9 +97,8 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
                                ctx.team.section_status("estimates") != "needs_review")
     samples = team_weekly(ctx, unit)
     future = [(start + timedelta(weeks=i), start + timedelta(weeks=i + 1)) for i in range(weeks)]
-    ratios = week_ratios(ctx.team, future,
-                         [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)], holidays, records,
-                         [extra_out_days / weeks] * weeks)
+    hist = [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)]
+    ratios = week_ratios(ctx.team, future, hist, holidays, records, [extra_out_days / weeks] * weeks)
 
     if candidate_keys is not None:
         wanted = set(candidate_keys)
@@ -125,7 +126,12 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start=start, end=end, weeks=weeks, source=source, cycle_number=cycle_number,
         unit=unit, unit_reason=reason, low=low, high=high, pulled_in=pulled, status=status,
         capacity=cap, ratio=sum(ratios) / len(ratios), adjusted_since=adjusted_since(records),
-        candidates=candidates)
+        candidates=candidates,
+        inputs={"remaining": pulled, "done_samples": samples, "add_samples": [0.0], "ratios": ratios,
+                "weeks": weeks, "sizes": [c.size for c in candidates], "seed": params.seed,
+                "trials": params.mc_trials,
+                "week_days": [person_days(ctx.team, s, e, holidays, records).person_days for s, e in future],
+                "typical": typical_week(ctx.team, hist, holidays, records)})
 
 
 def sprint_json(plan: SprintPlan) -> dict:

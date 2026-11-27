@@ -163,17 +163,17 @@ def _tag(colour: str) -> str:
     return f'<span class="{_e(colour)}">{SYMBOLS[colour]} {LABELS[colour]}</span>'
 
 
-def sparkline(values: list[float | None]) -> str:
+def sparkline(values: list[float | None], length: int = SPARKLINE_LEN, label: str = "periods") -> str:
     """Inline SVG: one polyline per run of consecutive values (None breaks the line), right-aligned
-    on SPARKLINE_LEN slots."""
+    on `length` slots."""
     w, h, pad = 120.0, 24.0, 3.0
-    vals = values[-SPARKLINE_LEN:]
-    offset = SPARKLINE_LEN - len(vals)
+    vals = values[-length:]
+    offset = length - len(vals)
     known = [v for v in vals if v is not None]
     lo, hi = (min(known), max(known)) if known else (0.0, 0.0)
 
     def pt(i: int, v: float) -> tuple[float, float]:
-        x = pad + (i + offset) * (w - 2 * pad) / (SPARKLINE_LEN - 1)
+        x = pad + (i + offset) * (w - 2 * pad) / (length - 1)
         y = h / 2 if hi == lo else h - pad - (v - lo) * (h - 2 * pad) / (hi - lo)
         return x, y
 
@@ -194,8 +194,8 @@ def sparkline(values: list[float | None]) -> str:
             parts.append(f'<circle cx="{run[0][0]:.1f}" cy="{run[0][1]:.1f}" r="2"/>')
         else:
             parts.append('<polyline points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in run) + '"/>')
-    return (f'<svg class="spark" viewBox="0 0 {w:g} {h:g}" role="img" aria-label="Last {SPARKLINE_LEN} '
-            f'periods">' + "".join(parts) + "</svg>")
+    return (f'<svg class="spark" viewBox="0 0 {w:g} {h:g}" role="img" aria-label="Last {length} '
+            f'{label}">' + "".join(parts) + "</svg>")
 
 
 def _value(value: float, unit: str) -> str:

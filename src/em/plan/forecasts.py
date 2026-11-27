@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,7 @@ from em.metrics.forecast import Unit, _closed_weeks
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import Issue, Project, ProjectMilestone
 from em.periods import Period
-from em.plan.capacity import week_ratios
+from em.plan.capacity import person_days, typical_week, week_ratios
 from em.plan.config import PlanningConfig, TrackedProject, resolve_milestone
 from em.plan.history import (
     MILESTONE_SEEN_STATE,
@@ -74,6 +74,7 @@ class MvpForecast:
     remaining: float
     chance: float | None
     basis: Basis | None = None  # None when the milestone isn't found
+    add_samples: list[float] = field(default_factory=list)  # the milestone's growth samples
 
 
 @dataclass
@@ -95,6 +96,7 @@ class ProjectForecast:
     ranked: list[tuple[RankedIssue, float, str]]
     notes: list[str]
     inputs: dict
+    issues: list[RankedIssue] = field(default_factory=list)  # open issues in rank order, with or without a target
 
 
 # ------------------------------------------------------------------ helpers
@@ -134,9 +136,25 @@ def _ratios(ctx: ComputeContext, today: date, weeks: int, holidays: list[date],
     """Capacity ratio of each forecast week; extra days out spread evenly (Ruling Q1)."""
     if weeks <= 0:
         return []
-    future = [(today + timedelta(weeks=i), today + timedelta(weeks=i + 1)) for i in range(weeks)]
-    hist = [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)]
-    return week_ratios(ctx.team, future, hist, holidays, time_off, [extra_out_days / weeks] * weeks)
+    return week_ratios(ctx.team, _future_weeks(today, weeks), _history(ctx), holidays, time_off,
+                       [extra_out_days / weeks] * weeks)
+
+
+def _future_weeks(today: date, weeks: int) -> list[tuple[date, date]]:
+    return [(today + timedelta(weeks=i), today + timedelta(weeks=i + 1)) for i in range(weeks)]
+
+
+def _history(ctx: ComputeContext) -> list[tuple[date, date]]:
+    return [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)]
+
+
+def capacity_weeks(ctx: ComputeContext, today: date, weeks: int, holidays: Iterable[date],
+                   time_off: Iterable[TimeOff]) -> tuple[list[float], float]:
+    """(person-days of each forecast week, person-days of the typical history week): what `_ratios`
+    divides, so the planning page can redo the days-out adjustment exactly as `week_ratios` does."""
+    holidays, time_off = list(holidays), list(time_off)
+    days = [person_days(ctx.team, s, e, holidays, time_off).person_days for s, e in _future_weeks(today, weeks)]
+    return days, typical_week(ctx.team, _history(ctx), holidays, time_off)
 
 
 def _empty(tp: TrackedProject, today: date, notes: list[str]) -> ProjectForecast:
@@ -249,7 +267,7 @@ def forecast_project(
     return ProjectForecast(
         project_id=proj.id, name=proj.name, kind=tp.kind, found=True, target=target, today=today,
         unit=unit, unit_reason=unit_reason, remaining=remaining, added_expected=sim.added_mean,
-        basis=basis, finish=finish, chance=chance, mvp=mvp, ranked=ranked, notes=notes,
+        basis=basis, finish=finish, chance=chance, mvp=mvp, ranked=ranked, notes=notes, issues=ranked_issues,
         inputs={"remaining": remaining, "done_samples": done_samples, "add_samples": add_samples,
                 "ratios": ratios, "weeks_to_target": weeks_to_target, "sizes": sizes,
                 "mvp_flags": mvp_flags, "seed": seed, "trials": trials, "horizon": horizon})
@@ -274,7 +292,7 @@ def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, project_ba
                          params.plan_horizon_weeks, growth_mult)
     return MvpForecast(milestone_id=milestone.id, name=milestone.name, found=True,
                        remaining=m_remaining, chance=_chance(sim, m_remaining, today, target),
-                       basis=Basis(project_basis.done, m_basis.growth))
+                       basis=Basis(project_basis.done, m_basis.growth), add_samples=list(m_add))
 
 
 def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | None:
@@ -284,6 +302,32 @@ def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | No
         return None
     return simulate_by_date(i["remaining"], i["done_samples"], i["add_samples"], i["ratios"],
                             i["weeks_to_target"], i["trials"], i["seed"], growth_mult)
+
+
+def _iso_or_none(d: date | None) -> str | None:
+    return d.isoformat() if d is not None else None
+
+
+def forecast_json(fc: ProjectForecast) -> dict:
+    """Issue keys, titles and the project name only: no assignees or person names."""
+    return {
+        "project_id": fc.project_id, "name": fc.name, "kind": fc.kind, "found": fc.found,
+        "target": _iso_or_none(fc.target), "today": fc.today.isoformat(),
+        "unit": fc.unit, "unit_reason": fc.unit_reason,
+        "remaining": fc.remaining, "added_expected": fc.added_expected,
+        "basis": {"done": fc.basis.done, "growth": fc.basis.growth},
+        "finish": dict(zip(("p50", "p85", "p95"), (_iso_or_none(d) for d in fc.finish))),
+        "chance": fc.chance,
+        "mvp": None if fc.mvp is None else {
+            "milestone_id": fc.mvp.milestone_id, "name": fc.mvp.name, "found": fc.mvp.found,
+            "remaining": fc.mvp.remaining, "chance": fc.mvp.chance,
+            "basis": None if fc.mvp.basis is None else {"done": fc.mvp.basis.done,
+                                                        "growth": fc.mvp.basis.growth}},
+        "ranked": [{"id": r.id, "key": r.key, "title": r.title, "size": r.size, "mvp": r.mvp,
+                    "chance": c, "band": b} for r, c, b in fc.ranked],
+        "notes": fc.notes,
+        "inputs": fc.inputs,
+    }
 
 
 # ------------------------------------------------------------------ backtests

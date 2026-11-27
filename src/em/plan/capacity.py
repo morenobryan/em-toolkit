@@ -45,6 +45,14 @@ def person_days(team: TeamConfig, start: date, end: date, holidays: Iterable[dat
                     sources={s: len(ps) for s, ps in sorted(sources.items())}, no_data=not records)
 
 
+def typical_week(team: TeamConfig, history_weeks: list[tuple[date, date]], holidays: Iterable[date],
+                 time_off: Iterable[TimeOff]) -> float:
+    """Person-days of the typical (mean) history week; 0.0 without history."""
+    records, holidays = list(time_off), list(holidays)
+    hist = [person_days(team, s, e, holidays, records).person_days for s, e in history_weeks]
+    return sum(hist) / len(hist) if hist else 0.0
+
+
 def week_ratios(team: TeamConfig, future_weeks: list[tuple[date, date]],
                 history_weeks: list[tuple[date, date]], holidays: Iterable[date],
                 time_off: Iterable[TimeOff], extra_out_days: list[float] | None = None) -> list[float]:
@@ -52,8 +60,7 @@ def week_ratios(team: TeamConfig, future_weeks: list[tuple[date, date]],
     when they were first entered, so earlier history is naturally at full capacity."""
     records = list(time_off)
     holidays = list(holidays)
-    hist = [person_days(team, s, e, holidays, records).person_days for s, e in history_weeks]
-    typical = sum(hist) / len(hist) if hist else 0.0
+    typical = typical_week(team, history_weeks, holidays, records)
     out: list[float] = []
     for i, (s, e) in enumerate(future_weeks):
         if typical == 0:

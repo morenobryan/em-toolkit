@@ -1,0 +1,149 @@
+"""The planning page's JavaScript simulation must match em.plan.sim (spec §7.8: within 2 points;
+in practice bit-for-bit, since both use one Mulberry32 stream in the same draw order)."""
+
+import json
+import shutil
+import subprocess
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from em.plan.config import PlanningConfig, TrackedProject
+from em.plan.forecasts import capacity_weeks, forecast_project
+from em.plan.page import _page_inputs
+from em.plan.sim import (
+    amount_percentiles,
+    chance_within,
+    cut_chance,
+    finish_percentiles,
+    item_chances,
+    simulate_by_date,
+    simulate_scope,
+)
+from em.plan.sprint import plan_sprint
+from fixtures.planfix import plan_ctx
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+
+WHATIF = Path(__file__).resolve().parent.parent / "src" / "em" / "plan" / "whatif.js"
+TOL = 1e-9
+SPEC_TOL = 0.02
+NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+TODAY = date(2026, 11, 24)
+
+HARNESS = """
+const w = require(process.argv[2]);
+const cases = JSON.parse(require("fs").readFileSync(process.argv[3], "utf8"));
+const r = w.mulberry32(1);
+const out = {floats: [r(), r(), r()], scope: [], bydate: [], project: null, sprint: null};
+for (const c of cases.scope) {
+  const s = w.simulateScope(c.remaining, c.done, c.add, c.ratios, c.trials, c.seed, c.horizon, c.growth);
+  out.scope.push({chances: c.weeks.map(k => w.chanceWithin(s, k)), pct: w.finishPercentiles(s),
+                  added_mean: s.addedMean});
+}
+for (const c of cases.bydate) {
+  const s = w.simulateByDate(c.initial, c.done, c.add, c.ratios, c.weeks, c.trials, c.seed, c.growth);
+  out.bydate.push({items: w.itemChances(s, c.sizes), cut: w.cutChance(s, c.sizes, c.cut),
+                   amounts: w.amountPercentiles(s)});
+}
+const p = cases.project;
+let t0 = Date.now();
+const res = w.projectWhatIf(p.inputs, p.ctl);
+out.project_ms = Date.now() - t0;
+out.project = {chance: res.chance, mvp: res.mvpChance, ratios: res.ratios, items: res.items,
+               finish: res.finish.map(k => k === null ? null : w.addWeeks(p.inputs.today, k))};
+out.sprint = w.sprintWhatIf(cases.sprint.inputs, cases.sprint.out_days);
+console.log(JSON.stringify(out));
+"""
+
+SCOPE = [
+    dict(remaining=20.0, done=[1.0, 2.0, 3.0, 0.0, 4.0], add=[0.0, 1.0, 0.0, 2.0], ratios=[1.0, 0.5, 0.8],
+         trials=2000, seed=20261124, horizon=104, growth=1.0, weeks=[4, 8, 12]),
+    dict(remaining=7.5, done=[0.5, 1.5, 2.5], add=[], ratios=[], trials=1500, seed=7, horizon=104,
+         growth=0.5, weeks=[1, 3, 5]),
+    dict(remaining=60.0, done=[0.0, 0.2], add=[3.0], ratios=[0.9], trials=300, seed=1, horizon=104,
+         growth=1.0, weeks=[10]),  # mostly never finishes: None percentiles
+]
+BYDATE = [
+    dict(initial=15.0, done=[1.0, 2.0, 3.0, 5.0], add=[0.0, 0.5, 1.0], ratios=[1.0, 0.6], weeks=5,
+         trials=2000, seed=20261124, growth=1.0, sizes=[1.0, 2.0, 3.0, 1.0, 5.0, 3.0], cut=3),
+    dict(initial=0.0, done=[2.0], add=[], ratios=[], weeks=3, trials=500, seed=3, growth=2.0,
+         sizes=[1.0, 1.0, 8.0], cut=0),
+    dict(initial=10.0, done=[0.0, 1.0, 4.0], add=[2.0, 0.0], ratios=[0.25, 0.0, 1.5], weeks=4,
+         trials=1000, seed=99, growth=0.7, sizes=[3.0, 3.0, 4.0], cut=2),
+]
+
+
+def _project():
+    done = [{"id": f"d{w}-{n}", "created_week": -11, "done_week": w} for w in range(-10, 0) for n in range(1 + w % 2)]
+    grown = [{"id": f"g{w}", "created_week": w, "sort": 50.0 - w} for w in range(-9, 0, 3)]
+    open_ = [{"id": f"o{n}", "created_week": -11, "sort": float(n), "milestone": "m1" if n in (0, 2) else None}
+             for n in range(9)]
+    return {"id": "p1", "name": "Alpha", "status": "started", "issues": done + grown + open_,
+            "milestones": [{"id": "m1", "name": "MVP", "target": TODAY + timedelta(weeks=4)}]}
+
+
+def _run(cases: dict, tmp_path) -> dict:
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    (tmp_path / "harness.js").write_text(HARNESS)
+    r = subprocess.run(["node", str(tmp_path / "harness.js"), str(WHATIF), str(tmp_path / "cases.json")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def _close(a, b):
+    assert a is None and b is None or abs(a - b) <= TOL and abs(a - b) <= SPEC_TOL, (a, b)
+
+
+def test_whatif_js_matches_python(tmp_path):
+    ctx, store = plan_ctx([_project()], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    cfg = PlanningConfig(projects=[tp])
+    base = forecast_project(ctx, store, cfg, tp, [], [])
+    params = ctx.catalogue.params
+    week_days, typical = capacity_weeks(ctx, TODAY, params.plan_horizon_weeks, [], [])
+    target = TODAY + timedelta(weeks=7)
+    sprint = plan_sprint(ctx, store, [], [])
+
+    out = _run({"scope": SCOPE, "bydate": BYDATE,
+                "project": {"inputs": _page_inputs(base, week_days, typical, 0.85, 0.40),
+                            "ctl": {"target": target.isoformat(), "outDays": 3.0, "growth": 0.5}},
+                "sprint": {"inputs": sprint.inputs, "out_days": 2.0}}, tmp_path)
+
+    assert out["floats"] == [0.6270739405881613, 0.002735721180215478, 0.5274470399599522]
+
+    for c, js in zip(SCOPE, out["scope"]):
+        sim = simulate_scope(c["remaining"], c["done"], c["add"], c["ratios"], c["trials"], c["seed"],
+                             c["horizon"], c["growth"])
+        for k, got in zip(c["weeks"], js["chances"]):
+            _close(got, chance_within(sim, k))
+        assert tuple(js["pct"]) == finish_percentiles(sim)
+        _close(js["added_mean"], sim.added_mean)
+    assert out["scope"][2]["pct"][2] is None  # the case that mostly never finishes
+
+    for c, js in zip(BYDATE, out["bydate"]):
+        sim = simulate_by_date(c["initial"], c["done"], c["add"], c["ratios"], c["weeks"], c["trials"],
+                               c["seed"], c["growth"])
+        for got, want in zip(js["items"], item_chances(sim, c["sizes"]), strict=True):
+            _close(got, want)
+        _close(js["cut"], cut_chance(sim, c["sizes"], c["cut"]))
+        for got, want in zip(js["amounts"], amount_percentiles(sim)):
+            _close(got, want)
+
+    # The page's what-if equals the server forecast run with the same overrides.
+    want = forecast_project(ctx, store, cfg, tp, [], [], growth_mult=0.5, extra_out_days=3.0, target_override=target)
+    p = out["project"]
+    assert p["ratios"] == want.inputs["ratios"]
+    _close(p["chance"], want.chance)
+    _close(p["mvp"], want.mvp.chance)
+    assert p["finish"] == [d.isoformat() if d else None for d in want.finish]
+    for got, (_, c, _) in zip(p["items"], want.ranked, strict=True):
+        _close(got, c)
+    assert out["project_ms"] < 5000  # generous; a recompute is far below a second in practice
+
+    want_sprint = plan_sprint(ctx, store, [], [], extra_out_days=2.0)
+    _close(out["sprint"]["low"], want_sprint.low)
+    _close(out["sprint"]["high"], want_sprint.high)
+    assert out["sprint"]["status"] == want_sprint.status

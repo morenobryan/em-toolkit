@@ -1,0 +1,363 @@
+"""The planning page (spec §7.8): one self-contained HTML file with a client-side what-if.
+
+`build_planning_model` runs the forecasts and reads the snapshots; `render_planning_html` and
+`render_planning_json` only format. The page embeds the simulation inputs and the server results;
+`whatif.js` (inlined) reruns `em.plan.sim` with the same seed when a control changes. No person
+names, assignees or per-person time off: capacity appears only as person-days and source counts.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from importlib import resources
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from em.compute import build_context
+from em.config import TeamConfig
+from em.health.config import load_after_hours, load_health
+from em.health.page import CSS as HEALTH_CSS
+from em.health.page import STALE_SCRIPT, sparkline
+from em.health.stale import Staleness, stale_after, staleness
+from em.model import Project
+from em.pipeline import data_as_of, load_config, load_holidays
+from em.plan.config import load_planning
+from em.plan.forecasts import ProjectForecast, capacity_weeks, forecast_json, forecast_project
+from em.plan.sprint import plan_sprint, sprint_json
+from em.plan.timeoff import active_time_off
+from em.plan.track import (
+    PlanSnapshot,
+    flags_for,
+    history_of,
+    judged_history,
+    status,
+    tracked_chance,
+    tracked_series,
+)
+from em.runlog import last_success, read_runs
+from em.store.jsonl import JsonlStore
+
+TREND_DAYS = 28
+STATUS_COLOUR = {"on_track": "green", "at_risk": "yellow", "off_track": "red"}
+STATUS_TEXT = {"on_track": "on track", "at_risk": "at risk", "off_track": "off track",
+               "mvp_undefined": "MVP not defined", "unknown": "unknown"}
+KIND_TEXT = {"fixed_scope": "fixed scope", "fixed_date": "fixed date"}
+BAND_TEXT = {"will": "will make it", "coin": "coin flip", "wont": "won't make it"}
+SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over-committed",
+               "no_candidates": "no candidates yet"}
+BEYOND = "beyond 2 years"
+
+
+@dataclass(frozen=True)
+class PlanningModel:
+    team: str
+    built_at: datetime
+    timezone: str
+    data_as_of: datetime | None
+    stale: Staleness
+    stale_after: datetime | None
+    sprint: dict
+    projects: list[dict]
+
+
+# --------------------------------------------------------------------------- model
+
+
+def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, band_high: float,
+                 band_low: float) -> dict:
+    """The forecast's simulation inputs plus what the page needs to redo the target, days-out and
+    growth changes exactly as `forecast_project` does."""
+    if not fc.inputs:
+        return {}
+    mvp = None
+    if fc.mvp is not None and fc.mvp.found:
+        mvp = {"remaining": fc.mvp.remaining, "add_samples": fc.mvp.add_samples}
+    return {**fc.inputs, "today": fc.today.isoformat(), "week_days": week_days, "typical": typical,
+            "mvp": mvp, "band_high": band_high, "band_low": band_low}
+
+
+def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, team: TeamConfig,
+                         now: datetime) -> PlanningModel:
+    config_dir, data_dir = Path(config_dir), Path(data_dir)
+    _, catalogue, _ = load_config(config_dir, data_dir)
+    health = load_health(config_dir / "health.yaml", catalogue)
+    holidays = load_holidays(config_dir, data_dir)
+    cfg = load_planning(config_dir, data_dir)
+    succ = last_success(store)
+    ctx = build_context(store, team, catalogue, now, data_as_of(succ), holidays, load_after_hours(config_dir))
+    params = catalogue.params
+    time_off = active_time_off(store)
+    today = now.astimezone(ZoneInfo(team.timezone)).date()
+
+    plan = plan_sprint(ctx, store, holidays, time_off)
+    sprint = {**sprint_json(plan), "inputs": plan.inputs}
+
+    linear = {p.id: p for p in store.load(Project)}
+    stored = store.load(PlanSnapshot)
+    projects = []
+    for tp in cfg.projects:
+        fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
+        series = tracked_series(ctx, linear, tp.linear_project_id, fc.unit)
+        hist = judged_history(stored, fc, series, team.key, today)
+        flags = flags_for(hist, series, cfg.flags, today, holidays)
+        chance = tracked_chance(hist[-1])
+        by_day = {s.day: tracked_chance(s) for s in history_of(stored, team.key, fc.project_id, today)}
+        n_days = max(params.plan_horizon_weeks, fc.inputs.get("weeks_to_target") or 0)
+        week_days, typical = capacity_weeks(ctx, today, n_days, holidays, time_off) if fc.inputs else ([], 0.0)
+        projects.append({
+            **forecast_json(fc),
+            "issues": [{"key": i.key, "title": i.title, "size": i.size, "mvp": i.mvp} for i in fc.issues],
+            "tracked_chance": chance,
+            "status": status(chance, flags),
+            "flags": [{"kind": f.kind, "text": f.text} for f in flags],
+            "trend": [by_day.get(today - timedelta(days=TREND_DAYS - 1 - i)) for i in range(TREND_DAYS)],
+            "inputs": _page_inputs(fc, week_days, typical, params.plan_band_high, params.plan_band_low),
+        })
+
+    return PlanningModel(
+        team=team.name, built_at=now, timezone=team.timezone, data_as_of=succ.get("linear"),
+        stale=staleness(read_runs(store), now, team.timezone, health, holidays),
+        stale_after=stale_after(now, team.timezone, health, holidays), sprint=sprint, projects=projects)
+
+
+# --------------------------------------------------------------------------- json
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def model_dict(model: PlanningModel) -> dict:
+    s = model.stale
+    after = model.stale_after.astimezone(ZoneInfo(model.timezone)) if model.stale_after else None
+    return {
+        "team": model.team, "timezone": model.timezone, "built_at": _iso(model.built_at),
+        "data_as_of": _iso(model.data_as_of), "stale_after": _iso(after),
+        "stale": {"stale": s.stale, "reason": s.reason, "last_success": _iso(s.last_success),
+                  "missed_slots": s.missed_slots},
+        "sprint": model.sprint, "projects": model.projects,
+    }
+
+
+def render_planning_json(model: PlanningModel) -> str:
+    return json.dumps(model_dict(model), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+
+
+# --------------------------------------------------------------------------- html
+
+CSS = HEALTH_CSS + """
+h2{font-size:1.125rem;margin:20px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 12px}
+.card p{margin:4px 0}
+.big{font-size:1.25rem;font-weight:600}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}
+th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:middle}
+th{font-size:.8125rem;color:var(--muted);font-weight:600;border-top:0}
+td.flags{font-size:.875rem;color:var(--muted)}
+.whatif{margin:0 0 12px}
+.controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:8px 0;font-size:.875rem}
+.controls button{min-width:28px}
+.wi{font-size:.75rem;font-weight:600;color:var(--yellow);border:1px solid var(--yellow);border-radius:4px;
+padding:0 4px;margin-left:4px}
+.wi[hidden]{display:none}
+[data-view=scope] .out-date,[data-view=date] .out-scope{display:none}
+svg.hist{width:100%;max-width:480px;height:80px;display:block;margin-top:8px}
+svg.hist .bar{fill:var(--green)}svg.hist .beyond{fill:var(--grey)}
+svg.hist .target{stroke:var(--red);stroke-width:2}
+.axis{display:block;color:var(--muted);font-size:.75rem}
+ol.ranked{list-style:none;margin:8px 0 0;padding:0}
+ol.ranked li{padding:4px 8px;border-top:1px solid var(--line);border-left:4px solid var(--grey)}
+ol.ranked li.will{border-left-color:var(--green)}ol.ranked li.coin{border-left-color:var(--yellow)}
+ol.ranked li.wont{border-left-color:var(--red)}ol.ranked li.sel{font-weight:600}
+ol.ranked .key{font-family:ui-monospace,monospace;font-size:.8125rem}
+ol.ranked .pc,ol.ranked .band{color:var(--muted);font-size:.8125rem;margin-left:6px}
+.mvp{font-size:.75rem;border:1px solid var(--muted);border-radius:4px;padding:0 4px;margin-left:4px}
+li.cut{border:2px dashed var(--fg)!important;cursor:ns-resize;touch-action:none;text-align:center;
+font-size:.8125rem;user-select:none}
+""".rstrip()
+
+_STALE_JS = STALE_SCRIPT.removeprefix("<script>").removesuffix("</script>")
+
+
+def _e(s: object) -> str:
+    return html.escape(str(s))
+
+
+def _stamp(dt: datetime, tz: str) -> str:
+    return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _pct(x: float | None) -> str:
+    return "—" if x is None else f"{x:.0%}"
+
+
+def _num(x: float) -> str:
+    return f"{x:g}"
+
+
+def _whatif_js() -> str:
+    return resources.files("em.plan").joinpath("whatif.js").read_text(encoding="utf-8")
+
+
+def _data_block(model: PlanningModel) -> str:
+    raw = json.dumps({"sprint": model.sprint, "projects": model.projects}, sort_keys=True, ensure_ascii=False)
+    safe = raw.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+    return f'<script type="application/json" id="plan-data">{safe}</script>'
+
+
+def _banner(model: PlanningModel) -> str:
+    if model.stale.stale:
+        return f'<p class="banner" role="alert">Data may be out of date: {_e(model.stale.reason)}</p>'
+    if model.stale_after is not None:
+        after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
+        return (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{_e(after)}" '
+                f'data-built="{_e(_stamp(model.built_at, model.timezone))}"></p>')
+    return ""
+
+
+def _out_days(label: str) -> str:
+    return (f'<span>{_e(label)} <button type="button" data-out="-1" aria-label="One fewer day out">−</button> '
+            f'<b data-o="out">0</b> <button type="button" data-out="1" aria-label="One more day out">+</button>'
+            f'</span>')
+
+
+def _sprint_card(s: dict) -> str:
+    cap = s["capacity"]
+    label = f"cycle {s['cycle_number']}" if s["cycle_number"] is not None else f"{s['weeks']} weeks"
+    if cap["no_data"]:
+        off = "no time-off data"
+    else:
+        srcs = ", ".join(f"{k} {v}" for k, v in cap["sources"].items()) or "none in range"
+        off = f"time off: {srcs} ({cap['people_out']} out)"
+    unit = s["unit"]
+    cands = "".join(f'<li><span class="key">{_e(c["key"])}</span> {_e(c["title"])} ({_num(c["size"])})</li>'
+                    for c in s["candidates"])
+    return (
+        '<section class="card" aria-label="Next sprint">'
+        f'<h2>Next sprint · {_e(s["start"])} to {_e(s["end"])} ({_e(label)})</h2>'
+        f'<p class="big">Commit {_num(s["low"])} to {_num(s["high"])} {_e(unit)}</p>'
+        f'<p class="meta">85% likely to finish {_num(s["low"])}, 50% likely to finish {_num(s["high"])}</p>'
+        f'<p>Pulled in: {_num(s["pulled_in"])} {_e(unit)} ({len(s["candidates"])} issues) · '
+        f'<b>{_e(SPRINT_TEXT[s["status"]])}</b></p>'
+        f'<p>Capacity: {_num(cap["person_days"])} person-days · {_e(off)}</p>'
+        '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
+        f'<div class="controls">{_out_days("Person-days out")}</div>'
+        f'<p>Commit <b data-o="range">{_num(s["low"])} to {_num(s["high"])}</b> {_e(unit)} · '
+        f'<b data-o="status">{_e(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
+        f'<ol class="ranked">{cands}</ol></details>'
+        '</section>'
+    )
+
+
+def _chance_cell(p: dict) -> str:
+    colour = STATUS_COLOUR.get(p["status"], "grey")
+    return (f'<span class="{colour}" aria-hidden="true">●</span> {_pct(p["tracked_chance"])} · '
+            f'<span class="{colour}">{_e(STATUS_TEXT[p["status"]])}</span>')
+
+
+def _table(projects: list[dict]) -> str:
+    if not projects:
+        return '<p class="card">No tracked projects. Track one with <code>em plan track</code>.</p>'
+    rows = []
+    for i, p in enumerate(projects):
+        flags = "; ".join(f["text"] for f in p["flags"]) or "—"
+        rows.append(
+            f'<tr><td><a href="#wi-{i}" data-open="wi-{i}">{_e(p["name"] or p["project_id"])}</a></td>'
+            f'<td>{_e(KIND_TEXT.get(p["kind"], p["kind"]))}</td><td>{_e(p["target"] or "—")}</td>'
+            f'<td>{_chance_cell(p)}</td><td>{sparkline(p["trend"], len(p["trend"]), "days")}</td>'
+            f'<td class="flags">{_e(flags)}</td></tr>')
+    return ('<div class="scroll"><table><thead><tr><th>Project</th><th>Kind</th><th>Target</th>'
+            '<th>Chance</th><th>4-week trend</th><th>Flags</th></tr></thead><tbody>'
+            + "".join(rows) + "</tbody></table></div>")
+
+
+def _default_cut(p: dict) -> tuple[str, int, float | None]:
+    """(mode, n, chance): the MVP milestone's issues when there is one, else the top issues that
+    will make it. The chances are the server's."""
+    issues = p["issues"]
+    mvp_idx = [i for i, it in enumerate(issues) if it["mvp"]]
+    if p["mvp"] is not None and p["mvp"]["found"] and mvp_idx:
+        return "mvp", mvp_idx[-1] + 1, p["mvp"]["chance"]
+    n = sum(1 for r in p["ranked"] if r["band"] == "will")
+    return "will", n, (p["ranked"][n - 1]["chance"] if n else (1.0 if p["ranked"] else None))
+
+
+def _ranked(p: dict) -> str:
+    ranked = p["ranked"]
+    mode, n, chance = _default_cut(p)
+    lis = []
+    for i, it in enumerate(p["issues"]):
+        c, b = (ranked[i]["chance"], ranked[i]["band"]) if ranked else (None, "")
+        sel = it["mvp"] if mode == "mvp" else i < n
+        mvp = '<span class="mvp">MVP</span>' if it["mvp"] else ""
+        lis.append(f'<li class="item {b}{" sel" if sel else ""}"{" data-mvp" if it["mvp"] else ""}>'
+                   f'<span class="key">{_e(it["key"])}</span> {_e(it["title"])}{mvp}'
+                   f'<span class="pc">{_pct(c)}</span><span class="band">{_e(BAND_TEXT.get(b, ""))}</span></li>')
+    label = "MVP milestone" if mode == "mvp" else f"will make it (top {n})"
+    cut = (f'<li class="cut" role="slider" tabindex="0" aria-label="Cut line" aria-valuemin="0" '
+           f'aria-valuemax="{len(lis)}" aria-valuenow="{n}" data-mode="{mode}">'
+           f'⇅ <span class="cut-label">{_e(label)}</span></li>')
+    lis.insert(n, cut)
+    note = "" if ranked else '<p class="meta">Set a target date to see each issue’s chance.</p>'
+    return (f'<p>Chance for the cut: <b data-o="cut">{_pct(chance)}</b> '
+            f'<span class="wi wi-cut" hidden>what-if</span> '
+            f'<button type="button" data-reset>Reset to {_e(label if mode == "mvp" else "will make it")}</button></p>'
+            f'{note}<p class="meta">Will make it ≥85% · coin flip 40–85% · won’t make it &lt;40%. '
+            f'Drag the cut line (or use the arrow keys).</p><ol class="ranked">{"".join(lis)}</ol>')
+
+
+def _whatif(i: int, p: dict) -> str:
+    view = "date" if p["kind"] == "fixed_date" else "scope"
+    head = (f'<details class="whatif card" id="wi-{i}" data-project="{i}" data-view="{view}">'
+            f'<summary>{_e(p["name"] or p["project_id"])} · {_e(KIND_TEXT.get(p["kind"], p["kind"]))}</summary>')
+    if not p["inputs"]:
+        notes = "; ".join(p["notes"]) or "No forecast"
+        return head + f'<p class="meta">{_e(notes)}</p></details>'
+    radios = "".join(
+        f'<label><input type="radio" name="view-{i}" value="{v}"{" checked" if v == view else ""}> {t}</label>'
+        for v, t in (("scope", "Fixed scope"), ("date", "Fixed date")))
+    controls = (
+        f'<div class="controls"><span role="radiogroup" aria-label="View">{radios}</span>'
+        f'<label>Target date <input type="date" value="{_e(p["target"] or "")}"></label>'
+        f'{_out_days("Person-days out")}'
+        '<label>Scope growth <select><option value="learned">learned</option><option value="none">none</option>'
+        '<option value="custom">custom ×</option></select></label>'
+        '<input type="number" min="0" step="0.1" value="1" aria-label="Growth multiplier" hidden></div>')
+    finish = dict(p["finish"])
+    wi = '<span class="wi wi-scope" hidden>what-if</span>'
+    scope = (
+        '<div class="out-scope">'
+        f'<p>Chance by <span data-o="target">{_e(p["target"] or "no target date")}</span>: '
+        f'<b data-o="chance">{_pct(p["chance"])}</b>{wi}</p>'
+        f'<p>Finish: 50% by <span data-o="p50">{_e(finish["p50"] or BEYOND)}</span> · '
+        f'85% by <span data-o="p85">{_e(finish["p85"] or BEYOND)}</span> · '
+        f'95% by <span data-o="p95">{_e(finish["p95"] or BEYOND)}</span>{wi}</p>'
+        f'<p class="meta">Trend (4 weeks): {sparkline(p["trend"], len(p["trend"]), "days")}</p>'
+        '<div data-o="hist"><span class="axis">Open to draw the finish-week histogram.</span></div></div>')
+    date_view = f'<div class="out-date">{_ranked(p)}</div>'
+    notes = "".join(f'<p class="note">{_e(n)}</p>' for n in p["notes"])
+    return head + controls + scope + date_view + notes + "</details>"
+
+
+def render_planning_html(model: PlanningModel) -> str:
+    asof = (f"Data as of {_stamp(model.data_as_of, model.timezone)}" if model.data_as_of
+            else "Data as of: no successful sync yet")
+    whatifs = "".join(_whatif(i, p) for i, p in enumerate(model.projects))
+    return (
+        "<!doctype html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Team planning</title>"
+        f"<style>{CSS}</style></head><body><main>\n"
+        f"<h1>{_e(model.team)} · Planning</h1>\n"
+        f'<p class="meta">{_e(asof)} · Built {_e(_stamp(model.built_at, model.timezone))}</p>\n'
+        f"{_banner(model)}\n"
+        f"{_sprint_card(model.sprint)}\n"
+        f"<h2>Projects</h2>\n{_table(model.projects)}\n"
+        f"<h2>What-if</h2>\n{whatifs}\n"
+        f"</main>{_data_block(model)}\n<script>{_STALE_JS}\n{_whatif_js()}</script></body></html>\n"
+    )

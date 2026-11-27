@@ -122,6 +122,13 @@ def history_of(snapshots: Iterable[PlanSnapshot], team: str, project_id: str, to
                   key=lambda s: s.day)
 
 
+def judged_history(stored: Iterable[PlanSnapshot], fc: ProjectForecast, series: ProjectSeries, team: str,
+                   today: date) -> list[PlanSnapshot]:
+    """The snapshots flags and status are judged on: the stored ones up to `today` (the previous
+    evening's sync), or today's forecast before the first sync."""
+    return history_of(stored, team, fc.project_id, today) or [snapshot_of(fc, series, team)]
+
+
 def last_week_snapshot(history: Iterable[PlanSnapshot], today: date) -> PlanSnapshot | None:
     """The snapshot closest to 7 days before `today`, within ±3 days; ties go to the earlier one."""
     mark = today - timedelta(days=LAST_WEEK_DAYS)
@@ -209,7 +216,7 @@ def projects_at_risk_row(team: TeamConfig, today: date, flags_by_project: dict[s
 # ------------------------------------------------------------------ sync and report
 
 
-def _series(ctx: ComputeContext, projects: dict[str, Project], project_id: str, unit: str) -> ProjectSeries:
+def tracked_series(ctx: ComputeContext, projects: dict[str, Project], project_id: str, unit: str) -> ProjectSeries:
     proj = projects.get(project_id)
     if proj is None:
         return ProjectSeries(weeks=[], done=[], added=[])
@@ -228,7 +235,7 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
     units: set[str] = set()
     for tp in cfg.projects:
         fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
-        series[tp.linear_project_id] = _series(ctx, projects, tp.linear_project_id, fc.unit)
+        series[tp.linear_project_id] = tracked_series(ctx, projects, tp.linear_project_id, fc.unit)
         snaps.append(snapshot_of(fc, series[tp.linear_project_id], ctx.team.key))
         units.add(fc.unit)
     changed = store.upsert(snaps)
@@ -258,7 +265,7 @@ def project_flags(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
         pid = tp.linear_project_id
         hist = history_of(stored, ctx.team.key, pid, today)
         cur = hist[-1] if hist else None
-        series = _series(ctx, projects, pid, cur.unit if cur else "items")
+        series = tracked_series(ctx, projects, pid, cur.unit if cur else "items")
         flags = flags_for(hist, series, cfg.flags, today, holidays)
         out.append({"project_id": pid, "name": cur.name if cur else None, "kind": tp.kind,
                     "snapshot_day": _iso(cur.day if cur else None),
@@ -289,10 +296,10 @@ def _report_project(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
                     today: date, holidays: list[date], time_off: list[TimeOff], projects: dict[str, Project],
                     stored: list[PlanSnapshot]) -> dict:
     fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
-    series = _series(ctx, projects, tp.linear_project_id, fc.unit)
+    series = tracked_series(ctx, projects, tp.linear_project_id, fc.unit)
     # The numbers come from the latest stored snapshot (the previous evening's sync), so the
     # report matches the flags; before the first sync, from today's forecast.
-    hist = history_of(stored, ctx.team.key, tp.linear_project_id, today) or [snapshot_of(fc, series, ctx.team.key)]
+    hist = judged_history(stored, fc, series, ctx.team.key, today)
     cur = hist[-1]
     flags = flags_for(hist, series, cfg.flags, today, holidays)
     then = last_week_snapshot(hist[:-1], today)
