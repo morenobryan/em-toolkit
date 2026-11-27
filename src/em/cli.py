@@ -947,13 +947,17 @@ def dashboard_followthrough(
     teams = _team_files(config, data, team)
     if len(teams) != 1:
         _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path} (needed for holidays)")
     try:
+        holidays = load_ceremonies(path).holidays
         day = date.fromisoformat(today)
         action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
         linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())
     except (ValidationError, ValueError, OSError) as exc:
         _fail(f"invalid input: {exc}")
-    rows = followthrough_rows(action_items, linear, day, teams[0][1], load_holidays(config, data), _now(now))
+    rows = followthrough_rows(action_items, linear, day, teams[0][1], holidays, _now(now))
     typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")
 
 
@@ -977,6 +981,8 @@ def dashboard_health_check(
     try:
         health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
         result = CaptureResult.model_validate_json(Path(file).read_text())
+        if not result.health_check:
+            _fail("health check rejected: no health_check entries in the file")
         validate_health_check(result, load_ceremonies(path).evidence_max_chars, health.health_check_topics)
         rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, _now(now))
     except CaptureError as exc:

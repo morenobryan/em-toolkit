@@ -190,3 +190,28 @@ def test_validate_capture_cli_loads_health_topics(tmp_path):
     assert json.loads(out.output)["result"]["health_check"][0]["topic"] == "Fun"
     (tmp_path / "config" / "health.yaml").unlink()  # no health.yaml: every entry is rejected
     assert runner.invoke(app, args).exit_code == 1
+
+
+def test_followthrough_fails_without_or_with_bad_ceremonies_config(tmp_path):
+    base, data = _cli(tmp_path)
+    items, tickets = tmp_path / "items.json", tmp_path / "tickets.json"
+    items.write_text("[]")
+    tickets.write_text("[]")
+    cmd = ["dashboard", "followthrough", "--items", str(items), "--tickets", str(tickets),
+           "--today", "2026-11-25", *base]
+    (data / "config" / "ceremonies.yaml").write_text("not: [valid")
+    bad = runner.invoke(app, cmd)
+    assert bad.exit_code == 1
+    (data / "config" / "ceremonies.yaml").unlink()
+    out = runner.invoke(app, cmd)
+    assert out.exit_code == 1 and "no ceremonies config" in out.output
+    assert not (data / "snapshots").exists()
+
+
+def test_health_check_rejects_empty_health_check(tmp_path):
+    base, data = _cli(tmp_path)
+    res = tmp_path / "res.json"
+    res.write_text(json.dumps(retro_result([])))
+    out = runner.invoke(app, ["dashboard", "health-check", "--file", str(res), "--rated-on", "2026-11-20", *base])
+    assert out.exit_code == 1 and "no health_check entries" in out.output
+    assert not (data / "snapshots").exists()
