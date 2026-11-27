@@ -363,3 +363,49 @@ def test_update_week_id_is_iso_week_at_year_end():
     from em.plan.track import update_due
     assert update_due(date(2026, 12, 31), "thu", [])["week"] == "2026-W53"
     assert update_due(date(2027, 1, 1), "thu", [])["week"] == "2026-W53"
+
+
+def test_report_mvp_will_is_mvp_issues_only(tmp_path):
+    # Ruling Q16: mvp.will / mvp.at_risk list MVP issues only, banded in the MVP model (MVP issues,
+    # MVP growth), from the same source as mvp.chance; the project's bands are separate.
+    from em.plan.forecasts import forecast_project
+    from em.plan.track import tracked_chance
+
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    data, _ = _data(tmp_path, [tp])
+    assert runner.invoke(app, ["plan", "snapshot", *_base(data)]).exit_code == 0
+    r = runner.invoke(app, ["plan", "report", "--json", *_base(data)])
+    assert r.exit_code == 0, r.output
+    p = json.loads(r.output)["projects"][0]
+    mvp_keys = {"EXA-o0", "EXA-o1", "EXA-o2"}
+    will = [i["key"] for i in p["mvp"]["will"]]
+    at_risk = [i["key"] for i in p["mvp"]["at_risk"]]
+    assert will and set(will) <= mvp_keys and set(at_risk) <= mvp_keys
+    assert sorted(will + at_risk) == sorted(mvp_keys)
+    assert all(set(i) == {"key", "title"} for i in p["mvp"]["will"] + p["mvp"]["at_risk"])
+    assert p["tracked_chance"] == p["mvp"]["chance"]
+    assert p["project_bands"] == {"will": 6, "coin": 0, "wont": 2}  # the whole project, counts only
+
+    # Every mvp.will issue makes it (>= 85%) in the MVP model.
+    store = JsonlStore(data)
+    stored = store.load(PlanSnapshot)[0]
+    assert stored.mvp_will == p["mvp"]["will"] and stored.mvp_at_risk == p["mvp"]["at_risk"]
+    assert tracked_chance(stored) == p["mvp"]["chance"]
+    from em.compute import build_context
+    from em.config import load_catalogue
+    ctx = build_context(store, synth_config().model_copy(update={"people": [
+        x for x in synth_config().people if x.id in VETERANS]}), load_catalogue(CATALOGUE), NOW,
+        {"linear": NOW, "github": NOW})
+    fc = forecast_project(ctx, store, PlanningConfig(projects=[tp]), tp, [], [])
+    chances = {r.key: c for r, c, _ in fc.mvp.ranked}
+    assert set(chances) == mvp_keys
+    assert all(chances[k] >= 0.85 for k in will) and all(chances[k] < 0.85 for k in at_risk)
+
+
+def test_report_tracked_chance_fixed_scope(tmp_path):
+    data, _ = _data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_scope",
+                                              target=TODAY + timedelta(weeks=3))])
+    assert runner.invoke(app, ["plan", "snapshot", *_base(data)]).exit_code == 0
+    r = runner.invoke(app, ["plan", "report", "--json", *_base(data)])
+    p = json.loads(r.output)["projects"][0]
+    assert p["mvp"] is None and p["tracked_chance"] == p["chance"]

@@ -94,6 +94,9 @@ class MvpForecast:
     chance: float | None
     basis: Basis | None = None  # None when the milestone isn't found
     add_samples: list[float] = field(default_factory=list)  # the milestone's growth samples
+    # MVP issues only, in rank order, banded by a by-date run over them with the MVP growth
+    # (Ruling Q16); empty without a target.
+    ranked: list[tuple[RankedIssue, float, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -281,7 +284,8 @@ def forecast_project(
             notes.append(NOTE_NO_MVP)
         else:
             mvp = _mvp_forecast(ctx, store, proj, milestone, unit, series, basis, team_samples, share, pooled,
-                                done_samples, sizes, mvp_flags, ratios, today, target, growth_mult)
+                                done_samples, ranked_issues, ratios, today, target, weeks_to_target,
+                                growth_mult)
 
     ranked: list[tuple[RankedIssue, float, str]] = []
     if weeks_to_target is not None:
@@ -301,7 +305,8 @@ def forecast_project(
 
 
 def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, project_basis, team_samples, share,
-                  pooled, done_samples, sizes, mvp_flags, ratios, today, target, growth_mult) -> MvpForecast:
+                  pooled, done_samples, ranked_issues, ratios, today, target, weeks_to_target,
+                  growth_mult) -> MvpForecast:
     """The MVP milestone's chance: project work rate, the milestone's own growth, or growth
     borrowed from the project (enough history) or else the team (Ruling Q5)."""
     params = ctx.catalogue.params
@@ -314,12 +319,21 @@ def _mvp_forecast(ctx, store, proj, milestone, unit, project_series_, project_ba
     if m_basis.growth == "borrowed":
         # Scale the borrowed ratio by the work rate this forecast actually uses.
         m_add = [d * borrowed for d in done_samples]
-    m_remaining = sum(s for s, f in zip(sizes, mvp_flags) if f)
+    m_issues = [r for r in ranked_issues if r.mvp]
+    m_sizes = [r.size for r in m_issues]
+    m_remaining = sum(m_sizes)
     sim = simulate_scope(m_remaining, done_samples, m_add, ratios, params.mc_trials, params.seed,
                          params.plan_horizon_weeks, growth_mult)
+    m_ranked: list[tuple[RankedIssue, float, str]] = []
+    if weeks_to_target is not None and m_issues:
+        by_date = simulate_by_date(m_remaining, done_samples, m_add, ratios, weeks_to_target,
+                                   params.mc_trials, params.seed, growth_mult)
+        m_ranked = [(r, c, band(c, params.plan_band_high, params.plan_band_low))
+                    for r, c in zip(m_issues, item_chances(by_date, m_sizes))]
     return MvpForecast(milestone_id=milestone.id, name=milestone.name, found=True,
                        remaining=m_remaining, chance=_chance(sim, m_remaining, today, target),
-                       basis=Basis(project_basis.done, m_basis.growth), add_samples=list(m_add))
+                       basis=Basis(project_basis.done, m_basis.growth), add_samples=list(m_add),
+                       ranked=m_ranked)
 
 
 def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | None:

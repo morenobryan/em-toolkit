@@ -27,7 +27,7 @@ Goal: answer planning questions with the forecast exactly as `uv run em plan` gi
 
 - Never compute, round, rank or convert anything. Chances, bands, ranges, statuses and flags come from `uv run em plan` as they are. If a number is not in the output, say it is not available.
 - Never show a single date. Every date is a range with its confidence, as the output gives it.
-- For a `fixed_date` project, the number that is tracked is the MVP chance. Quote `mvp.chance` and the status from `uv run em plan report --json`, not the top-level `chance`, which is the whole project.
+- For a `fixed_date` project, the number that is tracked is the MVP chance. Quote `tracked_chance` (for a fixed-date project the same as `mvp.chance`) and the status from `uv run em plan report --json`, not the top-level `chance`, which is the whole project. `mvp.will` and `mvp.at_risk` list MVP issues only; `project_bands` is the whole project.
 - Person-days out is a total over the weeks to the target. Say it that way.
 - Never name people on any shared output. In the session, names appear only where Bryan used them; the planning commands never show them.
 - Nothing is written to Linear. Time off is recorded only after Bryan confirms.

@@ -401,7 +401,7 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
         typer.echo(f"  finish P50 {f['p50'] or '-'}, P85 {f['p85'] or '-'}, P95 {f['p95'] or '-'}")
         if p["mvp"] is not None:
             typer.echo(f"  MVP {p['mvp']['name'] or '-'}: chance {_pct(p['mvp']['chance'])}, "
-                       f"{len(p['mvp']['will'])} issues will make it")
+                       f"{len(p['mvp']['will'])} MVP issues will make it, {len(p['mvp']['at_risk'])} at risk")
         c = p["changes"]
         if c is None:
             typer.echo(f"  {p['changes_note']}")

@@ -567,6 +567,10 @@ def test_update_skill_rules():
     t = _skill("em-plan-update")
     assert "never a single date" in t.lower() and "Drafts database" in t and "data as of" in t
     assert "`mvp.chance`" in t and "uv run em plan report --json" in t
+    # Ruling Q16: quote tracked_chance, and the MVP lists (MVP issues only).
+    d = (ROOT / "docs/planning.md").read_text()
+    for doc in (t, d):
+        assert "`tracked_chance`" in doc and "`mvp.will`" in doc and "`mvp.at_risk`" in doc
 
 
 def test_sync_plan_steps_order_and_limits():

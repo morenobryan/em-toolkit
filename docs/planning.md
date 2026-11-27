@@ -21,7 +21,7 @@ Each tracked project has one kind, set by `uv run em plan track`:
 - **Fixed scope** (`fixed_scope`): everything ranked in the project has to be done. The question is "when?", answered as a finish range (P50, P85, P95) and the chance of finishing by the target date, if there is one.
 - **Fixed date** (`fixed_date`): the date is fixed. The question is "what fits?". Issues are taken in Linear's manual order in the project, each gets a chance of being done by the date and a band, and the cut chance says how likely the top N issues are all done.
 
-For a fixed-date project the tracked number is the chance that the MVP is done by the date. The top-level `chance` in the report is the whole project and is not what status and flags use. Reports and stakeholder updates quote `mvp.chance`.
+For a fixed-date project the tracked number is the chance that the MVP is done by the date. The top-level `chance` in the report is the whole project and is not what status and flags use. Each report project carries `tracked_chance`: `mvp.chance` for a fixed-date project, `chance` otherwise. Reports and stakeholder updates quote `tracked_chance`. For a fixed-date project the report also lists the MVP issues that will make it (`mvp.will`) and the MVP issues at risk, coin flip or won't make it (`mvp.at_risk`). Both are banded in the MVP's own model (MVP issues only, with the MVP's scope growth) and come from the same snapshot as `mvp.chance`. The whole project's bands are counts in `project_bands`.
 
 ## Setting up the MVP milestone in Linear
 

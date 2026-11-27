@@ -71,6 +71,10 @@ class PlanSnapshot(Record):
     basis_growth: str
     mvp_basis_growth: str | None = None
     bands: dict[str, int]
+    # MVP issues by band in the MVP model (Ruling Q16), as {key, title}; None: no MVP, or a
+    # snapshot from before these were stored.
+    mvp_will: list[dict[str, str]] | None = None
+    mvp_at_risk: list[dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,7 @@ def snapshot_of(fc: ProjectForecast, series: ProjectSeries, team: str) -> PlanSn
     for _, _, b in fc.ranked:
         bands[b] += 1
     p50, p85, p95 = fc.finish
+    will, at_risk = mvp_lists(fc)
     return PlanSnapshot(
         id=f"{team}:{fc.project_id}:{fc.today.isoformat()}", team=team, project_id=fc.project_id,
         name=fc.name, kind=fc.kind, day=fc.today, found=fc.found, target=fc.target, unit=fc.unit,
@@ -108,7 +113,17 @@ def snapshot_of(fc: ProjectForecast, series: ProjectSeries, team: str) -> PlanSn
         remaining=fc.remaining, mvp_remaining=mvp.remaining if mvp else None,
         added_4w=float(sum(series.added[-4:])), done_4w=float(sum(series.done[-4:])),
         basis_done=fc.basis.done, basis_growth=fc.basis.growth,
-        mvp_basis_growth=mvp.basis.growth if mvp and mvp.basis else None, bands=bands)
+        mvp_basis_growth=mvp.basis.growth if mvp and mvp.basis else None, bands=bands,
+        mvp_will=will, mvp_at_risk=at_risk)
+
+
+def mvp_lists(fc: ProjectForecast) -> tuple[list[dict[str, str]] | None, list[dict[str, str]] | None]:
+    """(will make it, at risk: coin flip or won't) among the MVP issues, banded in the MVP model."""
+    if fc.mvp is None or not fc.mvp.found:
+        return None, None
+    will = [{"key": r.key, "title": r.title} for r, _, b in fc.mvp.ranked if b == "will"]
+    at_risk = [{"key": r.key, "title": r.title} for r, _, b in fc.mvp.ranked if b != "will"]
+    return will, at_risk
 
 
 def tracked_chance(s: PlanSnapshot) -> float | None:
@@ -307,13 +322,17 @@ def _report_project(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
     then = last_week_snapshot(hist[:-1], today)
     mvp = None
     if tp.kind == "fixed_date":
-        will = [{"key": r.key, "title": r.title, "mvp": r.mvp} for r, _, b in fc.ranked if b == "will"]
+        # The lists come with the chance, from the same snapshot; one stored before they were
+        # recorded falls back to today's forecast.
+        will, at_risk = (cur.mvp_will, cur.mvp_at_risk) if cur.mvp_will is not None else mvp_lists(fc)
         mvp = {"found": cur.mvp_remaining is not None, "name": fc.mvp.name if fc.mvp else None,
-               "chance": cur.mvp_chance, "remaining": cur.mvp_remaining, "will": will}
+               "chance": cur.mvp_chance, "remaining": cur.mvp_remaining,
+               "will": will or [], "at_risk": at_risk or []}
     return {
         "project_id": tp.linear_project_id, "name": cur.name, "kind": tp.kind,
         "status": status(tracked_chance(cur), flags), "snapshot_day": cur.day.isoformat(),
         "target": _iso(cur.target), "unit": cur.unit, "chance": cur.chance,
+        "tracked_chance": tracked_chance(cur), "project_bands": dict(cur.bands),
         "finish": {"p50": _iso(cur.p50), "p85": _iso(cur.p85), "p95": _iso(cur.p95)},
         "remaining": cur.remaining, "mvp": mvp,
         "changes": _changes(then, cur, series, ctx.team.timezone),
