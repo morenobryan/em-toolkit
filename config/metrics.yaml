@@ -510,6 +510,20 @@ metrics:
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
+  - id: plan.backtest_calibration
+    area: forecast
+    definition: >-
+      How often a project forecast's P85 finish was met or beaten in backtests, with scope growth
+      modelled and without.
+    formula: >-
+      For each completed project with at least plan_min_history_weeks series weeks, and each week k from plan_min_history_weeks to the second-to-last week: forecast the remaining scope from the project's series before k, with its own growth (segment growth) and with no growth (segment no_growth); a hit when the actual finish week <= the forecast P85. Value = hits / n. n = windows. Null when no windows.
+    sources: [linear]
+    unit: fraction
+    period_kind: window
+    min_n: 8
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
   - id: wellbeing.after_hours_share
     area: wellbeing
     definition: >-

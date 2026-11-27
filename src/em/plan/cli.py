@@ -25,6 +25,8 @@ from em.compute import build_context
 from em.health.config import load_after_hours
 from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
+from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_project
+from em.plan.sim import cut_chance
 from em.plan.sprint import SprintPlan, plan_sprint
 from em.plan.timeoff import active_time_off
 from em.runlog import last_success
@@ -220,3 +222,144 @@ def plan_sprint_cmd(
         typer.echo(f"history not adjusted for time off before {plan.adjusted_since}")
     for c in plan.candidates:
         typer.echo(f"  {c.key} {c.title} ({c.size:g})")
+
+
+# ------------------------------------------------------------------ project forecasts
+
+
+def _growth_mult(raw: str) -> float:
+    if raw == "learned":
+        return 1.0
+    if raw == "none":
+        return 0.0
+    try:
+        mult = float(raw)
+    except ValueError:
+        _fail("--growth must be learned, none or a number")
+    if mult < 0:
+        _fail("--growth must not be negative")
+    return mult
+
+
+def _date_opt(raw: str | None, name: str) -> date | None:
+    if raw is None:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        _fail(f"{name} must be a date (YYYY-MM-DD)")
+
+
+def _forecast(project: str, team: str | None, config: Path, data: Path, now: str | None,
+              growth_mult: float = 1.0, out_days: float = 0.0, target: date | None = None
+              ) -> ProjectForecast:
+    """Forecast a tracked project, loading context, holidays and team as `em plan sprint` does."""
+    cfg = _load(config, data)
+    tracked = {p.linear_project_id: p for p in cfg.projects}
+    try:
+        pid = resolve_project(_projects(data), project).id
+    except ValueError as exc:
+        if project not in tracked:  # a tracked project gone from Linear still forecasts (with a note)
+            _fail(str(exc))
+        pid = project
+    if pid not in tracked:
+        _fail(f"project {project!r} is not tracked; run em plan track first")
+    team_cfg = _team(config, data, team)
+    try:
+        _, catalogue, _ = load_config(config, data)
+        store = JsonlStore(data)
+        holidays = load_holidays(config, data)
+        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
+                            holidays, load_after_hours(config))
+        return forecast_project(ctx, store, cfg, tracked[pid], holidays, active_time_off(store),
+                                growth_mult, out_days, target)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+
+
+def _iso(d: date | None) -> str | None:
+    return d.isoformat() if d is not None else None
+
+
+def _forecast_json(fc: ProjectForecast) -> dict:
+    """Issue keys, titles and the project name only: no assignees or person names."""
+    return {
+        "project_id": fc.project_id, "name": fc.name, "kind": fc.kind, "found": fc.found,
+        "target": _iso(fc.target), "today": fc.today.isoformat(),
+        "unit": fc.unit, "unit_reason": fc.unit_reason,
+        "remaining": fc.remaining, "added_expected": fc.added_expected,
+        "basis": {"done": fc.basis.done, "growth": fc.basis.growth},
+        "finish": dict(zip(("p50", "p85", "p95"), (_iso(d) for d in fc.finish))),
+        "chance": fc.chance,
+        "mvp": None if fc.mvp is None else {
+            "milestone_id": fc.mvp.milestone_id, "name": fc.mvp.name, "found": fc.mvp.found,
+            "remaining": fc.mvp.remaining, "chance": fc.mvp.chance},
+        "ranked": [{"id": r.id, "key": r.key, "title": r.title, "size": r.size, "mvp": r.mvp,
+                    "chance": c, "band": b} for r, c, b in fc.ranked],
+        "notes": fc.notes,
+        "inputs": fc.inputs,
+    }
+
+
+def _pct(x: float | None) -> str:
+    return "-" if x is None else f"{x:.0%}"
+
+
+def _echo_forecast(fc: ProjectForecast) -> None:
+    typer.echo(f"{fc.name or fc.project_id} ({fc.kind}, {fc.unit}: {fc.unit_reason or '-'})")
+    if fc.found:
+        p50, p85, p95 = (_iso(d) or "beyond 2 years" for d in fc.finish)
+        typer.echo(f"finish P50 {p50}, P85 {p85}, P95 {p95}")
+        typer.echo(f"remaining {fc.remaining:g} {fc.unit}, expected still to be found {fc.added_expected:.1f}")
+        typer.echo(f"basis: done {fc.basis.done}, growth {fc.basis.growth}")
+        typer.echo(f"target {_iso(fc.target) or '-'}: chance {_pct(fc.chance)}")
+    if fc.mvp is not None and fc.mvp.found:
+        typer.echo(f"MVP {fc.mvp.name}: {fc.mvp.remaining:g} {fc.unit} remaining, chance {_pct(fc.mvp.chance)}")
+    for note in fc.notes:
+        typer.echo(f"note: {note}")
+
+
+@plan_app.command("project")
+def plan_project_cmd(
+    project: Annotated[str, typer.Argument(help="Linear project id or exact name (tracked).")],
+    growth: Annotated[str, typer.Option("--growth", help="learned | none | a multiplier.")] = "learned",
+    out_days: Annotated[float, typer.Option("--out-days", help="Extra person-days out before the target.")] = 0.0,
+    target: Annotated[Optional[str], typer.Option("--target", help="Target date override (YYYY-MM-DD).")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """When will the project be done? P50/P85/P95 finish and the chance by the target, with scope growth."""
+    fc = _forecast(project, team, config, data, now, _growth_mult(growth), out_days, _date_opt(target, "--target"))
+    if json_out:
+        typer.echo(json.dumps(_forecast_json(fc), sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    _echo_forecast(fc)
+
+
+@plan_app.command("by-date")
+def plan_by_date_cmd(
+    project: Annotated[str, typer.Argument(help="Linear project id or exact name (tracked).")],
+    on: Annotated[str, typer.Option("--date", help="The date (YYYY-MM-DD).")],
+    cut: Annotated[Optional[int], typer.Option("--cut", help="Chance that the top N issues are all done.")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """What fits by the date? Each ranked issue's chance and band; optionally a cut's chance."""
+    if cut is not None and cut < 0:
+        _fail("--cut must not be negative")
+    fc = _forecast(project, team, config, data, now, target=_date_opt(on, "--date"))
+    cut_value = None
+    if cut is not None:
+        sim = by_date_sim(fc)
+        cut_value = cut_chance(sim, fc.inputs["sizes"], min(cut, len(fc.inputs["sizes"]))) if sim else None
+    if json_out:
+        out = _forecast_json(fc)
+        if cut is not None:
+            out["cut"], out["cut_chance"] = cut, cut_value
+        typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    _echo_forecast(fc)
+    for r, c, b in fc.ranked:
+        typer.echo(f"  {r.key} {r.title} ({r.size:g}){' [MVP]' if r.mvp else ''}: {c:.0%} {b}")
+    if cut is not None:
+        typer.echo(f"top {cut}: chance {_pct(cut_value)}")

@@ -1,0 +1,236 @@
+import dataclasses
+import json
+from datetime import UTC, date, datetime, timedelta
+
+from typer.testing import CliRunner
+
+from em.cli import app
+from em.config import save_team
+from em.model import Issue
+from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
+from em.plan.forecasts import backtest_rows, forecast_project, weeks_until
+from em.store.jsonl import JsonlStore
+from fixtures.planfix import plan_ctx
+from fixtures.synth import CATALOGUE, VETERANS, synth_config
+
+runner = CliRunner()
+NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+TODAY = date(2026, 11, 24)
+
+
+def _small(ctx, trials=40, horizon=None):
+    """Few trials (and optionally a short horizon), veterans only so capacity ratios are 1.0."""
+    upd = {"mc_trials": trials}
+    if horizon is not None:
+        upd["plan_horizon_weeks"] = horizon
+    params = ctx.catalogue.params.model_copy(update=upd)
+    team = ctx.team.model_copy(update={"people": [p for p in ctx.team.people if p.id in VETERANS]})
+    return dataclasses.replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params}), team=team)
+
+
+def _growth_project(pid="p1", done_per_week=4, added_per_week=2, remaining=20, weeks=13, **extra):
+    """Created `weeks + 1` weeks ago; each later closed week adds `added_per_week` issues and
+    finishes `done_per_week`, leaving `remaining` open now."""
+    total_done = done_per_week * weeks
+    initial = total_done + remaining - added_per_week * weeks
+    specs = [{"id": f"{pid}-i{n}", "created_week": -weeks - 1} for n in range(initial)]
+    for w in range(-weeks, 0):
+        specs += [{"id": f"{pid}-a{w}-{n}", "created_week": w} for n in range(added_per_week)]
+    open_specs = list(specs)
+    for w in range(-weeks, 0):
+        picked = [s for s in open_specs if s["created_week"] <= w][:done_per_week]
+        for s in picked:
+            s["done_week"] = w
+            open_specs.remove(s)
+    for n, s in enumerate(open_specs):
+        s["sort"] = float(n)
+    return {"id": pid, "name": "Alpha", "status": "started", "issues": specs, **extra}
+
+
+def _cfg(*tps):
+    return PlanningConfig(projects=list(tps))
+
+
+def test_weeks_until():
+    assert weeks_until(TODAY, TODAY + timedelta(days=20)) == 2
+    assert weeks_until(TODAY, TODAY - timedelta(days=3)) == 0
+
+
+def test_fixed_scope_growth_vs_no_growth():
+    ctx, store = plan_ctx([_growth_project()], NOW)
+    ctx = _small(ctx)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope")
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [])
+    assert fc.found and fc.remaining == 20 and fc.unit == "items"
+    assert fc.basis.done == "own" and fc.basis.growth == "own"
+    assert fc.finish == (TODAY + timedelta(weeks=10),) * 3
+    assert fc.added_expected == 20  # 10 weeks of 2
+    assert fc.chance is None  # no target
+    none = forecast_project(ctx, store, _cfg(tp), tp, [], [], growth_mult=0.0)
+    assert none.finish == (TODAY + timedelta(weeks=5),) * 3
+    # A target: the chance of finishing by it.
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(weeks=10))
+    assert fc.chance == 1.0
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(weeks=9))
+    assert fc.chance == 0.0
+    assert set(fc.inputs) == {"remaining", "done_samples", "add_samples", "ratios", "weeks_to_target",
+                              "sizes", "mvp_flags", "seed", "trials", "horizon"}
+    assert fc.inputs["weeks_to_target"] == 9 and len(fc.inputs["ratios"]) == 9
+
+
+def test_extra_out_days_spread_over_weeks_to_target():
+    ctx, store = plan_ctx([_growth_project()], NOW)
+    ctx = _small(ctx)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope", target=TODAY + timedelta(weeks=4))
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [], extra_out_days=8.0)
+    assert fc.inputs["ratios"] == [0.9] * 4  # (20 - 2) / 20 person-days a week
+
+
+def _mvp_project(milestone=True):
+    done = [{"id": f"d{w}-{n}", "created_week": -11, "done_week": w} for w in range(-10, 0) for n in range(2)]
+    open_ = [{"id": f"o{n}", "key": f"EXA-o{n}", "created_week": -11, "sort": float(n),
+              "milestone": "m1" if milestone and n < 3 else None} for n in range(8)]
+    return {"id": "p1", "name": "Alpha", "status": "started", "issues": done + open_,
+            "milestones": [{"id": "m1", "name": "MVP", "target": TODAY + timedelta(weeks=3)}] if milestone else []}
+
+
+def test_fixed_date_mvp_chance_drives_and_bands():
+    ctx, store = plan_ctx([_mvp_project()], NOW)
+    ctx = _small(ctx)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [])
+    assert fc.target == TODAY + timedelta(weeks=3)  # from the MVP milestone
+    assert fc.mvp is not None and fc.mvp.found and fc.mvp.milestone_id == "m1" and fc.mvp.name == "MVP"
+    assert fc.mvp.remaining == 3
+    assert fc.mvp.chance == 1.0  # 6 done in 3 weeks covers the 3 MVP issues
+    assert fc.chance == 0.0 < fc.mvp.chance  # all 8 issues need 4 weeks
+    assert [r.key for r, _, _ in fc.ranked] == [f"EXA-o{n}" for n in range(8)]
+    assert [r.mvp for r, _, _ in fc.ranked] == [True] * 3 + [False] * 5
+    assert fc.ranked[0][1:] == (1.0, "will")
+    assert fc.ranked[-1][1:] == (0.0, "wont")
+    assert fc.inputs["mvp_flags"] == [True] * 3 + [False] * 5 and fc.inputs["sizes"] == [1.0] * 8
+    assert "No MVP milestone set" not in fc.notes
+
+
+def test_missing_project_notes_not_crash():
+    ctx, store = plan_ctx([_mvp_project()], NOW)
+    tp = TrackedProject(linear_project_id="gone", kind="fixed_date")
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.found is False
+    assert "Project not found in Linear data" in fc.notes
+    assert fc.chance is None and fc.ranked == []
+
+
+def test_no_remaining_scope():
+    done = [{"id": f"d{n}", "created_week": -6, "done_week": -1} for n in range(3)]
+    ctx, store = plan_ctx([{"id": "p1", "issues": done}], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope", target=TODAY + timedelta(weeks=2))
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.remaining == 0 and fc.chance == 1.0
+    assert "No remaining scope" in fc.notes
+    assert fc.finish == (TODAY, TODAY, TODAY)
+
+
+def test_target_in_past_is_zero():
+    ctx, store = plan_ctx([_growth_project()], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope", target=TODAY - timedelta(days=1))
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.chance == 0.0
+    assert "Target date has passed" in fc.notes
+
+
+def test_no_mvp_milestone_note():
+    ctx, store = plan_ctx([_mvp_project(milestone=False)], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date", target=TODAY + timedelta(weeks=3))
+    fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
+    assert fc.mvp is not None and fc.mvp.found is False and fc.mvp.chance is None
+    assert "No MVP milestone set" in fc.notes
+    assert not any(r.mvp for r, _, _ in fc.ranked)
+    # Fixed scope has no MVP.
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope")
+    assert forecast_project(_small(ctx), store, _cfg(tp), tp, [], []).mvp is None
+
+
+def test_finish_beyond_horizon_is_none():
+    ctx, store = plan_ctx([_growth_project(done_per_week=1, added_per_week=3, remaining=10)], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope", target=TODAY + timedelta(weeks=4))
+    fc = forecast_project(_small(ctx, horizon=12), store, _cfg(tp), tp, [], [])
+    assert fc.finish == (None, None, None)
+    assert fc.chance == 0.0
+
+
+def test_share_defaults_to_active_tracked_projects():
+    # Too little own history: team throughput x share, marked assumed.
+    young = {"id": "p2", "name": "Beta", "issues": [{"id": f"y{n}", "created_week": -1} for n in range(5)]}
+    done = {"id": "p3", "name": "Gamma", "status": "completed",
+            "issues": [{"id": f"g{n}", "created_week": -12, "done_week": -(n % 12) - 1} for n in range(24)]}
+    ctx, store = plan_ctx([_growth_project(), young, done], NOW)
+    ctx = _small(ctx)
+    tracked = [TrackedProject(linear_project_id=p, kind="fixed_scope") for p in ("p1", "p2", "p3")]
+    fc = forecast_project(ctx, store, _cfg(*tracked), tracked[1], [], [])
+    assert fc.basis.done == "assumed"
+    team = forecast_project(ctx, store, _cfg(*tracked), tracked[1].model_copy(update={"share": 1.0}), [], [])
+    # p3 is completed, so two active tracked projects: share 1/2.
+    assert fc.inputs["done_samples"] == [x / 2 for x in team.inputs["done_samples"]]
+
+
+def test_backtest_rows_segments():
+    done = _growth_project(pid="c1", done_per_week=3, added_per_week=1, remaining=0, weeks=20, status="completed")
+    ctx, store = plan_ctx([done], NOW)
+    rows = backtest_rows(_small(ctx), store, "items")
+    by_seg = {r.segment: r for r in rows}
+    assert set(by_seg) == {"growth", "no_growth"}
+    for r in rows:
+        assert r.metric_id == "plan.backtest_calibration" and r.period_kind == "window"
+        assert r.n > 0 and 0.0 <= r.value <= 1.0
+    # Steady growth: modelling it meets P85; ignoring it is too optimistic.
+    assert by_seg["growth"].value == 1.0 > by_seg["no_growth"].value
+
+
+def _cli_data(tmp_path, tps):
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    team = synth_config().model_copy(update={"people": [p for p in synth_config().people if p.id in VETERANS]})
+    save_team(team, data / "config" / "teams" / "exa.yaml")
+    save_planning(_cfg(*tps), writable_planning_path(data))
+    return data
+
+
+def test_project_json_has_no_assignees(tmp_path):
+    data = tmp_path / "data"
+    proj = _mvp_project()
+    for s in proj["issues"]:
+        s["title"] = f"Ticket {s['id']}"
+    plan_ctx([proj], NOW, store_root=data)
+    store = JsonlStore(data)
+    store.upsert([i.model_copy(update={"assignee_id": "ada"}) for i in store.load(Issue)])
+    data = _cli_data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_date")])
+    base = ["--config", str(CATALOGUE.parent), "--data", str(data), "--now", NOW.isoformat(), "--json"]
+    r = runner.invoke(app, ["plan", "project", "Alpha", *base])
+    assert r.exit_code == 0, r.output
+    assert "ada" not in r.output.lower()
+    out = json.loads(r.output)
+    assert out["found"] is True and out["mvp"]["found"] is True
+    assert set(out["finish"]) == {"p50", "p85", "p95"}
+    assert all("assignee" not in json.dumps(i) for i in out["ranked"])
+    r = runner.invoke(app, ["plan", "by-date", "p1", "--date", (TODAY + timedelta(weeks=3)).isoformat(),
+                            "--cut", "3", *base])
+    assert r.exit_code == 0, r.output
+    assert "ada" not in r.output.lower()
+    out = json.loads(r.output)
+    assert out["cut_chance"] == out["mvp"]["chance"] == 1.0
+
+
+def test_project_cli_growth_option(tmp_path):
+    data = tmp_path / "data"
+    plan_ctx([_growth_project()], NOW, store_root=data)
+    data = _cli_data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_scope")])
+    base = ["--config", str(CATALOGUE.parent), "--data", str(data), "--now", NOW.isoformat()]
+    r = runner.invoke(app, ["plan", "project", "p1", "--growth", "none", "--json", *base])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["finish"]["p50"] == (TODAY + timedelta(weeks=5)).isoformat()
+    r = runner.invoke(app, ["plan", "project", "p1", *base])
+    assert r.exit_code == 0, r.output
+    assert "P50 " + (TODAY + timedelta(weeks=10)).isoformat() in r.output
+    r = runner.invoke(app, ["plan", "project", "p1", "--growth", "bogus", *base])
+    assert r.exit_code != 0
