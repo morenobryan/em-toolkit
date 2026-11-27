@@ -66,13 +66,13 @@ def _merge(source: str, results: list[SyncResult]) -> SyncResult:
 
 
 def _sync_source(source: str, client, store: JsonlStore, teams: list[TeamConfig], cursors: dict,
-                 now: datetime) -> SyncResult:
+                 now: datetime, full_history: bool = False) -> SyncResult:
     if client is None:
         return SyncResult(source, False, error="missing token")
     results: list[SyncResult] = []
     for team in teams:
         if source == "linear":
-            res = sync_linear(client, store, team, cursors, now)
+            res = sync_linear(client, store, team, cursors, now, full_history=full_history)
             # Ruling R3: cursors persist only for successful results (key as read by sync_linear).
             fresh = {f"linear:{team.linear_team_key}": res.cursor} if res.ok and res.cursor else {}
         else:
@@ -93,6 +93,7 @@ def run(
     github: GitHubClient | None,
     sources: set[str] = frozenset(SOURCES),  # type: ignore[assignment]
     compute: bool = True,
+    full_history: bool = False,
 ) -> RunRecord:
     """Sync the requested sources (isolating failures), then compute, rebuild the SQLite
     cache and append the run record. `compute=False` syncs and logs only."""
@@ -100,7 +101,7 @@ def run(
     store = JsonlStore(Path(data_dir))
     cursors = dict(store.read_state(CURSORS_STATE))
     clients = {"linear": linear, "github": github}
-    results = {s: _sync_source(s, clients[s], store, teams, cursors, now) for s in SOURCES if s in sources}
+    results = {s: _sync_source(s, clients[s], store, teams, cursors, now, full_history) for s in SOURCES if s in sources}
 
     last = last_success(store)
     last.update({s: now for s, r in results.items() if r.ok})

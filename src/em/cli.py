@@ -166,13 +166,15 @@ def sync(
     source: Annotated[Optional[str], typer.Option("--source", help="linear or github (default: both).")] = None,
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
     now: NowOpt = None,
+    full_history: Annotated[bool, typer.Option(
+        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).")] = False,
 ) -> None:
     """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
     if source is not None and source not in SOURCES:
         _fail(f"unknown source: {source} (expected one of {', '.join(SOURCES)})")
     wanted = {source} if source else set(SOURCES)
     linear, github = _tokens(wanted)
-    rec = run(config, data, _now(now), linear, github, wanted, compute=False)
+    rec = run(config, data, _now(now), linear, github, wanted, compute=False, full_history=full_history)
     _emit(_record_dict(rec), json_out, _print_run)
     raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
 

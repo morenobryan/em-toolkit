@@ -10,7 +10,7 @@ import httpx
 
 from em.config import TeamConfig
 from em.model import (
-    Cycle, Issue, IssueEvent, Label, LinearUser, Project, Relation, State, TeamSettings,
+    Cycle, Issue, IssueEvent, Label, LinearUser, Project, ProjectMilestone, Relation, State, TeamSettings,
 )
 from em.sources import SourceError, SyncResult, backfill_since
 from em.store.jsonl import JsonlStore
@@ -21,7 +21,7 @@ ISSUES_QUERY = """
 query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
   issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: 100, after: $cursor, orderBy: updatedAt) {
     nodes {
-      id identifier title estimate priority createdAt startedAt completedAt canceledAt updatedAt
+      id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
       labels { nodes { name } }
       relations { nodes { type relatedIssue { id } } }
@@ -34,7 +34,7 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
 """
 
 HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
-                  "fromAssigneeId toAssigneeId")
+                  "fromAssigneeId toAssigneeId fromProjectId toProjectId")
 ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS}
 
 HISTORY_QUERY = """
@@ -52,7 +52,8 @@ TEAM_CONNECTIONS = {
     "labels": "id name",
     "members": "id name email",
     "cycles": "id number startsAt endsAt",
-    "projects": "id name state targetDate",
+    "projects": "id name state targetDate startDate "
+                "projectMilestones { nodes { id name targetDate sortOrder } }",
 }
 
 SETTINGS_QUERY = """
@@ -134,7 +135,7 @@ def _id(node: dict | None) -> str | None:
     return node["id"] if node else None
 
 
-def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project]]:
+def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project], list[ProjectMilestone]]:
     cycles = [
         Cycle(id=c["id"], team_id=team["id"], number=c["number"],
               starts_at=_ts(c["startsAt"]), ends_at=_ts(c["endsAt"]))
@@ -142,10 +143,18 @@ def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project]]:
     ]
     projects = [
         Project(id=p["id"], name=p["name"], status=p["state"],
-                target_date=date.fromisoformat(p["targetDate"]) if p.get("targetDate") else None)
+                target_date=date.fromisoformat(p["targetDate"]) if p.get("targetDate") else None,
+                start_date=date.fromisoformat(p["startDate"]) if p.get("startDate") else None)
         for p in team["projects"]["nodes"]
     ]
-    return cycles, projects
+    milestones = [
+        ProjectMilestone(id=ms["id"], project_id=p["id"], name=ms["name"],
+                         target_date=date.fromisoformat(ms["targetDate"]) if ms.get("targetDate") else None,
+                         sort_order=ms.get("sortOrder"))
+        for p in team["projects"]["nodes"]
+        for ms in ((p.get("projectMilestones") or {}).get("nodes") or [])
+    ]
+    return cycles, projects, milestones
 
 
 def _parse_settings(team: dict):
@@ -197,6 +206,7 @@ _EVENT_FIELDS = (
     ("estimate", "fromEstimate", "toEstimate"),
     ("cycle", "fromCycleId", "toCycleId"),
     ("assignee", "fromAssigneeId", "toAssigneeId"),
+    ("project", "fromProjectId", "toProjectId"),
 )
 
 
@@ -219,6 +229,7 @@ def _issue(n: dict) -> Issue:
         labels=[l["name"] for l in n["labels"]["nodes"]],
         assignee_id=_id(n.get("assignee")), creator_id=_id(n.get("creator")), parent_id=_id(n.get("parent")),
         state_id=n["state"]["id"],
+        sort_order=n.get("sortOrder"), project_milestone_id=_id(n.get("projectMilestone")),
         created_at=_ts(n["createdAt"]), started_at=_ts(n.get("startedAt")),
         completed_at=_ts(n.get("completedAt")), canceled_at=_ts(n.get("canceledAt")),
         updated_at=_ts(n["updatedAt"]),
@@ -259,10 +270,11 @@ def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[I
     return issues, events
 
 
-def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime) -> SyncResult:
+def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
+                full_history: bool = False) -> SyncResult:
     cursor_key = f"linear:{team.linear_team_key}"
     old = cursors.get(cursor_key)
-    if old:
+    if old and not full_history:
         since = old
     else:
         since = backfill_since(now, team.backfill_months)
@@ -270,17 +282,17 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         issues, events = fetch_issues(client, team.linear_team_id, since)
         team_node = _fetch_team(client, team.linear_team_id)
         settings, states, labels, users = _parse_settings(team_node)
-        cycles, projects = _cycles_and_projects(team_node)
+        cycles, projects, milestones = _cycles_and_projects(team_node)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
 
-    store.upsert([*issues, *events, *cycles, *projects, settings, *states, *labels, *users])
+    store.upsert([*issues, *events, *cycles, *projects, *milestones, settings, *states, *labels, *users])
     new_cursor = _iso(max((i.updated_at for i in issues), default=None)) if issues else old
     if new_cursor is None:
         new_cursor = since if old else None
     return SyncResult(
         "linear", True,
-        {"issues": len(issues), "issue_events": len(events), "cycles": len(cycles), "projects": len(projects),
+        {"issues": len(issues), "issue_events": len(events), "cycles": len(cycles), "projects": len(projects), "project_milestones": len(milestones),
          "states": len(states), "labels": len(labels), "users": len(users)},
         new_cursor, None,
     )
