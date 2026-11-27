@@ -8,6 +8,7 @@ from pathlib import Path
 from em.ceremonies.config import ceremonies_path, load_ceremonies
 from em.compute import BANDS_FILE, compute_all
 from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
+from em.health.config import load_after_hours
 from em.runlog import RunRecord, append_run, last_success
 from em.sources import SyncResult
 from em.sources.github import GitHubClient, sync_github
@@ -109,7 +110,7 @@ def run(
     if compute:
         try:
             res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path,
-                              load_holidays(config_dir, data_dir))
+                              load_holidays(config_dir, data_dir), after_hours=load_after_hours(config_dir))
             rows_changed, proposals = res.rows_changed, res.proposals
             rebuild(store, Path(data_dir) / "cache.sqlite")
         except Exception as e:  # the sync is already persisted: always log the run, then re-raise

@@ -114,3 +114,47 @@ def test_set_republish_rejects_other_values(tmp_path):
                             "--data", str(tmp_path / "data")])
     assert r.exit_code != 0
     assert not (tmp_path / "data/config/dashboard.yaml").exists()
+
+
+# ------------------------------------------------- A4: after-hours window from health.yaml
+
+
+def test_load_after_hours_defaults_and_config(tmp_path):
+    from datetime import time
+
+    from em.health.config import load_after_hours
+    assert load_after_hours(tmp_path) == (time(8), time(19))  # no health.yaml
+    shifted = mutated(tmp_path, lambda r: r.update(after_hours={"start": "07:30", "end": "18:00"}))
+    assert load_after_hours(shifted.parent) == (time(7, 30), time(18))
+
+
+@pytest.mark.parametrize("hours", [{"start": "19:00", "end": "08:00"}, {"start": "8am", "end": "19:00"}])
+def test_bad_after_hours_rejected(tmp_path, hours):
+    p = mutated(tmp_path, lambda r: r.update(after_hours=hours))
+    with pytest.raises(ValueError):
+        load_health(p, catalogue())
+
+
+def test_pipeline_and_cli_compute_use_configured_hours(tmp_path, monkeypatch):
+    from datetime import time
+
+    import em.cli as cli_mod
+    import em.pipeline as pipeline_mod
+    from test_pipeline import synth_config_dir
+
+    config = synth_config_dir(tmp_path)
+    raw = yaml.safe_load((config / "health.yaml").read_text())
+    raw["after_hours"] = {"start": "07:00", "end": "18:30"}
+    (config / "health.yaml").write_text(yaml.safe_dump(raw))
+    seen = []
+
+    def fake(*a, **k):
+        seen.append(k.get("after_hours"))
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(pipeline_mod, "compute_all", fake)
+    with pytest.raises(RuntimeError):
+        pipeline_mod.run(config, tmp_path / "data", __import__("conftest").NOW, None, None)
+    monkeypatch.setattr(cli_mod, "compute_all", fake)
+    runner.invoke(app, ["compute", "--config", str(config), "--data", str(tmp_path / "data")])
+    assert seen == [(time(7), time(18, 30))] * 2

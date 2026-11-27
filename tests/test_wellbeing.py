@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 
 import pytest
 
@@ -112,3 +112,43 @@ def test_build_context_carries_holidays(tmp_path):
     ctx = build_context(synth_store(tmp_path), synth_ctx().team, synth_ctx().catalogue, NOW, DATA_AS_OF,
                         [date(2026, 11, 4)])
     assert ctx.holidays == (date(2026, 11, 4),)
+
+
+# ------------------------------------------------- A4: configured after-hours window
+
+
+def test_configured_hours_change_the_result():
+    # Berlin (CET): 07:30 and 18:30 local. Default 08:00-19:00: only 07:30 is after hours.
+    stamps = ["2026-11-03T06:30:00Z", "2026-11-03T17:30:00Z", "2026-11-03T12:00:00Z"]
+    default = row(compute_wellbeing(ctx_with_events(stamps)), "2026-W45")
+    assert default.extras["after_hours"] == 1
+    ctx = ctx_with_events(stamps)
+    ctx.day_start, ctx.day_end = time(7, 0), time(18, 0)
+    early = row(compute_wellbeing(ctx), "2026-W45")
+    assert early.extras["after_hours"] == 1 and early.value == pytest.approx(1 / 3)
+    ctx.day_start, ctx.day_end = time(9, 0), time(17, 0)
+    assert row(compute_wellbeing(ctx), "2026-W45").extras["after_hours"] == 2
+
+
+def test_compute_all_passes_holidays_and_hours_to_ctx(tmp_path, monkeypatch):
+    import em.compute as compute_mod
+    from em.compute import compute_all
+    from em.config import load_catalogue
+    from fixtures.synth import synth_team
+
+    seen = []
+    monkeypatch.setattr(compute_mod, "compute_team", lambda ctx, *a, **k: seen.append(ctx) or [])
+    store = synth_store(tmp_path)
+    compute_all(store, [synth_team().config], load_catalogue(CATALOGUE), NOW, DATA_AS_OF, set(), DATA_AS_OF,
+                holidays=[date(2026, 11, 4)], after_hours=(time(7, 30), time(18, 15)))
+    (ctx,) = seen
+    assert ctx.holidays == (date(2026, 11, 4),)
+    assert (ctx.day_start, ctx.day_end) == (time(7, 30), time(18, 15))
+    seen.clear()
+    compute_all(store, [synth_team().config], load_catalogue(CATALOGUE), NOW, DATA_AS_OF, set(), DATA_AS_OF)
+    assert (seen[0].day_start, seen[0].day_end, seen[0].holidays) == (time(8), time(19), ())
+
+
+def test_build_context_defaults_to_eight_to_seven(tmp_path):
+    ctx = build_context(synth_store(tmp_path), synth_ctx().team, synth_ctx().catalogue, NOW, DATA_AS_OF)
+    assert (ctx.day_start, ctx.day_end) == (time(8), time(19))

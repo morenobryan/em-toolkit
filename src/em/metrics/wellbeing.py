@@ -11,17 +11,14 @@ from em.metrics.attribution import is_bot, same_login, team_prs
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.periods import week_id
 
-DAY_START = time(8, 0)  # working window is [08:00, 19:00) on working days
-DAY_END = time(19, 0)
-
-
 def _is_member(ctx: ComputeContext, login: str) -> bool:
     return any(p.github and same_login(p.github, login) for p in ctx.team.people)
 
 
-def _after_hours(ts: datetime, tz: ZoneInfo, holidays: set) -> bool:
+def _after_hours(ts: datetime, tz: ZoneInfo, holidays: set, start: time, end: time) -> bool:
+    """Outside [start, end) local time, or on a weekend or holiday."""
     local = ts.astimezone(tz)
-    return not (is_working_day(local.date(), holidays) and DAY_START <= local.time() < DAY_END)
+    return not (is_working_day(local.date(), holidays) and start <= local.time() < end)
 
 
 def _events(ctx: ComputeContext) -> list[datetime]:
@@ -49,7 +46,7 @@ def compute_wellbeing(ctx: ComputeContext) -> list[MetricRow]:
     for ts in _events(ctx):
         wid = week_id(ts, tz_name)
         total[wid] += 1
-        after[wid] += _after_hours(ts, tz, holidays)
+        after[wid] += _after_hours(ts, tz, holidays, ctx.day_start, ctx.day_end)
     rows: list[MetricRow] = []
     for wk in ctx.area_weeks("pr"):
         if wk.start > ctx.now:

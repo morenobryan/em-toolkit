@@ -22,6 +22,7 @@ from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
 )
 from em.datarepo import DataRepoError, pull, push
+from em.health.config import load_after_hours
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.metrics.person import person_facts
 from em.periods import week_id
@@ -107,7 +108,8 @@ def _contexts(config: Path, data: Path, now: datetime, team: str | None):
     store = JsonlStore(data)
     freshness = data_as_of(last_success(store))
     holidays = load_holidays(config, data)
-    return store, [(t, build_context(store, t, catalogue, now, freshness, holidays))
+    hours = load_after_hours(config)
+    return store, [(t, build_context(store, t, catalogue, now, freshness, holidays, hours))
                    for _, t in _team_files(config, data, team)]
 
 
@@ -184,7 +186,7 @@ def compute(
     store = JsonlStore(data)
     last = last_success(store)
     res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands,
-                      load_holidays(config, data))
+                      load_holidays(config, data), after_hours=load_after_hours(config))
     rebuild(store, data / "cache.sqlite")
     out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
 
