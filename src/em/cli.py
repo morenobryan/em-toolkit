@@ -902,3 +902,32 @@ def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Pa
         typer.echo(f"health-check topics: {', '.join(o['health']['health_check_topics'])}")
 
     _emit(out, json_out, human)
+
+
+@dashboard_app.command("build")
+def dashboard_build(
+    out: Annotated[Optional[Path], typer.Option("--out", help="Write the HTML page here.")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """Build the self-contained team-health page (with --json: print the model, write no file)."""
+    from em.health.config import load_health
+    from em.health.page import build_model, render_html, render_json
+    if out is None and not json_out:
+        _fail("pass --out FILE (or --json)")
+    teams = _team_files(config, data, team)
+    if len(teams) != 1:
+        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    try:
+        catalogue = load_catalogue(Path(config) / "metrics.yaml")
+        health = load_health(Path(config) / "health.yaml", catalogue)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    model = build_model(JsonlStore(data), teams[0][1], health, catalogue, _now(now),
+                        load_holidays(config, data))
+    if json_out:
+        typer.echo(render_json(model), nl=False)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_html(model), encoding="utf-8")
+    typer.echo(f"wrote {out}")
