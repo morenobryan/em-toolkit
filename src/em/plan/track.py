@@ -225,10 +225,13 @@ def tracked_series(ctx: ComputeContext, projects: dict[str, Project], project_id
 
 def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, holidays: Iterable[date],
                      time_off: Iterable[TimeOff]) -> int:
-    """Forecast and snapshot every tracked project, record milestone membership, then write the
-    at-risk count and the planning backtests (once per unit in use). Returns rows changed."""
+    """Record milestone membership, forecast and snapshot every tracked project, then write the
+    at-risk count and the planning backtests (once per unit in use). Returns rows changed.
+    Membership comes first so the first run of a day forecasts as a rerun would (Ruling Q15: a
+    milestone's first-seen date sets its growth baseline)."""
     holidays, time_off = list(holidays), list(time_off)
     today = _today(ctx)
+    update_milestone_seen(store, ctx.issues, today)
     projects = {p.id: p for p in store.load(Project)}
     snaps: list[PlanSnapshot] = []
     series: dict[str, ProjectSeries] = {}
@@ -239,7 +242,6 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
         snaps.append(snapshot_of(fc, series[tp.linear_project_id], ctx.team.key))
         units.add(fc.unit)
     changed = store.upsert(snaps)
-    update_milestone_seen(store, ctx.issues, today)
     stored = store.load(PlanSnapshot)
     flags = {pid: flags_for(history_of(stored, ctx.team.key, pid, today), s, cfg.flags, today, holidays)
              for pid, s in series.items()}

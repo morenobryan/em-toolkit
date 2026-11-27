@@ -134,10 +134,12 @@ def default_share(cfg: PlanningConfig, projects: Iterable[Project]) -> float:
 
 
 def _own_ratio(series: ProjectSeries, min_weeks: int) -> float | None:
-    """The project's own growth / done ratio, when it has enough history."""
-    if len(series.weeks) < min_weeks or sum(series.done) <= 0:
+    """The project's own growth / done ratio over the weeks after its baseline (Ruling Q15), when
+    there are enough of them."""
+    done = series.done[series.growth_from:]
+    if len(done) < min_weeks or sum(done) <= 0:
         return None
-    return sum(series.added) / sum(series.done)
+    return sum(series.added[series.growth_from:]) / sum(done)
 
 
 def _chance(sim, remaining: float, today: date, target: date | None) -> float | None:
@@ -376,7 +378,9 @@ def _project_backtest(ctx: ComputeContext, s: ProjectSeries, trials: int) -> dic
         remaining = sum(s.done[k:]) - sum(s.added[k:])
         if remaining <= 0:
             continue
-        past = ProjectSeries(weeks=s.weeks[:k], done=s.done[:k], added=s.added[:k])
+        # growth_from=0: the backtest keeps its every-week growth history (its windows start at
+        # min_weeks, so growth is always the project's own there).
+        past = ProjectSeries(weeks=s.weeks[:k], done=s.done[:k], added=s.added[:k], growth_from=0)
         # k >= min_weeks, so growth is always the project's own: no team samples or pooled ratio.
         done, add, basis = sample_basis(past, [], 1.0, None, params)
         if basis.done != "own":

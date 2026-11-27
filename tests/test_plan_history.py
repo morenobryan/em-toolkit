@@ -219,3 +219,26 @@ def test_choose_unit_rule(tmp_path):
     write_snapshots(only_items, [_cal("items", 0.71), _cal("points", None)])
     assert choose_unit(only_items, "EXA", "auto", True) == ("items", "items: not enough backtests")
     assert choose_unit(empty, "EXA", "points", False)[0] == "points"
+
+
+def test_growth_counts_only_post_baseline_weeks():
+    # Ruling Q15: weeks up to the baseline are not growth history.
+    p = CatalogueParams()
+    weeks = [f"W{n}" for n in range(1, 15)]
+    s = ProjectSeries(weeks=weeks, done=[2.0] * 14, added=[0.0] * 12 + [1.0, 3.0], growth_from=12)
+    done, add, basis = sample_basis(s, [4.0], 0.5, 0.5, p)
+    assert basis == Basis("own", "borrowed") and add == [1.0] * 8  # done x the borrowed ratio
+    assert sample_basis(s, [4.0], 0.5, None, p)[2] == Basis("own", "unknown")
+    s = ProjectSeries(weeks=weeks, done=[2.0] * 14, added=[0.0] * 9 + [1.0] * 5, growth_from=9)
+    done, add, basis = sample_basis(s, [4.0], 0.5, None, p)
+    assert basis == Basis("own", "own") and add == [1.0] * 5  # only the post-baseline weeks
+
+
+def test_series_exposes_the_baseline_week():
+    ctx, _ = plan_ctx([{"id": "p1", "issues": [{"id": "a", "created_week": -6, "milestone": "m1"},
+                                               {"id": "b", "created_week": -3}]}], NOW)
+    s = project_series(ctx, "p1", "items")
+    assert len(s.weeks) == 6 and s.growth_from == 1  # the first join's week is the baseline week
+    seen = {"a": f"m1@{NOW.date().isoformat()}"}  # first seen in the milestone this (open) week
+    m = project_series(ctx, "p1", "items", milestone_id="m1", milestone_seen=seen)
+    assert len(m.weeks) == 6 and m.growth_from == 6  # no closed week after the baseline yet

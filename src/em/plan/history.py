@@ -39,6 +39,9 @@ class ProjectSeries:
     weeks: list[str]  # closed week ids, from the week of the project's first join
     done: list[float]
     added: list[float]
+    # Index of the first week after the baseline (Ruling Q15): only weeks[growth_from:] are growth
+    # history. len(weeks) when no closed week follows the baseline yet.
+    growth_from: int = 0
 
 
 @dataclass(frozen=True)
@@ -198,8 +201,12 @@ def project_series(
             done[week_id(t.done_at, tz)] += size
     if first is None:
         return ProjectSeries(weeks=[], done=[], added=[])
-    weeks = [w.id for w in weeks_between(first, ctx.now, tz) if w.end <= ctx.now]
-    return ProjectSeries(weeks=weeks, done=[done[w] for w in weeks], added=[added[w] for w in weeks])
+    closed = [w for w in weeks_between(first, ctx.now, tz) if w.end <= ctx.now]
+    weeks = [w.id for w in closed]
+    growth_from = (len(closed) if baseline is None
+                   else next((i for i, w in enumerate(closed) if w.start >= baseline), len(closed)))
+    return ProjectSeries(weeks=weeks, done=[done[w] for w in weeks], added=[added[w] for w in weeks],
+                         growth_from=growth_from)
 
 
 def update_milestone_seen(store: JsonlStore, issues: Iterable[Issue], today: date) -> dict[str, str]:
@@ -254,14 +261,17 @@ def sample_basis(
     pooled_ratio: float | None,
     params: CatalogueParams,
 ) -> tuple[list[float], list[float], Basis]:
-    """Done and added samples for one project, and where each came from (§7.5)."""
+    """Done and added samples for one project, and where each came from (§7.5). Growth is the
+    project's own only with `plan_min_history_weeks` weeks after the baseline, sampled from those
+    weeks alone (Ruling Q15); the done basis counts every week."""
     enough = len(series.weeks) >= params.plan_min_history_weeks
     if enough and any(d > 0 for d in series.done):
         done, done_basis = list(series.done[-params.plan_own_window_weeks:]), "own"
     else:
         done, done_basis = [x * share for x in team_samples], "assumed"
-    if enough:
-        add, growth = list(series.added[-OWN_ADDED_WEEKS:]), "own"
+    post = series.added[series.growth_from:]
+    if len(post) >= params.plan_min_history_weeks:
+        add, growth = list(post[-OWN_ADDED_WEEKS:]), "own"
     elif pooled_ratio is not None:
         add, growth = [d * pooled_ratio for d in done], "borrowed"
     else:

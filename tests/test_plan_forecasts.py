@@ -460,3 +460,44 @@ def test_mvp_basis_none_when_missing_and_points_coverage_note():
     fc = forecast_project(_small(ctx), store, _cfg(tp), tp, [], [])
     assert fc.unit == "points"
     assert "estimate coverage 25%" in fc.notes  # 2 of 8 remaining issues estimated
+
+
+def _flag_kinds_and_thin(ctx, store, fc):
+    from em.model import Project
+    from em.plan.config import PlanFlags
+    from em.plan.track import flags_for, snapshot_of, tracked_series
+
+    series = tracked_series(ctx, {p.id: p for p in store.load(Project)}, "p1", fc.unit)
+    flags = flags_for([snapshot_of(fc, series, "EXA")], series, PlanFlags(), TODAY, [])
+    return [f for f in flags if f.kind == "thin_data"]
+
+
+def test_mvp_rollout_growth_is_borrowed_not_own_zeros():
+    # Ruling Q15: a milestone carved out of an existing backlog this week has no growth history of
+    # its own yet: it borrows the growing project's ratio instead of an "own" run of zeros.
+    from em.plan.history import update_milestone_seen
+
+    proj = _growth_project(milestones=[{"id": "m1", "name": "MVP", "target": TODAY + timedelta(weeks=6)}])
+    for s in [s for s in proj["issues"] if s.get("done_week") is None][:5]:
+        s["milestone"] = "m1"
+    ctx, store = plan_ctx([proj], NOW)
+    ctx = _small(ctx)
+    update_milestone_seen(store, ctx.issues, TODAY)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [])
+    assert fc.basis.growth == "own"
+    assert fc.mvp.basis.growth == "borrowed"
+    assert any(a > 0 for a in fc.mvp.add_samples)
+    assert _flag_kinds_and_thin(ctx, store, fc) == []
+
+    # Too young for a ratio of its own and no completed projects: unknown, so thin data.
+    young = {"id": "p1", "name": "Alpha",
+             "milestones": [{"id": "m1", "name": "MVP", "target": TODAY + timedelta(weeks=6)}],
+             "issues": [{"id": f"y{n}", "created_week": -2, "milestone": "m1", "sort": float(n)} for n in range(4)]}
+    ctx, store = plan_ctx([young], NOW)
+    ctx = _small(ctx)
+    update_milestone_seen(store, ctx.issues, TODAY)
+    fc = forecast_project(ctx, store, _cfg(tp), tp, [], [])
+    assert fc.mvp.basis.growth == "unknown"
+    thin = _flag_kinds_and_thin(ctx, store, fc)
+    assert thin and "MVP scope growth unknown" in thin[0].text
