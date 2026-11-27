@@ -1,0 +1,83 @@
+# Team-health dashboard: areas, metric roles and thresholds. Nothing personal; safe in the code repo.
+# Roles: signal = XmR colour, band = DORA band (signal fallback), threshold = absolute limits,
+# health_check = the team's own rating (not a measured score).
+areas:
+  - id: delivery
+    name: Delivery
+    order: 1
+    weight: 1.0
+    metrics:
+      - {id: flow.cycle_time, direction: lower_better, role: signal}
+      - {id: flow.throughput, direction: higher_better, role: signal}
+      - {id: flow.lead_time, direction: lower_better, role: signal}
+  - id: reliability
+    name: Reliability
+    order: 2
+    weight: 1.0
+    metrics:
+      - {id: dora.change_failure_rate, direction: lower_better, role: band}
+      - {id: dora.recovery_time, direction: lower_better, role: band}
+      - {id: dora.rework_rate, direction: lower_better, role: signal}
+      - {id: dora.deploy_frequency, direction: higher_better, role: band}
+  - id: planning
+    name: Planning
+    order: 3
+    weight: 1.0
+    metrics:
+      - {id: commitment.say_do, direction: higher_better, role: signal}
+      - {id: velocity.cv, direction: lower_better, role: signal}
+      - {id: forecast.backtest_calibration, direction: higher_better, role: signal}
+  - id: follow_through
+    name: Follow-through
+    order: 4
+    weight: 1.0
+    metrics:
+      - {id: followthrough.overdue_items, direction: lower_better, role: threshold, red_above: 5, yellow_above: 0}
+      - {id: followthrough.stale_retro_tickets, direction: lower_better, role: threshold, red_above: 5, yellow_above: 0}
+  - id: wellbeing
+    name: Wellbeing
+    order: 5
+    weight: 1.0
+    metrics:
+      - {id: wellbeing.after_hours_share, direction: lower_better, role: signal}
+      - {id: health_check.fun, direction: higher_better, role: health_check}
+      - {id: health_check.sustainable_pace, direction: higher_better, role: health_check}
+  - id: developer_experience
+    name: Developer experience
+    order: 6
+    weight: 1.0
+    metrics:
+      - {id: pr.time_to_first_review, direction: lower_better, role: signal}
+      - {id: pr.time_to_merge, direction: lower_better, role: signal}
+      - {id: health_check.easy_to_release, direction: higher_better, role: health_check}
+      - {id: health_check.health_of_codebase, direction: higher_better, role: health_check}
+      - {id: health_check.suitable_process, direction: higher_better, role: health_check}
+  - id: culture
+    name: Culture
+    order: 7
+    weight: 1.0
+    metrics:
+      - {id: health_check.teamwork, direction: higher_better, role: health_check}
+      - {id: health_check.support, direction: higher_better, role: health_check}
+      - {id: health_check.mission, direction: higher_better, role: health_check}
+      - {id: health_check.pawns_or_players, direction: higher_better, role: health_check}
+
+health_check_topics:
+  - Easy to release
+  - Health of codebase
+  - Suitable process
+  - Fun
+  - Sustainable pace
+  - Teamwork
+  - Support
+  - Mission
+  - Pawns or players
+health_check_max_age_days: 45
+
+# Scheduled `em run` slots (weekdays, team timezone), used for the stale banner.
+slots: ["08:07", "10:07", "12:07", "14:07", "16:07", "18:07"]
+stale_missed_slots: 2
+
+after_hours:
+  start: "08:00"
+  end: "19:00"

@@ -1,0 +1,339 @@
+import json
+import re
+import shutil
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from em.cli import app
+from em.compute import write_snapshots
+from em.config import load_catalogue, save_team
+from em.health.config import Area, HealthConfig, MetricRef
+from em.health.page import build_model, render_html, render_json, sparkline
+from em.runlog import RunRecord, append_run
+from em.sources import SyncResult
+from em.store.jsonl import JsonlStore
+from fixtures.synth import synth_config, synth_store
+from test_health_colour import hc_row, row
+
+ROOT = Path(__file__).resolve().parent.parent
+EXPECTED = ROOT / "tests" / "fixtures" / "health" / "expected.html"
+FIXED_NOW = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
+TEAM = "EXA"
+runner = CliRunner()
+
+
+def ref(mid, role="signal", direction="lower_better", **kw):
+    return MetricRef(id=mid, direction=direction, role=role, **kw)
+
+
+def cfg():
+    return HealthConfig(areas=[
+        Area(id="delivery", name="Delivery", order=1, metrics=[ref("flow.cycle_time")]),
+        Area(id="reliability", name="Reliability", order=2,
+             metrics=[ref("dora.deploy_frequency", "band", "higher_better")]),
+        Area(id="planning", name="Planning", order=3,
+             metrics=[ref("commitment.say_do", direction="higher_better"), ref("velocity.cv")]),
+        Area(id="follow_through", name="Follow-through", order=4,
+             metrics=[ref("followthrough.overdue_items", "threshold", red_above=5, yellow_above=0)]),
+        Area(id="wellbeing", name="Wellbeing", order=5,
+             metrics=[ref("health_check.fun", "health_check", "higher_better")]),
+        Area(id="culture", name="Culture", order=6,
+             metrics=[ref("health_check.teamwork", "health_check", "higher_better")]),
+    ], health_check_topics=["Fun", "Teamwork"])
+
+
+def cat():
+    return load_catalogue(ROOT / "config" / "metrics.yaml")
+
+
+def team(**kw):
+    return synth_config().model_copy(update=kw)
+
+
+def synth_dashboard_store(root: Path) -> JsonlStore:
+    store = JsonlStore(root)
+    rows = []
+    for i in range(36, 48):  # W36..W47 closed weeks
+        p = f"W{i}"
+        bad = i == 47
+        rows.append(row(p, 10.0 if bad else 5.0 + (i % 3), metric="flow.cycle_time", team=TEAM,
+                        centre=5.0, upper=8.0, lower=2.0, signals=["beyond_limit"] if bad else []))
+        rows.append(row(p, 0.8 + (i % 2) / 10, metric="commitment.say_do", team=TEAM, centre=0.8,
+                        upper=1.0, lower=0.6))
+    rows.append(row("W48", 99.0, metric="flow.cycle_time", team=TEAM, centre=5.0, upper=8.0, lower=2.0,
+                    signals=["beyond_limit"], open_period=True))  # open period: must be ignored
+    rows.append(row("W47", 3.0, metric="dora.deploy_frequency", team=TEAM, band="medium"))
+    rows.append(row("W47", None, metric="velocity.cv", team=TEAM, status="insufficient_data", n=2))
+    rows.append(row("W47", 3.0, metric="followthrough.overdue_items", team=TEAM, n=3))  # Q5: no open_period
+    rows.append(hc_row(2, "flat", "2026-11-20").model_copy(update={"team": TEAM}))
+    write_snapshots(store, rows)
+    t = datetime(2026, 11, 25, 7, 10, tzinfo=UTC)
+    append_run(store, RunRecord("r0", t, t, "ok", {"linear": SyncResult("linear", True),
+                                                  "github": SyncResult("github", True)}, 0, []))
+    return store
+
+
+def model(tmp_path, team_name=None):
+    t = team() if team_name is None else team(name=team_name)
+    return build_model(synth_dashboard_store(Path(tmp_path)), t, cfg(), cat(), FIXED_NOW, [])
+
+
+def test_snapshot_byte_identical(tmp_path):
+    html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, []))
+    assert html == EXPECTED.read_text(encoding="utf-8")
+
+
+def test_self_contained_no_external(tmp_path):
+    html = render_html(model(tmp_path))
+    assert "<script src" not in html and "http://" not in html and "https://" not in html
+    assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
+    assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
+    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details>" in html
+
+
+def test_escaping(tmp_path):
+    html = render_html(model(tmp_path, team_name="<script>x</script>"))
+    assert "&lt;script&gt;" in html and html.count("<script>") == 1  # only the page's own inline script
+
+
+def test_ribbon_badges_match_ranking(tmp_path):
+    m = model(tmp_path)
+    assert [(i, a.area_id) for i, a, _ in m.address_first][0] == (1, "delivery")
+    html = render_html(m)
+    for i, a, _ in m.address_first:
+        badge = "①②③"[i - 1]
+        assert re.search(rf"</span> {re.escape(a.name)} {badge}</summary>", html)  # on the tile
+        assert re.search(rf"<li>{badge} {re.escape(a.name)} ", html)  # in the ribbon
+
+
+def test_open_period_ignored_and_colours(tmp_path):
+    m = model(tmp_path)
+    colours = {a.area_id: a.colour for a in m.areas}
+    assert colours == {"delivery": "red", "reliability": "yellow", "planning": "green",
+                       "follow_through": "yellow", "wellbeing": "green", "culture": "grey"}
+    assert m.overall == ("red", 1, 2)
+    assert "99" not in render_html(m).split("</style>")[1]  # open-period value never shown
+
+
+def test_health_check_note_and_no_person_names(tmp_path):
+    html = render_html(model(tmp_path))
+    assert "team&#x27;s own rating, not a measured score" in html  # html-escaped apostrophe
+    for p in synth_config().people:
+        assert p.name not in html and p.email not in html
+        assert not re.search(rf"\b{p.name.split()[0]}\b", html.split("</style>")[1])
+
+
+def test_stale_banner(tmp_path):
+    m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    html = render_html(m)
+    assert "Data may be out of date: No successful run yet" in html
+    assert "Data as of: no successful sync yet" in html
+
+
+def test_client_side_stale_banner_hidden_until_stale_after(tmp_path):
+    # Ruling Q7: built Wed 11:00 Berlin; the 2nd slot after it is 14:07 Berlin (13:07 UTC).
+    m = model(tmp_path)
+    assert not m.stale.stale and m.stale_after == datetime(2026, 11, 25, 13, 7, tzinfo=UTC)
+    html = render_html(m)
+    assert ('<p class="banner" id="stale-check" role="alert" hidden '
+            'data-stale-after="2026-11-25T14:07:00+01:00" data-built="2026-11-25 11:00 CET"></p>') in html
+    script = html[html.index("<script>"):html.index("</script>")]
+    assert "Data may be out of date: the page has not refreshed since " in script
+    assert "Date.now()" in script and "staleAfter" in script and "hidden" in script
+    later = render_html(replace(m, built_at=datetime(2026, 11, 26, 9, 0, tzinfo=UTC),
+                                stale_after=datetime(2026, 11, 26, 13, 7, tzinfo=UTC)))
+    assert later[later.index("<script>"):later.index("</script>")] == script  # constant script text
+    assert json.loads(render_json(m))["stale_after"] == "2026-11-25T14:07:00+01:00"
+
+
+def test_server_stale_page_has_no_client_banner(tmp_path):
+    m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    html = render_html(m)
+    assert 'id="stale-check"' not in html and "<script>" in html
+
+
+def test_sparkline_breaks_on_none():
+    assert sparkline([1.0, 2.0, None, 3.0, 4.0]).count("<polyline") == 2
+    assert "<circle" in sparkline([None, 1.0, None])
+
+
+def test_json_sorted_and_stable(tmp_path):
+    a, b = render_json(model(tmp_path / "a")), render_json(model(tmp_path / "b"))
+    assert a == b
+    obj = json.loads(a)
+    assert list(obj) == sorted(obj) and obj["overall"]["colour"] == "red"
+
+
+def test_built_only_difference(tmp_path):
+    m = model(tmp_path)
+    later = render_html(replace(m, built_at=datetime(2026, 11, 26, 9, 0, tzinfo=UTC)))
+    base = render_html(m)
+
+    def strip(s):
+        return re.sub(r'Built [^<]*|data-stale-after="[^"]*"|data-built="[^"]*"', "", s)
+
+    assert strip(base) == strip(later) and base != later
+
+
+def _cli_setup(tmp_path):
+    config = tmp_path / "config"
+    shutil.copytree(ROOT / "config", config)
+    (config / "teams" / "example.yaml").unlink()
+    save_team(synth_config(), config / "teams" / "exa.yaml")
+    data = tmp_path / "data"
+    synth_store(data)
+    return config, data
+
+
+def test_cli_build_writes_file(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    out = tmp_path / "site" / "health.html"
+    r = runner.invoke(app, ["dashboard", "build", "--out", str(out), "--config", str(config),
+                            "--data", str(data), "--now", "2026-11-25T10:00:00Z"])
+    assert r.exit_code == 0, r.output
+    assert out.read_text(encoding="utf-8").startswith("<!doctype html>")
+
+
+def test_cli_build_json_writes_no_file(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    out = tmp_path / "health.html"
+    r = runner.invoke(app, ["dashboard", "build", "--json", "--out", str(out), "--config", str(config),
+                            "--data", str(data), "--now", "2026-11-25T10:00:00Z"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["team"] == "Example Synthetic Team" and not out.exists()
+
+
+# ------------------------------------------------- recency across metric kinds (Ruling Q8)
+
+W47_MONDAY = datetime(2026, 11, 23, tzinfo=UTC)  # row() puts W47 here; W48 is the open week
+
+
+def cycle_row(n, start, value, **kw):
+    return row("W1", value, **kw).model_copy(update={"period_kind": "cycle", "period": f"cycle-{n}",
+                                                      "period_start": start})
+
+
+def old_yellow(metric="flow.cycle_time"):
+    """Yellow (run of 8 on the wrong side) since W40: not recent."""
+    return [row(f"W{i}", 6.0, metric=metric, team=TEAM, centre=5.0, upper=8.0, signals=["run_of_8"])
+            for i in range(40, 48)]
+
+
+def new_yellow_week(metric="commitment.say_do"):
+    """Green in W46, yellow (near the lower limit) in W47: recent."""
+    return [row("W46", 0.9, metric=metric, team=TEAM, centre=0.8, lower=0.6),
+            row("W47", 0.65, metric=metric, team=TEAM, centre=0.8, lower=0.6, signals=["3_of_4_near_limit"])]
+
+
+def ranking(tmp_path, areas, rows, topics=("Fun",)):
+    store = JsonlStore(tmp_path)
+    write_snapshots(store, [r.model_copy(update={"team": TEAM}) for r in rows])
+    c = HealthConfig(areas=[Area(id=a, name=a, order=i, metrics=ms) for i, (a, ms) in enumerate(areas, 1)],
+                     health_check_topics=list(topics))
+    m = build_model(store, team(), c, cat(), FIXED_NOW, [])
+    return [(a.area_id, mc.metric_id) for _, a, mc in m.address_first]
+
+
+def test_recency_cycle_metric_new_in_latest_cycle(tmp_path):
+    # Failure 1: cycle-N ids never equal a week id, so a new cycle problem was never recent.
+    rows = old_yellow() + [
+        cycle_row(8, datetime(2026, 11, 3, tzinfo=UTC), 0.2, metric="velocity.cv", centre=0.3, upper=0.5),
+        cycle_row(9, datetime(2026, 11, 17, tzinfo=UTC), 0.45, metric="velocity.cv", centre=0.3, upper=0.5,
+                  signals=["3_of_4_near_limit"])]
+    got = ranking(tmp_path, [("old", [ref("flow.cycle_time")]), ("cyc", [ref("velocity.cv")])], rows)
+    assert got == [("cyc", "velocity.cv"), ("old", "flow.cycle_time")]
+
+
+def test_recency_late_starting_cycle_does_not_hijack_weeks(tmp_path):
+    # Failure 2: a closed cycle starting after the W47 Monday used to become latest_period.
+    late = W47_MONDAY.replace(day=24)
+    rows = old_yellow() + new_yellow_week() + [
+        cycle_row(9, late, 0.2, metric="velocity.cv", centre=0.3, upper=0.5)]
+    got = ranking(tmp_path, [("old", [ref("flow.cycle_time")]),
+                             ("new", [ref("commitment.say_do", direction="higher_better")]),
+                             ("cyc", [ref("velocity.cv")])], rows)
+    assert got == [("new", "commitment.say_do"), ("old", "flow.cycle_time")]
+
+
+def ft(metric, period, value):
+    return row(period, value, metric=metric, n=int(value))
+
+
+def ft_ref(metric):
+    return ref(metric, "threshold", red_above=5, yellow_above=0)
+
+
+def test_recency_brand_new_followthrough_problem_ranks_first(tmp_path):
+    # Failure 3: follow-through rows land in the open week, so a new problem was never recent.
+    rows = old_yellow() + [
+        ft("followthrough.stale_retro_tickets", "W46", 2), ft("followthrough.stale_retro_tickets", "W47", 2),
+        ft("followthrough.stale_retro_tickets", "W48", 2),
+        ft("followthrough.overdue_items", "W47", 0), ft("followthrough.overdue_items", "W48", 3)]
+    got = ranking(tmp_path, [("tickets", [ft_ref("followthrough.stale_retro_tickets")]),
+                             ("old", [ref("flow.cycle_time")]),
+                             ("items", [ft_ref("followthrough.overdue_items")])], rows)
+    assert got == [("items", "followthrough.overdue_items"), ("tickets", "followthrough.stale_retro_tickets"),
+                   ("old", "flow.cycle_time")]
+
+
+def test_recency_health_check_red_again_is_not_new(tmp_path):
+    # Failure 4: the October red was classified against today (grey, too old), so November's red
+    # looked new. Each row is classified against its own rated_on.
+    rows = [hc_row(0, "flat", "2026-10-01", period="W40"), hc_row(0, "flat", "2026-11-20", period="W47"),
+            hc_row(2, "flat", "2026-10-01", period="W40", metric="health_check.teamwork"),
+            hc_row(0, "down", "2026-11-20", period="W47", metric="health_check.teamwork")]
+    hc = [("fun", [ref("health_check.fun", "health_check", "higher_better")]),
+          ("teamwork", [ref("health_check.teamwork", "health_check", "higher_better")])]
+    got = ranking(tmp_path, hc, rows, topics=("Fun", "Teamwork"))
+    assert got == [("teamwork", "health_check.teamwork"), ("fun", "health_check.fun")]
+
+
+def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
+    # Failure 5: only the worst (first) metric was checked, so a new yellow behind an old yellow
+    # in the same area was ignored. The entry names the new metric.
+    rows = old_yellow() + old_yellow("dora.lead_time") + new_yellow_week()
+    got = ranking(tmp_path, [("old", [ref("dora.lead_time")]),
+                             ("mixed", [ref("flow.cycle_time"),
+                                        ref("commitment.say_do", direction="higher_better")])], rows)
+    assert got == [("mixed", "commitment.say_do"), ("old", "dora.lead_time")]
+
+
+# ------------------------------------------------------------------- B: polish and Q4 pins
+
+
+def test_fraction_shown_as_percentage(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<span class="id">commitment.say_do</span> <span>90%</span> (W47)' in html
+    assert "fraction" not in html.split("</style>")[1]
+    assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
+
+
+def test_json_address_first_has_n_and_period(tmp_path):
+    first = json.loads(render_json(model(tmp_path)))["address_first"][0]
+    assert first["area_id"] == "delivery" and first["n"] == 20 and first["period"] == "W47"
+
+
+def test_q4_empty_store_is_all_grey(tmp_path):
+    m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    assert {a.colour for a in m.areas} == {"grey"} and m.overall == ("grey", 0, 0)
+    assert m.address_first == []
+    assert "Overall: <span class=\"grey\">" in render_html(m)
+
+
+def _no_team_setup(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    (config / "teams" / "exa.yaml").unlink()
+    return config, data
+
+
+def test_cli_dashboard_commands_say_no_team_configured(tmp_path):
+    config, data = _no_team_setup(tmp_path)
+    base = ["--config", str(config), "--data", str(data)]
+    for cmd in (["dashboard", "build", "--json"],
+                ["dashboard", "followthrough", "--items", "x", "--tickets", "y", "--today", "2026-11-25"],
+                ["dashboard", "health-check", "--file", "x", "--rated-on", "2026-11-20"]):
+        r = runner.invoke(app, [*cmd, *base])
+        assert r.exit_code == 1 and "no team configured" in r.output, (cmd, r.output)

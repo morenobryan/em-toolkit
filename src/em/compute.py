@@ -4,8 +4,9 @@ annotate XmR limits and DORA bands, drop stale rows and upsert metric snapshots.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,9 +18,10 @@ from em.metrics.estimation import compute_estimation
 from em.metrics.flow import compute_flow
 from em.metrics.forecast import compute_forecast_rows
 from em.metrics.pr import compute_pr
-from em.metrics.rows import VOLATILE, ComputeContext, MetricRow
+from em.metrics.rows import DEFAULT_AFTER_HOURS, VOLATILE, ComputeContext, MetricRow
 from em.metrics.timeline import build_timelines
 from em.metrics.velocity import compute_velocity
+from em.metrics.wellbeing import compute_wellbeing
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, State
 from em.periods import Period, cycle_periods, team_periods, week_id, week_period, weeks_between
 from em.stats.bands import Bands, band, load_bands
@@ -84,6 +86,8 @@ def build_context(
     catalogue: Catalogue,
     now: datetime,
     data_as_of: dict[str, datetime],
+    holidays: Iterable[date] = (),
+    after_hours: tuple[time, time] = DEFAULT_AFTER_HOURS,
 ) -> ComputeContext:
     """Load the team's records and bucket them into weeks (team timezone) and cycles.
 
@@ -106,7 +110,8 @@ def build_context(
         timelines=build_timelines(issues, events, team, now=now),
         weeks=[],
         cycle_periods=cycle_periods(cycles) if team.cycles.enabled else [],
-        now=now, data_as_of=dict(data_as_of),
+        now=now, data_as_of=dict(data_as_of), holidays=tuple(holidays),
+        day_start=after_hours[0], day_end=after_hours[1],
     )
     ctx.series_start = series_starts(store, ctx)
     firsts = [week_period(w, team.timezone).start for w in ctx.series_start.values() if w]
@@ -127,7 +132,7 @@ def compute_team(
     """All rows for one team. Stale rows (see `filter_stale`) are dropped before XmR so
     incomplete values never enter a baseline."""
     fns = [compute_flow, compute_estimation, compute_velocity, compute_pr,
-           compute_dora, compute_engineers, compute_forecast_rows]
+           compute_dora, compute_engineers, compute_forecast_rows, compute_wellbeing]
     known = {m.id for m in ctx.catalogue.metrics}
     rows: list[MetricRow] = []
     for fn in fns:
@@ -302,12 +307,14 @@ def compute_all(
     failed_sources: set[str],
     last_success: dict[str, datetime],
     bands_path: Path | None = None,
+    holidays: Iterable[date] = (),
+    after_hours: tuple[time, time] = DEFAULT_AFTER_HOURS,
 ) -> ComputeResult:
     bands = load_bands(bands_path or DEFAULT_BANDS)
     rows: list[MetricRow] = []
     proposals: list[ProcessChange] = []
     for team in teams:
-        ctx = build_context(store, team, catalogue, now, data_as_of)
+        ctx = build_context(store, team, catalogue, now, data_as_of, holidays, after_hours)
         rows += compute_team(ctx, bands, failed_sources, last_success)
         proposals += composition_proposals(team, _team_periods(ctx), catalogue.params.composition_threshold)
     return ComputeResult(rows_changed=write_snapshots(store, rows), proposals=proposals)

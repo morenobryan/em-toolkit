@@ -9,6 +9,7 @@ from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import typer
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from em.ceremonies.capture import CaptureError, validate_capture_detail
@@ -17,15 +18,16 @@ from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
 from em.ceremonies.config import CAPABILITY_KEYS, CeremoniesConfig, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
-from em.compute import ISSUE_AREAS, build_context, compute_all
+from em.compute import ISSUE_AREAS, build_context, compute_all, write_snapshots
 from em.config import (
     SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
 )
 from em.datarepo import DataRepoError, pull, push
+from em.health.config import load_after_hours
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.metrics.person import person_facts
 from em.periods import week_id
-from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run, teams_dir
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
 from em.sources.github import GitHubClient
@@ -106,7 +108,9 @@ def _contexts(config: Path, data: Path, now: datetime, team: str | None):
     _, catalogue, _ = load_config(config, data)
     store = JsonlStore(data)
     freshness = data_as_of(last_success(store))
-    return store, [(t, build_context(store, t, catalogue, now, freshness))
+    holidays = load_holidays(config, data)
+    hours = load_after_hours(config)
+    return store, [(t, build_context(store, t, catalogue, now, freshness, holidays, hours))
                    for _, t in _team_files(config, data, team)]
 
 
@@ -182,7 +186,8 @@ def compute(
     teams, catalogue, bands = load_config(config, data)
     store = JsonlStore(data)
     last = last_success(store)
-    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands)
+    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands,
+                      load_holidays(config, data), after_hours=load_after_hours(config))
     rebuild(store, data / "cache.sqlite")
     out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
 
@@ -758,7 +763,8 @@ def ceremonies_validate_capture(
     try:
         raw = json.loads(Path(file).read_text())
         known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
-        result, questions, low = validate_capture_detail(raw, known, cfg)
+        from em.health.config import load_health_topics
+        result, questions, low = validate_capture_detail(raw, known, cfg, load_health_topics(config))
     except CaptureError as exc:
         _fail(f"capture rejected: {exc}")
     except (ValidationError, ValueError, OSError) as exc:
@@ -865,3 +871,150 @@ def person_facts_cmd(person: Annotated[str, typer.Option("--person", help="Perso
                        f"previous median {f['previous_median']} (n={f['n_previous']})")
 
     _emit(out, json_out, human)
+
+
+# ------------------------------------------------------------------ dashboard
+
+dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
+app.add_typer(dashboard_app, name="dashboard")
+
+
+def _one_team(teams: list[tuple[Path, TeamConfig]]) -> None:
+    """Dashboard commands work on exactly one team."""
+    if not teams:
+        _fail("no team configured: add a team with em-setup first")
+    if len(teams) > 1:
+        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+
+
+@dashboard_app.command("set-url")
+def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Record the published artifact URL (data repo only)."""
+    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
+    try:
+        cfg = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    save_dashboard(cfg.model_copy(update={"artifact_url": url}), writable_dashboard_path(data))
+    typer.echo(f"artifact_url: {url}")
+
+
+@dashboard_app.command("set-republish")
+def dashboard_set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
+                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
+    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
+    if mode not in ("auto", "manual"):
+        _fail("mode must be auto or manual")
+    try:
+        cfg = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    save_dashboard(cfg.model_copy(update={"republish": mode}), writable_dashboard_path(data))
+    typer.echo(f"republish: {mode}")
+
+
+@dashboard_app.command("show-config")
+def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                          json_out: JsonOpt = False) -> None:
+    """Show the health config and the dashboard settings."""
+    from em.health.config import load_dashboard, load_health
+    try:
+        health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
+        dash = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    out = {"health": health.model_dump(mode="json"), "dashboard": dash.model_dump(mode="json")}
+
+    def human(o):
+        typer.echo(f"artifact_url: {o['dashboard']['artifact_url'] or '(not set)'}")
+        typer.echo(f"republish: {o['dashboard']['republish']}")
+        for a in sorted(o["health"]["areas"], key=lambda a: a["order"]):
+            typer.echo(f"{a['order']}. {a['name']} (weight {a['weight']}): {', '.join(m['id'] for m in a['metrics'])}")
+        typer.echo(f"health-check topics: {', '.join(o['health']['health_check_topics'])}")
+
+    _emit(out, json_out, human)
+
+
+@dashboard_app.command("build")
+def dashboard_build(
+    out: Annotated[Optional[Path], typer.Option("--out", help="Write the HTML page here.")] = None,
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    json_out: JsonOpt = False, now: NowOpt = None,
+) -> None:
+    """Build the self-contained team-health page (with --json: print the model, write no file)."""
+    from em.health.config import load_health
+    from em.health.page import build_model, render_html, render_json
+    if out is None and not json_out:
+        _fail("pass --out FILE (or --json)")
+    teams = _team_files(config, data, team)
+    _one_team(teams)
+    try:
+        catalogue = load_catalogue(Path(config) / "metrics.yaml")
+        health = load_health(Path(config) / "health.yaml", catalogue)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    model = build_model(JsonlStore(data), teams[0][1], health, catalogue, _now(now),
+                        load_holidays(config, data))
+    if json_out:
+        typer.echo(render_json(model), nl=False)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_html(model), encoding="utf-8")
+    typer.echo(f"wrote {out}")
+
+
+@dashboard_app.command("followthrough")
+def dashboard_followthrough(
+    items: Annotated[Path, typer.Option("--items", help="JSON array of action items.")],
+    tickets: Annotated[Path, typer.Option("--tickets", help="JSON array of retro tickets.")],
+    today: Annotated[str, typer.Option("--today", help="Local date, YYYY-MM-DD.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    now: NowOpt = None,
+) -> None:
+    """Write the follow-through counts as point-in-time snapshots (idempotent)."""
+    from em.health.followthrough import LinearTicket, followthrough_rows
+    teams = _team_files(config, data, team)
+    _one_team(teams)
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path} (needed for holidays)")
+    try:
+        holidays = load_ceremonies(path).holidays
+        day = date.fromisoformat(today)
+        action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
+        linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())
+    except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
+        _fail(f"invalid input: {exc}")
+    rows = followthrough_rows(action_items, linear, day, teams[0][1], holidays, _now(now))
+    typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")
+
+
+@dashboard_app.command("health-check")
+def dashboard_health_check(
+    file: Annotated[Path, typer.Option("--file", help="CaptureResult JSON from a retro.")],
+    rated_on: Annotated[str, typer.Option("--rated-on", help="Retro date, YYYY-MM-DD.")],
+    team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+    now: NowOpt = None,
+) -> None:
+    """Validate the retro health check against the configured topics, then write its snapshots."""
+    from em.ceremonies.capture import CaptureResult, validate_health_check
+    from em.health.config import load_health
+    from em.health.healthcheck import health_check_rows
+    teams = _team_files(config, data, team)
+    _one_team(teams)
+    path = ceremonies_path(config, data)
+    if not path.exists():
+        _fail(f"no ceremonies config at {path}")
+    try:
+        health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
+        result = CaptureResult.model_validate_json(Path(file).read_text())
+        if not result.health_check:
+            _fail("health check rejected: no health_check entries in the file")
+        validate_health_check(result, load_ceremonies(path).evidence_max_chars, health.health_check_topics)
+        rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, _now(now))
+    except CaptureError as exc:
+        _fail(f"health check rejected: {exc}")
+    except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
+        _fail(f"invalid input: {exc}")
+    typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")

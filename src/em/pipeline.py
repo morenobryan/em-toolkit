@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+from em.ceremonies.config import ceremonies_path, load_ceremonies
 from em.compute import BANDS_FILE, compute_all
 from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
+from em.health.config import load_after_hours
 from em.runlog import RunRecord, append_run, last_success
 from em.sources import SyncResult
 from em.sources.github import GitHubClient, sync_github
@@ -36,6 +38,14 @@ def load_config(config_dir: Path, data_dir: Path | None = None) -> tuple[list[Te
     config_dir = Path(config_dir)
     return (load_teams(teams_dir(config_dir, data_dir)), load_catalogue(config_dir / "metrics.yaml"),
             config_dir / BANDS_FILE)
+
+
+def load_holidays(config_dir: Path, data_dir: Path) -> list[date]:
+    """Holidays from the ceremonies config when it loads (Ruling Q3); otherwise none."""
+    try:
+        return list(load_ceremonies(ceremonies_path(Path(config_dir), Path(data_dir))).holidays)
+    except Exception:  # missing or invalid config: after-hours then counts weekends only
+        return []
 
 
 def data_as_of(last: dict[str, datetime]) -> dict[str, datetime]:
@@ -99,7 +109,8 @@ def run(
     error: Exception | None = None
     if compute:
         try:
-            res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path)
+            res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path,
+                              load_holidays(config_dir, data_dir), after_hours=load_after_hours(config_dir))
             rows_changed, proposals = res.rows_changed, res.proposals
             rebuild(store, Path(data_dir) / "cache.sqlite")
         except Exception as e:  # the sync is already persisted: always log the run, then re-raise

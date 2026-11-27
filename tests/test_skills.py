@@ -9,6 +9,9 @@ from em.ceremonies.config import CAPABILITY_KEYS
 
 ROOT = Path(__file__).resolve().parent.parent
 
+TOPICS = ["Easy to release", "Health of codebase", "Suitable process", "Fun", "Sustainable pace",
+          "Teamwork", "Support", "Mission", "Pawns or players"]
+
 
 @pytest.mark.parametrize("name", ["em-setup", "em-sync", "em-metrics"])
 def test_skill_frontmatter_and_no_agent_specific_tools(name):
@@ -408,3 +411,128 @@ def test_skills_share_vocabulary():
         t = _skill(n)
         assert "Target page id" in t and "Target database id" in t, n
         assert "Question property" not in t and "parent id" not in t, n
+
+
+# ------------------------------------------------------------ Project 3: health dashboard
+
+@pytest.mark.parametrize("name", ["em-health-setup", "em-health"])
+def test_health_skill_rules(name):
+    t = _skill(name)
+    fm = yaml.safe_load(t.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", t)
+    for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", t):
+        assert cmd.startswith("uv run em "), (name, cmd)
+    assert "visible only to Bryan" in t and "never share" in t.lower()
+
+
+def test_health_skill_never_computes():
+    t = _skill("em-health").lower()
+    assert "uv run em dashboard build --json" in t and "never compute" in t and "team's own rating" in t
+    assert "address first" in t and "republish: manual" in t
+
+
+def test_health_setup_flow_and_privacy():
+    t = _skill("em-health-setup")
+    assert "uv run em dashboard build --out" in t and "uv run em dashboard set-url" in t
+    assert "uv run em dashboard set-republish manual" in t and "docs/health-check.md" in t
+    assert "uv run em data push -m" in t and "private" in t and "no runtime capabilities" in t
+    assert "/tmp/" not in t and "Never edit `dashboard.yaml` by hand" in t
+
+
+def test_capture_health_check_rules():
+    t = _skill("em-capture").lower()
+    assert "em dashboard health-check" in t and "never infer a rating" in t
+    assert "uv run em dashboard show-config --json" in t and "--rated-on" in t
+
+
+def test_sync_schedule_builds_and_never_sends():
+    t = (ROOT / "schedules/sync.md").read_text().lower()
+    assert "em dashboard build" in t and "em dashboard followthrough" in t and "never send" in t
+    assert "`republish` is `manual`" in t and "never write to notion or linear" in t and "/tmp/" not in t
+
+
+def test_health_check_doc_lists_all_topics():
+    t = (ROOT / "docs/health-check.md").read_text()
+    assert all(topic in t for topic in TOPICS) and "not a validated" in t.lower()
+
+
+def test_setup_docs_project3_section():
+    t = (ROOT / "docs/setup.md").read_text()
+    assert "Project 3" in t and "em-health-setup" in t and "docs/health-check.md" in t
+
+
+def _resolves(words):
+    from typer.testing import CliRunner
+
+    from em.cli import app
+    r = CliRunner().invoke(app, [*words, "--help"])
+    return r.exit_code == 0 and "Usage" in r.output
+
+
+HEALTH_FILES = ["skills/em-health-setup/SKILL.md", "skills/em-health/SKILL.md", "skills/em-capture/SKILL.md",
+                "schedules/sync.md", "docs/setup.md"]
+
+
+@pytest.mark.parametrize("rel", HEALTH_FILES)
+def test_every_em_command_resolves_to_a_real_command(rel):
+    seen = 0
+    for code in re.findall(r"`(uv run em [^`]*)`", (ROOT / rel).read_text()):
+        words = [w for w in code.split()[3:] if not w.startswith(("-", "<", "["))][:2]
+        if not words:
+            continue
+        seen += 1
+        assert _resolves(words), (rel, code)
+    assert seen
+
+
+def test_sync_schedule_order_and_guards():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em dashboard followthrough", "`uv run em dashboard build --out",
+                                  "republish the temp page", "Always run `uv run em data push")]
+    assert order == sorted(order)
+    assert "non-empty" in t or "missing or empty" in t
+    assert "dashboard not set up; run em-health-setup" in t and "Delete all temp files" in t
+    assert "retros_since_created" in t and "strictly after" in t and "notion.retro_summaries" in t
+    assert "retro.label" in t and "`owner_kind`" in t and "`source_event`" in t
+
+
+def test_setup_order_and_republish_target_and_direct_entry():
+    d = (ROOT / "docs/setup.md").read_text()
+    p3 = d[d.index("## Project 3"):]
+    assert p3.index("Update the sync schedule first") < p3.index("Run `em-health-setup`")
+    s = _skill("em-health-setup")
+    assert s.index("schedules/sync.md") < s.index("run the sync schedule once")
+    h = _skill("em-health")
+    assert "`artifact_url`" in h and "no runtime capabilities" in h and "em-capture" in h
+    assert "Entering a health check directly" in _skill("em-capture")
+
+
+def test_health_check_rows_are_pushed_after_capture():
+    # A1: a recorded health check must reach the data repo, in both capture paths and the schedule.
+    t = _skill("em-capture")
+    for section in (t[t.index("retro health check"):t.index("\n9. ")],
+                    t[t.index("## Entering a health check directly"):t.index("## Rules")]):
+        hc = section.index("uv run em dashboard health-check")
+        push = section.find('uv run em data push -m "capture: health check', hc)
+        assert push > hc, section
+    sched = (ROOT / "schedules/ceremonies-capture.md").read_text()
+    step5 = sched[sched.index("\n5. "):sched.index("\n6. ")]
+    assert "health check was recorded" in step5 and "uv run em data push -m" in step5
+
+
+def test_sync_followthrough_failure_never_blocks_build_or_republish():
+    # A3(a) / Ruling Q9: only a failed or empty build skips the republish.
+    t = (ROOT / "schedules/sync.md").read_text()
+    steps = {n: t[t.index(f"   {n}. "):] for n in range(1, 7)}
+    for n in (1, 2, 3):
+        s = steps[n][:steps[n].index(f"   {n + 1}. ")]
+        assert not re.search(r"skip[^.;]*4\.[45]", s), (n, s)
+        assert "steps 4.4 to 4.6 still run" in s, (n, s)
+    build = steps[4][:steps[4].index("   5. ")]
+    assert "skip 4.5" in build and "missing or empty" in build
+    assert "half-done" not in t
+    assert "Whatever the status, also name every failed or skipped dashboard step" in t
+    d = (ROOT / "docs/setup.md").read_text()
+    p3 = d[d.index("## Project 3"):]
+    assert "still builds and republishes" in p3 and "grey" in p3

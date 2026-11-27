@@ -9,3 +9,6 @@ config/teams/*.yaml
 !config/teams/example.yaml
 # Real ceremonies config holds per-person data; it lives in the data repo.
 config/ceremonies.yaml
+
+# brainstorm mockups and build scratch
+.superpowers/

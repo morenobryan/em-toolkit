@@ -96,3 +96,12 @@ Do this only after the first run above works. Never create the two cloud schedul
    - Capture: prompt is the contents of `schedules/ceremonies-capture.md`; cron `CRON_TZ=<tz> 37 8-18/2 * * 1-5` (08:37 to 18:37 every 2 hours on weekdays). Connectors: only Google Calendar, Notion, Granola and Google Drive. No Slack, Gmail or Linear, so capture cannot send anything.
    Use the team's timezone for `<tz>`, for example `Europe/Berlin`.
 6. **Daily use.** The 07:00 brief sends you one DM. Open Claude and say "approvals" to run `em-approve`; nothing is sent to others until you approve it in that session.
+
+## Project 3: team health dashboard
+
+Do this after the first run works, and after Project 2 if you want follow-through counts (they need the ceremonies config and the Notion Action Items). Without them, or when a follow-through fetch or update fails, the sync skips only the follow-through update and still builds and republishes the page; its summary names the failed steps, and follow-through counts not updated since the week before show grey. Only a failed or empty build skips the republish.
+
+1. **Update the sync schedule first.** Replace its prompt with the current contents of `schedules/sync.md`. It now also reads the open Action Items (Notion) and `retro`-labelled tickets (Linear), read-only, writes the follow-through counts, builds the page and republishes it. Add the Notion and Linear connectors (read-only use) and allow the Artifact publish. It still never sends messages and never writes to Notion or Linear.
+2. **Run `em-health-setup`.** It builds the page, publishes it once as a private artifact (no runtime capabilities, never shared: only Bryan sees it), records the URL with `uv run em dashboard set-url`, pushes it with `uv run em data push -m "dashboard: artifact url"`, and asks you to run the sync schedule once to check that the page refreshes. If the schedule cannot republish, setup records `uv run em dashboard set-republish manual`; then `em-health` rebuilds and republishes the page when you ask.
+3. **Run the health check.** Once a month, in every second retro, the team rates the nine topics as a consensus with a trend arrow, as described in `docs/health-check.md`. `em-capture` records the ratings from the retro notes or board. It is not a validated survey.
+4. **Ask "how is the team doing?"** The `em-health` skill answers from `uv run em dashboard build --json` and never computes or recolours anything.

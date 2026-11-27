@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -52,6 +52,9 @@ class MetricRow(BaseModel):
 
 VOLATILE = ("computed_at", "data_as_of")  # excluded from snapshot change detection
 
+# Working window [start, end) for wellbeing.after_hours_share; health.yaml `after_hours` overrides it.
+DEFAULT_AFTER_HOURS: tuple[time, time] = (time(8, 0), time(19, 0))
+
 
 @dataclass
 class ComputeContext:
@@ -72,6 +75,11 @@ class ComputeContext:
     # Ruling R7: stable per-area series start {area: week_id}; areas absent use all weeks.
     # A None start means the area has no activity yet: no weekly rows.
     series_start: dict[str, str | None] = field(default_factory=dict)
+    # Ceremonies-config holidays (Ruling Q3); empty when no config loads.
+    holidays: tuple[date, ...] = ()
+    # Working window from health.yaml `after_hours` (A4, Ruling Q3 pattern); 08:00-19:00 by default.
+    day_start: time = DEFAULT_AFTER_HOURS[0]
+    day_end: time = DEFAULT_AFTER_HOURS[1]
 
     def area_weeks(self, area: str) -> list[Period]:
         """`weeks` from the area's series start (Ruling R7) onwards."""

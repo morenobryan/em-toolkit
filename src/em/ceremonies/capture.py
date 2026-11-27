@@ -10,6 +10,7 @@ from pydantic import field_validator
 
 from em.ceremonies.items import ActionItem, normalize_id
 from em.config import ConfigModel
+from em.health.config import topic_slug
 
 OwnerKind = Literal["bryan", "report", "manager", "team_member", "other"]
 
@@ -46,6 +47,13 @@ class RetroPart(ConfigModel):
     themes: list[str] = []
 
 
+class HealthCheckEntry(ConfigModel):
+    topic: str
+    rating: Literal["green", "yellow", "red"]
+    trend: Literal["up", "flat", "down"]
+    evidence: str
+
+
 class CaptureResult(ConfigModel):
     event_id: str
     meeting_type: MeetingType
@@ -56,20 +64,48 @@ class CaptureResult(ConfigModel):
     observations: list[str] = []
     growth_mentions: list[str] = []
     retro: RetroPart | None = None
+    health_check: list[HealthCheckEntry] = []
 
 
 def _norm(title: str) -> str:
     return " ".join(title.lower().split())
 
 
-def validate_capture(raw: dict, known_items: list[ActionItem],
-                     cfg: CeremoniesConfig) -> tuple[CaptureResult, list[str]]:
+def validate_health_check(res: CaptureResult, evidence_max: int, health_topics: list[str] | None) -> None:
+    """Check (and clean in place) the health_check entries: retro only, configured topics only,
+    no duplicates, evidence present and at most `evidence_max` characters."""
+    if not res.health_check:
+        return
+    if res.meeting_type != "retro":
+        raise CaptureError(f"health_check is only allowed for retro, not {res.meeting_type}")
+    if not health_topics:
+        raise CaptureError("health_check given but no health topics are configured")
+    canonical = {topic_slug(t): t for t in health_topics}
+    seen: set[str] = set()
+    for e in res.health_check:
+        slug = topic_slug(e.topic)
+        if slug not in canonical:
+            raise CaptureError(f"health_check: unknown topic {e.topic!r}")
+        if slug in seen:
+            raise CaptureError(f"health_check: duplicate topic {canonical[slug]!r}")
+        seen.add(slug)
+        e.topic = canonical[slug]
+        e.evidence = e.evidence.strip()
+        if not e.evidence:
+            raise CaptureError(f"health_check {e.topic} evidence: value is required")
+        if len(e.evidence) > evidence_max:
+            raise CaptureError(f"health_check {e.topic} evidence: {len(e.evidence)} characters, max {evidence_max}")
+
+
+def validate_capture(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig,
+                     health_topics: list[str] | None = None) -> tuple[CaptureResult, list[str]]:
     """Parse and check a capture. Returns the cleaned result plus questions for Bryan."""
-    res, questions, _ = validate_capture_detail(raw, known_items, cfg)
+    res, questions, _ = validate_capture_detail(raw, known_items, cfg, health_topics)
     return res, questions
 
 
-def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig
+def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig,
+                            health_topics: list[str] | None = None
                             ) -> tuple[CaptureResult, list[str], list[NewItem]]:
     """As validate_capture, plus the cleaned low-confidence items, aligned with the questions."""
     res = CaptureResult.model_validate(raw)
@@ -108,6 +144,8 @@ def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: Cerem
         res.retro.went_well = clean_list(res.retro.went_well, "retro.went_well")
         res.retro.didnt = clean_list(res.retro.didnt, "retro.didnt")
         res.retro.themes = clean_list(res.retro.themes, "retro.themes")
+
+    validate_health_check(res, limit, health_topics)
 
     known = {k.id: k for k in known_items}
     for u in res.updates:
