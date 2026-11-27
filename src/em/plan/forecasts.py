@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
+from em.ceremonies.workdays import is_working_day
 from em.metrics.forecast import Unit, _closed_weeks
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import Issue, Project, ProjectMilestone
@@ -63,7 +64,25 @@ NOTE_COVERAGE = "estimate coverage {coverage:.0%}"
 
 
 def weeks_until(today: date, d: date) -> int:
-    return max(0, (d - today).days // 7)
+    """Forecast weeks to `d`, counted from today: ceil(days / 7), so a target 1-6 days out has a
+    (partial) final week (Ruling Q14). 0 for today or a past date."""
+    return max(0, -(-(d - today).days // 7))
+
+
+def final_week_fraction(today: date, target: date, holidays: Iterable[date]) -> float:
+    """The share of the final forecast week before `target` (Ruling Q14): working days in
+    [final week start, target] over working days in the whole final week; 1.0 when that week has
+    no working days. Capped at the whole week, so a target whole weeks out is unchanged."""
+    n = weeks_until(today, target)
+    if n <= 0:
+        return 1.0
+    hol = set(holidays)
+    start = today + timedelta(weeks=n - 1)
+    week = [start + timedelta(days=i) for i in range(7)]
+    total = sum(1 for d in week if is_working_day(d, hol))
+    if total == 0:
+        return 1.0
+    return sum(1 for d in week if d <= target and is_working_day(d, hol)) / total
 
 
 @dataclass
@@ -132,12 +151,15 @@ def _chance(sim, remaining: float, today: date, target: date | None) -> float | 
 
 
 def _ratios(ctx: ComputeContext, today: date, weeks: int, holidays: list[date],
-            time_off: list[TimeOff], extra_out_days: float) -> list[float]:
-    """Capacity ratio of each forecast week; extra days out spread evenly (Ruling Q1)."""
+            time_off: list[TimeOff], extra_out_days: float, final_fraction: float = 1.0) -> list[float]:
+    """Capacity ratio of each forecast week; extra days out spread evenly (Ruling Q1). The final
+    week's ratio is scaled by `final_fraction`, the part of it before the target (Ruling Q14)."""
     if weeks <= 0:
         return []
-    return week_ratios(ctx.team, _future_weeks(today, weeks), _history(ctx), holidays, time_off,
-                       [extra_out_days / weeks] * weeks)
+    out = week_ratios(ctx.team, _future_weeks(today, weeks), _history(ctx), holidays, time_off,
+                      [extra_out_days / weeks] * weeks)
+    out[-1] *= final_fraction
+    return out
 
 
 def _future_weeks(today: date, weeks: int) -> list[tuple[date, date]]:
@@ -234,10 +256,12 @@ def forecast_project(
     target = (target_override or tp.target
               or (milestone.target_date if milestone is not None else None)
               or proj.target_date)
+    holidays = list(holidays)
     weeks_to_target = weeks_until(today, target) if target is not None else None
+    final_fraction = final_week_fraction(today, target, holidays) if target is not None else 1.0
     horizon = params.plan_horizon_weeks
     ratios = _ratios(ctx, today, weeks_to_target if target is not None else horizon,
-                     list(holidays), list(time_off), extra_out_days)
+                     holidays, list(time_off), extra_out_days, final_fraction)
     trials, seed = params.mc_trials, params.seed
 
     sim = simulate_scope(remaining, done_samples, add_samples, ratios, trials, seed, horizon, growth_mult)
@@ -269,7 +293,8 @@ def forecast_project(
         unit=unit, unit_reason=unit_reason, remaining=remaining, added_expected=sim.added_mean,
         basis=basis, finish=finish, chance=chance, mvp=mvp, ranked=ranked, notes=notes, issues=ranked_issues,
         inputs={"remaining": remaining, "done_samples": done_samples, "add_samples": add_samples,
-                "ratios": ratios, "weeks_to_target": weeks_to_target, "sizes": sizes,
+                "ratios": ratios, "weeks_to_target": weeks_to_target, "final_fraction": final_fraction,
+                "sizes": sizes,
                 "mvp_flags": mvp_flags, "seed": seed, "trials": trials, "horizon": horizon})
 
 

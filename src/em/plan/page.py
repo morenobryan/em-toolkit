@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import html
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -67,16 +68,19 @@ class PlanningModel:
 
 
 def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, band_high: float,
-                 band_low: float) -> dict:
+                 band_low: float, holidays: Iterable[date] = ()) -> dict:
     """The forecast's simulation inputs plus what the page needs to redo the target, days-out and
-    growth changes exactly as `forecast_project` does."""
+    growth changes exactly as `forecast_project` does. `holidays` (public dates, within the weeks
+    shown) let the page work out a new target's partial final week (Ruling Q14)."""
     if not fc.inputs:
         return {}
+    end = fc.today + timedelta(weeks=len(week_days))
+    hols = sorted({d.isoformat() for d in holidays if fc.today <= d <= end})
     mvp = None
     if fc.mvp is not None and fc.mvp.found:
         mvp = {"remaining": fc.mvp.remaining, "add_samples": fc.mvp.add_samples}
     return {**fc.inputs, "today": fc.today.isoformat(), "week_days": week_days, "typical": typical,
-            "mvp": mvp, "band_high": band_high, "band_low": band_low}
+            "mvp": mvp, "band_high": band_high, "band_low": band_low, "holidays": hols}
 
 
 def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, team: TeamConfig,
@@ -114,7 +118,8 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
             "status": status(chance, flags),
             "flags": [{"kind": f.kind, "text": f.text} for f in flags],
             "trend": [by_day.get(today - timedelta(days=TREND_DAYS - 1 - i)) for i in range(TREND_DAYS)],
-            "inputs": _page_inputs(fc, week_days, typical, params.plan_band_high, params.plan_band_low),
+            "inputs": _page_inputs(fc, week_days, typical, params.plan_band_high, params.plan_band_low,
+                                   holidays),
         })
 
     return PlanningModel(

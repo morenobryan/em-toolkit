@@ -54,6 +54,11 @@ out.project_ms = Date.now() - t0;
 out.project = {chance: res.chance, mvp: res.mvpChance, ratios: res.ratios, items: res.items,
                finish: res.finish.map(k => k === null ? null : w.addWeeks(p.inputs.today, k))};
 out.sprint = w.sprintWhatIf(cases.sprint.inputs, cases.sprint.out_days);
+out.partial = cases.partial.map(c => {
+  const r = w.projectWhatIf(c.inputs, c.ctl);
+  return {chance: r.chance, mvp: r.mvpChance, ratios: r.ratios, items: r.items,
+          finish: r.finish.map(k => k === null ? null : w.addWeeks(c.inputs.today, k))};
+});
 console.log(JSON.stringify(out));
 """
 
@@ -93,6 +98,15 @@ def _run(cases: dict, tmp_path) -> dict:
     return json.loads(r.stdout)
 
 
+def _check_project(p, want):
+    assert p["ratios"] == want.inputs["ratios"]
+    _close(p["chance"], want.chance)
+    _close(p["mvp"], want.mvp.chance)
+    assert p["finish"] == [d.isoformat() if d else None for d in want.finish]
+    for got, (_, c, _) in zip(p["items"], want.ranked, strict=True):
+        _close(got, c)
+
+
 def _close(a, b):
     assert a is None and b is None or abs(a - b) <= TOL and abs(a - b) <= SPEC_TOL, (a, b)
 
@@ -107,10 +121,22 @@ def test_whatif_js_matches_python(tmp_path):
     target = TODAY + timedelta(weeks=7)
     sprint = plan_sprint(ctx, store, [], [])
 
+    # Partial final weeks (Ruling Q14): targets 1-6 days into a week, one with a holiday in it.
+    holiday = TODAY + timedelta(weeks=2, days=1)
+    hol_days, hol_typical = capacity_weeks(ctx, TODAY, params.plan_horizon_weeks, [holiday], [])
+    hol_base = forecast_project(ctx, store, cfg, tp, [holiday], [])
+    partial = [(TODAY + timedelta(days=3), [], 0.0, 1.0), (TODAY + timedelta(weeks=2, days=2), [holiday], 1.5, 1.0),
+               (TODAY + timedelta(weeks=4, days=4), [], 0.0, 0.0)]
+    partial_cases = [
+        {"inputs": _page_inputs(hol_base if hols else base, hol_days if hols else week_days,
+                                hol_typical if hols else typical, 0.85, 0.40, hols),
+         "ctl": {"target": t.isoformat(), "outDays": out_days, "growth": g}}
+        for t, hols, out_days, g in partial]
+
     out = _run({"scope": SCOPE, "bydate": BYDATE,
                 "project": {"inputs": _page_inputs(base, week_days, typical, 0.85, 0.40),
                             "ctl": {"target": target.isoformat(), "outDays": 3.0, "growth": 0.5}},
-                "sprint": {"inputs": sprint.inputs, "out_days": 2.0}}, tmp_path)
+                "sprint": {"inputs": sprint.inputs, "out_days": 2.0}, "partial": partial_cases}, tmp_path)
 
     assert out["floats"] == [0.6270739405881613, 0.002735721180215478, 0.5274470399599522]
 
@@ -134,13 +160,12 @@ def test_whatif_js_matches_python(tmp_path):
 
     # The page's what-if equals the server forecast run with the same overrides.
     want = forecast_project(ctx, store, cfg, tp, [], [], growth_mult=0.5, extra_out_days=3.0, target_override=target)
-    p = out["project"]
-    assert p["ratios"] == want.inputs["ratios"]
-    _close(p["chance"], want.chance)
-    _close(p["mvp"], want.mvp.chance)
-    assert p["finish"] == [d.isoformat() if d else None for d in want.finish]
-    for got, (_, c, _) in zip(p["items"], want.ranked, strict=True):
-        _close(got, c)
+    _check_project(out["project"], want)
+    for (t, hols, out_days, g), js in zip(partial, out["partial"], strict=True):
+        want = forecast_project(ctx, store, cfg, tp, hols, [], growth_mult=g, extra_out_days=out_days,
+                                target_override=t)
+        assert want.inputs["final_fraction"] < 1.0  # each case really has a partial final week
+        _check_project(js, want)
     assert out["project_ms"] < 5000  # generous; a recompute is far below a second in practice
 
     want_sprint = plan_sprint(ctx, store, [], [], extra_out_days=2.0)

@@ -107,7 +107,7 @@ function band(c, high, low) { return c >= high ? "will" : c >= low ? "coin" : "w
 /* ---- the forecast around the simulation (em.plan.forecasts / em.plan.sprint) ---- */
 
 function dayNum(iso) { var p = iso.split("-"); return Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000; }
-function weeksUntil(today, d) { return Math.max(0, Math.floor((dayNum(d) - dayNum(today)) / 7)); }
+function weeksUntil(today, d) { return Math.max(0, Math.ceil((dayNum(d) - dayNum(today)) / 7)); }
 function addWeeks(iso, w) { return new Date((dayNum(iso) + 7 * w) * 86400000).toISOString().slice(0, 10); }
 
 /* week_ratios: each week's person-days less the days out (spread evenly) over the typical week. */
@@ -117,6 +117,22 @@ function ratiosFor(weekDays, typical, n, outDays) {
   var extra = outDays / n;
   for (var i = 0; i < n; i++) out.push(typical === 0 ? 1.0 : Math.max(0.0, weekDays[i] - extra) / typical);
   return out;
+}
+
+/* final_week_fraction (Ruling Q14): working days in [final week start, target] over those in the
+   whole final week; 1.0 when that week has none. Day 0 (1970-01-01) was a Thursday. */
+function finalFraction(today, target, holidays) {
+  var n = weeksUntil(today, target);
+  if (n <= 0) return 1.0;
+  var off = {}, start = dayNum(today) + 7 * (n - 1), end = dayNum(target), total = 0, upto = 0;
+  (holidays || []).forEach(function (h) { off[dayNum(h)] = true; });
+  for (var i = 0; i < 7; i++) {
+    var d = start + i, wd = (d + 4) % 7;
+    if (wd === 0 || wd === 6 || off[d]) continue;
+    total++;
+    if (d <= end) upto++;
+  }
+  return total === 0 ? 1.0 : upto / total;
 }
 
 function chanceFor(sim, remaining, today, target) {
@@ -130,6 +146,7 @@ function chanceFor(sim, remaining, today, target) {
 function projectWhatIf(inp, ctl) {
   var n = ctl.target ? weeksUntil(inp.today, ctl.target) : inp.horizon;
   var ratios = ratiosFor(inp.week_days, inp.typical, n, ctl.outDays);
+  if (ctl.target && n > 0) ratios[n - 1] *= finalFraction(inp.today, ctl.target, inp.holidays);
   var scope = simulateScope(inp.remaining, inp.done_samples, inp.add_samples, ratios, inp.trials, inp.seed,
                             inp.horizon, ctl.growth);
   var res = { ratios: ratios, scope: scope, chance: chanceFor(scope, inp.remaining, inp.today, ctl.target),
@@ -337,5 +354,6 @@ if (typeof module !== "undefined") module.exports = {
   mulberry32: mulberry32, simulateScope: simulateScope, simulateByDate: simulateByDate,
   chanceWithin: chanceWithin, finishPercentiles: finishPercentiles, itemChances: itemChances,
   cutChance: cutChance, amountPercentiles: amountPercentiles, band: band, weeksUntil: weeksUntil,
+  finalFraction: finalFraction,
   addWeeks: addWeeks, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
 };

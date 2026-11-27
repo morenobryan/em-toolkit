@@ -11,7 +11,8 @@ from em.cli import app
 from em.config import save_team
 from em.model import Issue
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
-from em.plan.forecasts import backtest_rows, forecast_project, weeks_until
+from em.plan.forecasts import backtest_rows, final_week_fraction, forecast_project, weeks_until
+from em.plan.sim import chance_within, simulate_scope
 from em.plan.history import Basis
 from em.store.jsonl import JsonlStore
 from fixtures.planfix import plan_ctx
@@ -56,8 +57,60 @@ def _cfg(*tps):
 
 
 def test_weeks_until():
-    assert weeks_until(TODAY, TODAY + timedelta(days=20)) == 2
+    # Ruling Q14: the horizon to a target is ceil(days / 7); 0 days is 0 weeks.
+    assert weeks_until(TODAY, TODAY + timedelta(days=20)) == 3
+    assert weeks_until(TODAY, TODAY + timedelta(days=14)) == 2
+    assert weeks_until(TODAY, TODAY + timedelta(days=1)) == 1
+    assert weeks_until(TODAY, TODAY) == 0
     assert weeks_until(TODAY, TODAY - timedelta(days=3)) == 0
+
+
+def test_final_week_fraction():
+    # TODAY is a Tuesday. Working days in [final week start, target] over those in the full week.
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=1), []) == 2 / 5  # Tue, Wed
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=4), []) == 4 / 5  # Saturday target
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=6), []) == 1.0  # Monday: the whole week
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=7), []) == 1.0  # a whole week: unchanged
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=8), []) == 2 / 5  # second week, Tue-Wed
+    assert final_week_fraction(TODAY, TODAY + timedelta(days=1), [TODAY]) == 1 / 4  # a holiday today
+    assert final_week_fraction(TODAY, TODAY, []) == 1.0  # no final week
+
+
+def _steady_project(done_counts, remaining=1):
+    """Closed weeks finishing `done_counts[i]` issues each (oldest first), `remaining` open, no growth."""
+    n = len(done_counts)
+    specs = []
+    for w, k in zip(range(-n, 0), done_counts):
+        specs += [{"id": f"d{w}-{j}", "created_week": -n - 1, "done_week": w} for j in range(k)]
+    specs += [{"id": f"o{j}", "created_week": -n - 1, "sort": float(j)} for j in range(remaining)]
+    return {"id": "p1", "name": "Alpha", "status": "started", "issues": specs}
+
+
+def test_target_in_the_last_days_is_not_zero():
+    # Ruling Q14: 1 item left at about 4 a week; a target 1-6 days out has a chance above 0 that
+    # rises with the days (it used to be 0 for every target under 7 days away).
+    ctx, store = plan_ctx([_steady_project([2, 6, 3, 5, 2, 6, 3, 5, 4, 4, 4, 4])], NOW)
+    ctx = _small(ctx, trials=400)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope")
+    chances = [forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(days=d)).chance
+               for d in range(1, 7)]
+    assert all(c > 0 for c in chances), chances
+    assert chances == sorted(chances) and chances[-1] > chances[0], chances
+    one = forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(days=1))
+    assert one.inputs["weeks_to_target"] == 1 and one.inputs["ratios"] == [2 / 5]
+    assert one.ranked and one.ranked[0][1] > 0  # the by-date bands use the same partial week
+
+
+def test_target_whole_weeks_out_is_unchanged():
+    ctx, store = plan_ctx([_steady_project([2, 6, 3, 5, 2, 6, 3, 5, 4, 4, 4, 4], remaining=6)], NOW)
+    ctx = _small(ctx, trials=400)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_scope")
+    for weeks in (1, 2):
+        fc = forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(weeks=weeks))
+        assert fc.inputs["weeks_to_target"] == weeks and fc.inputs["ratios"] == [1.0] * weeks
+        sim = simulate_scope(fc.remaining, fc.inputs["done_samples"], fc.inputs["add_samples"], [1.0] * weeks,
+                             400, fc.inputs["seed"], fc.inputs["horizon"])
+        assert fc.chance == chance_within(sim, weeks)
 
 
 def test_fixed_scope_growth_vs_no_growth():
@@ -78,7 +131,7 @@ def test_fixed_scope_growth_vs_no_growth():
     fc = forecast_project(ctx, store, _cfg(tp), tp, [], [], target_override=TODAY + timedelta(weeks=9))
     assert fc.chance == 0.0
     assert set(fc.inputs) == {"remaining", "done_samples", "add_samples", "ratios", "weeks_to_target",
-                              "sizes", "mvp_flags", "seed", "trials", "horizon"}
+                              "final_fraction", "sizes", "mvp_flags", "seed", "trials", "horizon"}
     assert fc.inputs["weeks_to_target"] == 9 and len(fc.inputs["ratios"]) == 9
 
 
