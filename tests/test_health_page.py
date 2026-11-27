@@ -183,22 +183,96 @@ def test_cli_build_json_writes_no_file(tmp_path):
     assert json.loads(r.output)["team"] == "Example Synthetic Team" and not out.exists()
 
 
-def test_followthrough_row_in_later_week_does_not_move_latest_period(tmp_path):
-    # Q6: follow-through lands in the current (open) week; it must not become latest_period, or
-    # recency ranking (first seen in the latest closed period) silently stops matching anything.
-    store = synth_dashboard_store(tmp_path)
-    # Reliability has been yellow since W46, follow-through only since W47 (the latest closed week).
-    write_snapshots(store, [row("W46", 3.0, metric="dora.deploy_frequency", team=TEAM, band="medium")])
+# ------------------------------------------------- recency across metric kinds (Ruling Q8)
 
-    def ranking():
-        m = build_model(store, team(), cfg(), cat(), FIXED_NOW, [])
-        return [(i, a.area_id, m.metric_id) for i, a, m in m.address_first]
+W47_MONDAY = datetime(2026, 11, 23, tzinfo=UTC)  # row() puts W47 here; W48 is the open week
 
-    before = ranking()
-    assert [a for _, a, _ in before] == ["delivery", "follow_through", "reliability"]
-    write_snapshots(store, [row("W48", 4.0, metric="followthrough.overdue_items", team=TEAM, n=4),
-                            hc_row(2, "flat", "2026-11-24", period="W48", metric="health_check.fun")
-                            .model_copy(update={"team": TEAM})])
-    assert [(i, a, m) for i, a, m in ranking()] == [(i, a, m) for i, a, m in before]
-    assert ranking()[1][2] == "followthrough.overdue_items"
 
+def cycle_row(n, start, value, **kw):
+    return row("W1", value, **kw).model_copy(update={"period_kind": "cycle", "period": f"cycle-{n}",
+                                                      "period_start": start})
+
+
+def old_yellow(metric="flow.cycle_time"):
+    """Yellow (run of 8 on the wrong side) since W40: not recent."""
+    return [row(f"W{i}", 6.0, metric=metric, team=TEAM, centre=5.0, upper=8.0, signals=["run_of_8"])
+            for i in range(40, 48)]
+
+
+def new_yellow_week(metric="commitment.say_do"):
+    """Green in W46, yellow (near the lower limit) in W47: recent."""
+    return [row("W46", 0.9, metric=metric, team=TEAM, centre=0.8, lower=0.6),
+            row("W47", 0.65, metric=metric, team=TEAM, centre=0.8, lower=0.6, signals=["3_of_4_near_limit"])]
+
+
+def ranking(tmp_path, areas, rows, topics=("Fun",)):
+    store = JsonlStore(tmp_path)
+    write_snapshots(store, [r.model_copy(update={"team": TEAM}) for r in rows])
+    c = HealthConfig(areas=[Area(id=a, name=a, order=i, metrics=ms) for i, (a, ms) in enumerate(areas, 1)],
+                     health_check_topics=list(topics))
+    m = build_model(store, team(), c, cat(), FIXED_NOW, [])
+    return [(a.area_id, mc.metric_id) for _, a, mc in m.address_first]
+
+
+def test_recency_cycle_metric_new_in_latest_cycle(tmp_path):
+    # Failure 1: cycle-N ids never equal a week id, so a new cycle problem was never recent.
+    rows = old_yellow() + [
+        cycle_row(8, datetime(2026, 11, 3, tzinfo=UTC), 0.2, metric="velocity.cv", centre=0.3, upper=0.5),
+        cycle_row(9, datetime(2026, 11, 17, tzinfo=UTC), 0.45, metric="velocity.cv", centre=0.3, upper=0.5,
+                  signals=["3_of_4_near_limit"])]
+    got = ranking(tmp_path, [("old", [ref("flow.cycle_time")]), ("cyc", [ref("velocity.cv")])], rows)
+    assert got == [("cyc", "velocity.cv"), ("old", "flow.cycle_time")]
+
+
+def test_recency_late_starting_cycle_does_not_hijack_weeks(tmp_path):
+    # Failure 2: a closed cycle starting after the W47 Monday used to become latest_period.
+    late = W47_MONDAY.replace(day=24)
+    rows = old_yellow() + new_yellow_week() + [
+        cycle_row(9, late, 0.2, metric="velocity.cv", centre=0.3, upper=0.5)]
+    got = ranking(tmp_path, [("old", [ref("flow.cycle_time")]),
+                             ("new", [ref("commitment.say_do", direction="higher_better")]),
+                             ("cyc", [ref("velocity.cv")])], rows)
+    assert got == [("new", "commitment.say_do"), ("old", "flow.cycle_time")]
+
+
+def ft(metric, period, value):
+    return row(period, value, metric=metric, n=int(value))
+
+
+def ft_ref(metric):
+    return ref(metric, "threshold", red_above=5, yellow_above=0)
+
+
+def test_recency_brand_new_followthrough_problem_ranks_first(tmp_path):
+    # Failure 3: follow-through rows land in the open week, so a new problem was never recent.
+    rows = old_yellow() + [
+        ft("followthrough.stale_retro_tickets", "W46", 2), ft("followthrough.stale_retro_tickets", "W47", 2),
+        ft("followthrough.stale_retro_tickets", "W48", 2),
+        ft("followthrough.overdue_items", "W47", 0), ft("followthrough.overdue_items", "W48", 3)]
+    got = ranking(tmp_path, [("tickets", [ft_ref("followthrough.stale_retro_tickets")]),
+                             ("old", [ref("flow.cycle_time")]),
+                             ("items", [ft_ref("followthrough.overdue_items")])], rows)
+    assert got == [("items", "followthrough.overdue_items"), ("tickets", "followthrough.stale_retro_tickets"),
+                   ("old", "flow.cycle_time")]
+
+
+def test_recency_health_check_red_again_is_not_new(tmp_path):
+    # Failure 4: the October red was classified against today (grey, too old), so November's red
+    # looked new. Each row is classified against its own rated_on.
+    rows = [hc_row(0, "flat", "2026-10-01", period="W40"), hc_row(0, "flat", "2026-11-20", period="W47"),
+            hc_row(2, "flat", "2026-10-01", period="W40", metric="health_check.teamwork"),
+            hc_row(0, "down", "2026-11-20", period="W47", metric="health_check.teamwork")]
+    hc = [("fun", [ref("health_check.fun", "health_check", "higher_better")]),
+          ("teamwork", [ref("health_check.teamwork", "health_check", "higher_better")])]
+    got = ranking(tmp_path, hc, rows, topics=("Fun", "Teamwork"))
+    assert got == [("teamwork", "health_check.teamwork"), ("fun", "health_check.fun")]
+
+
+def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
+    # Failure 5: only the worst (first) metric was checked, so a new yellow behind an old yellow
+    # in the same area was ignored. The entry names the new metric.
+    rows = old_yellow() + old_yellow("dora.lead_time") + new_yellow_week()
+    got = ranking(tmp_path, [("old", [ref("dora.lead_time")]),
+                             ("mixed", [ref("flow.cycle_time"),
+                                        ref("commitment.say_do", direction="higher_better")])], rows)
+    assert got == [("mixed", "commitment.say_do"), ("old", "dora.lead_time")]

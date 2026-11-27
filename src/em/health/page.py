@@ -33,7 +33,6 @@ LABELS: dict[str, str] = {"red": "Red", "yellow": "Yellow", "green": "Green", "g
 BADGES = {1: "①", 2: "②", 3: "③"}
 HEALTH_CHECK_NOTE = "team's own rating, not a measured score"
 HEALTH_CHECK_PREFIX = "health_check."
-POINT_IN_TIME_PREFIXES = ("followthrough.", HEALTH_CHECK_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -54,18 +53,10 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
     refs = [m for a in cfg.areas for m in a.metrics]
     rows = latest_rows(store, team.key, [m.id for m in refs])
     today = now.astimezone(ZoneInfo(team.timezone)).date()
-    latest: tuple[datetime, str] | None = None
     areas: list[AreaColour] = []
     for area in sorted(cfg.areas, key=lambda a: a.order):
-        colours = []
-        for ref in area.metrics:
-            mrows = rows.get(ref.id, [])
-            colours.append(metric_colour(ref, mrows, today, cfg, units.get(ref.id, "")))
-            closed = [r for r in mrows if not r.extras.get("open_period")]
-            if ref.id.startswith(POINT_IN_TIME_PREFIXES):
-                continue  # Q6: point-in-time rows land in the open week; they never set latest_period
-            if closed and (latest is None or closed[-1].period_start > latest[0]):
-                latest = (closed[-1].period_start, closed[-1].period)
+        colours = [metric_colour(ref, rows.get(ref.id, []), today, cfg, units.get(ref.id, ""))
+                   for ref in area.metrics]
         areas.append(area_colour(area, colours))
     runs = read_runs(store)
     succ = last_success(store)
@@ -74,7 +65,7 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
         team=team.name, built_at=now, data_as_of=data_as_of,
         stale=staleness(runs, now, team.timezone, cfg, holidays),
         overall=overall(areas),
-        address_first=address_first(areas, cfg, latest[1] if latest else ""),
+        address_first=address_first(areas, cfg),
         areas=areas, timezone=team.timezone)
 
 

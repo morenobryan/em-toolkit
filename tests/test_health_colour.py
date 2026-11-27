@@ -212,6 +212,14 @@ def test_first_seen_is_start_of_current_colour_run():
     assert green.first_seen is None
 
 
+def test_health_check_walk_back_uses_each_rows_own_rated_on():
+    # A2 failure 4: the October red is not "old" relative to its own retro, so the run started there.
+    rows = [hc_row(2, "flat", "2026-09-01", period="W36"), hc_row(0, "flat", "2026-10-01", period="W40"),
+            hc_row(0, "flat", "2026-11-20", period="W47")]
+    mc = metric_colour(ref_hc("health_check.fun"), rows, TODAY, cfg(), "")
+    assert (mc.colour, mc.period, mc.first_seen) == ("red", "W47", "W40")
+
+
 def test_sparkline_last_12_closed_values():
     rows = [row(f"W{i}", float(i), centre=20) for i in range(1, 16)]
     rows[13] = row("W14", None)
@@ -223,9 +231,9 @@ def test_sparkline_last_12_closed_values():
 # ---------------------------------------------------------------- area / overall / ranking
 
 
-def m(colour, mid="x", first_seen=None, reason="r"):
+def m(colour, mid="x", first_seen=None, reason="r", period="W47"):
     return MetricColour(metric_id=mid, colour=colour, reason=reason, value=None, unit="", n=0,
-                        period="W46", first_seen=first_seen, sparkline=[])
+                        period=period, first_seen=first_seen, sparkline=[])
 
 
 def area(aid, order=1, weight=1.0):
@@ -264,7 +272,7 @@ def test_address_first_ranking():
     entries = [a("yellow", weight=3, order=1), a("red", weight=1, order=2),
                a("red", weight=2, first_seen_latest=True, order=4), a("red", weight=2, order=3)]
     c = ranking_cfg(zip(entries, [3, 1, 2, 2]))
-    ranked = address_first(entries, c, "W47")
+    ranked = address_first(entries, c)
     assert [x[1].area_id for x in ranked] == ["red_w2_new", "red_w2", "red_w1"] and len(ranked) == 3
     assert [x[0] for x in ranked] == [1, 2, 3]
     assert ranked[0][2].metric_id == "worst" and ranked[0][2].reason == "red_w2_new reason"
@@ -276,7 +284,7 @@ def test_address_first_ties_go_to_area_order_and_skips_green_grey():
                               metrics=[m("yellow", "first", first_seen="W40"),
                                        m("yellow", "second", first_seen="W40")]))
     c = cfg([area("green", 1), area("yellow_w1", 3), area("grey", 5), area("y2", 2)])
-    ranked = address_first(entries, c, "W47")
+    ranked = address_first(entries, c)
     assert [x[1].area_id for x in ranked] == ["y2", "yellow_w1"]
     assert ranked[0][2].metric_id == "first"  # worst-metric ties go to health.yaml order
 
@@ -323,3 +331,12 @@ def test_latest_rows_keeps_only_current_method_version(tmp_path):
 
 def test_latest_rows_empty_store(tmp_path):
     assert latest_rows(JsonlStore(tmp_path), "core", ["flow.cycle_time"]) == {"flow.cycle_time": []}
+
+
+def test_address_first_recency_only_counts_metrics_of_the_area_colour():
+    # Q8: a new yellow does not make a red area recent; a new red in a cycle metric does.
+    old_red_new_yellow = AreaColour("a1", "A1", 1, "red", [m("red", "old", first_seen="W40"),
+                                                         m("yellow", "new", first_seen="W47")])
+    new_cycle_red = AreaColour("a2", "A2", 2, "red", [m("red", "cv", first_seen="cycle-9", period="cycle-9")])
+    ranked = address_first([old_red_new_yellow, new_cycle_red], cfg([area("a1", 1), area("a2", 2)]))
+    assert [(x[1].area_id, x[2].metric_id) for x in ranked] == [("a2", "cv"), ("a1", "old")]

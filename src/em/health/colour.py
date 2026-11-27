@@ -131,6 +131,15 @@ def _classify(ref: MetricRef, closed: list[MetricRow], i: int, today: date, cfg:
     return _signal(ref, closed, i)
 
 
+def _as_of(ref: MetricRef, r: MetricRow, today: date) -> date:
+    """The date an earlier row is judged on: a health-check row against its own retro date (so an
+    old rating is not "too old" relative to itself), everything else against `today`."""
+    rated_on = r.extras.get("rated_on")
+    if ref.role == "health_check" and isinstance(rated_on, str):
+        return date.fromisoformat(rated_on)
+    return today
+
+
 def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: HealthConfig,
                   unit: str) -> MetricColour:
     """Colour the latest closed row (rows with extras.open_period are never coloured)."""
@@ -143,7 +152,7 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
     first_seen = None
     if colour in ("red", "yellow"):
         j = last
-        while j > 0 and _classify(ref, closed, j - 1, today, cfg, unit)[0] == colour:
+        while j > 0 and _classify(ref, closed, j - 1, _as_of(ref, closed[j - 1], today), cfg, unit)[0] == colour:
             j -= 1
         first_seen = closed[j].period
     r = closed[last]
@@ -172,17 +181,26 @@ def overall(areas: list[AreaColour]) -> tuple[Colour, int, int]:
     return _worst([a.colour for a in areas]), reds, yellows
 
 
-def _worst_metric(area: AreaColour) -> MetricColour:
-    # min() keeps the first of equal severity: ties go to health.yaml order.
-    return min(area.metrics, key=lambda m: SEVERITY[m.colour])
+def is_recent(m: MetricColour) -> bool:
+    """Ruling Q8: a red/yellow metric is recent when its colour was first seen in its own latest
+    coloured period (a week, a cycle or a follow-through/health-check snapshot week)."""
+    return m.first_seen is not None and m.first_seen == m.period
 
 
-def address_first(areas: list[AreaColour], cfg: HealthConfig,
-                  latest_period: str) -> list[tuple[int, AreaColour, MetricColour]]:
-    """At most 3 red/yellow areas ranked by colour, weight (higher first), recency (worst metric
-    first seen in the latest closed period), then area order. Entries are numbered from 1."""
+def _entry_metric(area: AreaColour) -> tuple[MetricColour, bool]:
+    """The metric an "Address first" entry names, and whether the area counts as recent: the first
+    recent metric with the area's colour, else the first metric with that colour (health.yaml order)."""
+    worst = [m for m in area.metrics if m.colour == area.colour]
+    recent = [m for m in worst if is_recent(m)]
+    return (recent[0], True) if recent else (worst[0], False)
+
+
+def address_first(areas: list[AreaColour], cfg: HealthConfig) -> list[tuple[int, AreaColour, MetricColour]]:
+    """At most 3 red/yellow areas ranked by colour, weight (higher first), recency (any metric with
+    the area's colour first seen in its own latest period, Ruling Q8), then area order. Entries are
+    numbered from 1."""
     weights = {a.id: a.weight for a in cfg.areas}
-    picked = [(a, _worst_metric(a)) for a in areas if a.colour in ("red", "yellow") and a.metrics]
-    picked.sort(key=lambda am: (SEVERITY[am[0].colour], -weights.get(am[0].area_id, 1.0),
-                                0 if am[1].first_seen == latest_period else 1, am[0].order))
-    return [(i, a, m) for i, (a, m) in enumerate(picked[:MAX_ADDRESS_FIRST], start=1)]
+    picked = [(a, *_entry_metric(a)) for a in areas if a.colour in ("red", "yellow") and a.metrics]
+    picked.sort(key=lambda e: (SEVERITY[e[0].colour], -weights.get(e[0].area_id, 1.0),
+                               0 if e[2] else 1, e[0].order))
+    return [(i, a, m) for i, (a, m, _) in enumerate(picked[:MAX_ADDRESS_FIRST], start=1)]
