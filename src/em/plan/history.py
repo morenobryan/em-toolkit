@@ -20,11 +20,11 @@ from zoneinfo import ZoneInfo
 
 from em.compute import SNAPSHOT_DIR
 from em.config import CatalogueParams
-from em.metrics.forecast import Unit, weekly_series
+from em.metrics.forecast import Unit, _closed_weeks, weekly_series
 from em.metrics.rows import ComputeContext, MetricRow
 from em.metrics.timeline import IssueTimeline
 from em.model import Issue, IssueEvent, Project
-from em.periods import week_id, week_period, weeks_between
+from em.periods import Period, week_id, week_period, weeks_between
 from em.store.jsonl import JsonlStore
 
 MILESTONE_SEEN_STATE = "plan_milestone_seen"
@@ -222,9 +222,14 @@ def update_milestone_seen(store: JsonlStore, issues: Iterable[Issue], today: dat
 # ------------------------------------------------------------------ sampling basis
 
 
+def history_weeks(ctx: ComputeContext) -> list[Period]:
+    """The last `mc_window_weeks` closed weeks: the one window for throughput samples and capacity ratios."""
+    return _closed_weeks(ctx)[-ctx.catalogue.params.mc_window_weeks:]
+
+
 def team_weekly(ctx: ComputeContext, unit: Unit) -> list[float]:
-    """The last `mc_window_weeks` closed weeks of team throughput."""
-    return weekly_series(ctx, unit)[-ctx.catalogue.params.mc_window_weeks:]
+    """Team throughput over `history_weeks`."""
+    return weekly_series(ctx, unit, history_weeks(ctx))
 
 
 def pooled_growth_ratio(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> float | None:

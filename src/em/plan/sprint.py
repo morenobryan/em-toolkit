@@ -16,7 +16,7 @@ from em.config import CatalogueParams
 from em.metrics.rows import ComputeContext
 from em.model import Issue
 from em.plan.capacity import Capacity, adjusted_since, person_days, week_ratios
-from em.plan.history import choose_unit, median_points, size_of, team_weekly
+from em.plan.history import choose_unit, history_weeks, median_points, size_of, team_weekly
 from em.plan.sim import amount_percentiles, simulate_by_date
 from em.plan.timeoff import TimeOff
 from em.store.jsonl import JsonlStore
@@ -79,12 +79,6 @@ def next_sprint(ctx: ComputeContext, params: CatalogueParams
     return start, start + timedelta(weeks=params.plan_sprint_weeks), "weeks", None
 
 
-def _history_weeks(ctx: ComputeContext) -> list[tuple[date, date]]:
-    """The closed weeks `team_weekly` samples, as local [start, end) dates."""
-    closed = [w for w in ctx.area_weeks("forecast") if w.end <= ctx.now]
-    return [local_dates(w, ctx.team.timezone) for w in closed[-ctx.catalogue.params.mc_window_weeks:]]
-
-
 def _is_open(ctx: ComputeContext, issue: Issue) -> bool:
     t = ctx.timelines.get(issue.id)
     return t is None or (t.done_at is None and not t.canceled)
@@ -101,7 +95,8 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
                                ctx.team.section_status("estimates") != "needs_review")
     samples = team_weekly(ctx, unit)
     future = [(start + timedelta(weeks=i), start + timedelta(weeks=i + 1)) for i in range(weeks)]
-    ratios = week_ratios(ctx.team, future, _history_weeks(ctx), holidays, records,
+    ratios = week_ratios(ctx.team, future,
+                         [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)], holidays, records,
                          [extra_out_days / weeks] * weeks)
 
     if candidate_keys is not None:

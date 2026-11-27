@@ -210,5 +210,13 @@ def plan_sprint_cmd(
     typer.echo(f"sprint {plan.start}..{plan.end} ({label}, {plan.unit}: {plan.unit_reason})")
     typer.echo(f"commit {plan.low:g} to {plan.high:g} {plan.unit} (P85 to P50); pulled in {plan.pulled_in:g}: {plan.status}")
     typer.echo(f"capacity {plan.capacity.person_days:g} person-days, ratio {plan.ratio:.2f}")
+    cap = plan.capacity
+    if cap.no_data:
+        typer.echo("time off: no data")
+    else:
+        srcs = ", ".join(f"{k} {v}" for k, v in cap.sources.items()) or "none in range"
+        typer.echo(f"time off: {srcs} ({cap.people_out} out)")
+    if plan.adjusted_since:
+        typer.echo(f"history not adjusted for time off before {plan.adjusted_since}")
     for c in plan.candidates:
         typer.echo(f"  {c.key} {c.title} ({c.size:g})")

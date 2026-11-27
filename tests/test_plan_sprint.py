@@ -11,6 +11,7 @@ from em.config import save_team
 from em.model import Cycle, Issue
 from em.plan.sprint import next_sprint, plan_sprint, rank_issues
 from em.plan.timeoff import TimeOff, add_time_off
+from em.store.jsonl import JsonlStore
 from fixtures.planfix import plan_ctx
 from fixtures.synth import CATALOGUE, VETERANS, TEAM_ID, TZ, synth_config
 
@@ -92,7 +93,7 @@ def test_time_off_shrinks_range():
     assert plan.adjusted_since == date(2026, 11, 30)
     # Extra days out are spread evenly over the weeks.
     base, _ = _ctx(open_in_cycle=5)
-    assert plan_sprint(base, store, [], [], extra_out_days=4.0).ratio < 1.0
+    assert plan_sprint(base, store, [], [], extra_out_days=4.0).ratio == pytest.approx(0.9)  # (20 - 2) / 20
 
 
 def test_sprint_json_names_sources_not_people(tmp_path):
@@ -112,3 +113,36 @@ def test_sprint_json_names_sources_not_people(tmp_path):
     assert out["status"] in ("comfortable", "stretch", "over")
     assert out["start"] == "2026-11-30"
     assert {c["key"] for c in out["candidates"]} == {"EXA-o0", "EXA-o1", "EXA-o2"}
+
+
+def test_stretch_status():
+    # Alternating 5 and 15 a week: the 2-week range is wide, so pulling in low + 1 is a stretch.
+    done = [{"id": f"d{w}-{n}", "created_week": -w - 1, "done_week": -w}
+            for w in range(1, 13) for n in range(5 if w % 2 else 15)]
+    ctx, store = plan_ctx([{"id": "p1", "issues": done}], NOW)
+    ctx = dataclasses.replace(ctx, cycles=[Cycle(**CYCLE)])
+    probe = plan_sprint(ctx, store, [], [])
+    assert probe.low < probe.high
+    n = int(probe.low) + 1
+    assert n <= probe.high
+    extra = [_issue(f"s{i}", cycle_id="cyc-next", sort_order=float(i)) for i in range(n)]
+    ctx = dataclasses.replace(ctx, issues=ctx.issues + extra)
+    assert plan_sprint(ctx, store, [], []).status == "stretch"
+
+
+def test_sprint_text_names_time_off_sources_not_people(tmp_path):
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    team = synth_config()
+    save_team(team, data / "config" / "teams" / "exa.yaml")
+    _ctx(open_in_cycle=1, store_root=data)
+    args = ["plan", "sprint", "--config", str(CATALOGUE.parent), "--data", str(data), "--now", NOW.isoformat()]
+    JsonlStore(data).upsert([Cycle(**CYCLE)])
+    r = runner.invoke(app, args)
+    assert r.exit_code == 0, r.output
+    assert "time off: no data" in r.output
+    add_time_off(JsonlStore(data), team, "ada", date(2026, 12, 1), date(2026, 12, 2), False, NOW)
+    r = runner.invoke(app, args)
+    assert "time off: manual 1 (1 out)" in r.output
+    assert "history not adjusted for time off before 2026-12-01" in r.output
+    assert "ada" not in r.output.lower()
