@@ -165,9 +165,9 @@ def test_threshold_followthrough():
     assert colours([0, 3, 6]) == ["green", "yellow", "red"]
     assert colours([1, 5]) == ["yellow", "yellow"]
     red = metric_colour(ref_threshold(), [row("W46", 6, metric="followthrough.overdue_items")], TODAY, cfg(), "items")
-    assert red.reason == "6 items, above the limit of 5"
+    assert red.reason == "6 items, above the red limit of 5"
     yel = metric_colour(ref_threshold(), [row("W46", 2, metric="followthrough.overdue_items")], TODAY, cfg(), "items")
-    assert yel.reason == "2 items, above the limit of 0"
+    assert yel.reason == "2 items, above the yellow limit of 0"
     grn = metric_colour(ref_threshold(), [row("W46", 0, metric="followthrough.overdue_items")], TODAY, cfg(), "items")
     assert grn.reason == "Within normal range"
 
@@ -358,3 +358,43 @@ def test_followthrough_greys_when_not_updated_since_before_last_week():
     # Other metrics never age out this way.
     sig = metric_colour(ref_lower("flow.cycle_time"), [row("W30", 3, centre=5)], TODAY, cfg(), "days")
     assert sig.colour == "green"
+
+
+# ------------------------------------------------------------------- B: polish and Q4 pins
+
+
+def test_signal_reasons_use_the_period_kind():
+    def cyc(rows):
+        return [r.model_copy(update={"period_kind": "cycle", "period": f"cycle-{r.period[1:]}"}) for r in rows]
+
+    run = cyc([row(f"W{i}", 6, centre=5, signals=["run_of_8"]) for i in range(1, 10)])
+    mc = metric_colour(ref_lower("velocity.cv"), run, TODAY, cfg(), "ratio")
+    assert mc.reason == "9 cycles on the wrong side of normal (cycle-9)"
+    near = cyc([row("W1", 6, centre=5, upper=7, signals=["3_of_4_near_limit"])])
+    assert metric_colour(ref_lower("velocity.cv"), near, TODAY, cfg(), "ratio").reason == \
+        "Close to the limit 3 of the last 4 cycles (cycle-1)"
+    weeks = [row(f"W{i}", 6, centre=5, signals=["run_of_8"]) for i in range(1, 9)]
+    assert metric_colour(ref_lower("flow.cycle_time"), weeks, TODAY, cfg(), "days").reason == \
+        "8 weeks on the wrong side of normal (W8)"
+
+
+def test_threshold_reasons_are_plural_aware():
+    def reason(v, unit="items", mid="followthrough.overdue_items"):
+        return metric_colour(ref_threshold(mid), [row("W46", v, metric=mid, n=int(v))], TODAY, cfg(), unit).reason
+
+    assert reason(1) == "1 item, above the yellow limit of 0"
+    assert reason(3) == "3 items, above the yellow limit of 0"
+    assert reason(6) == "6 items, above the red limit of 5"
+    assert reason(1, "tickets", "followthrough.stale_retro_tickets") == "1 ticket, above the yellow limit of 0"
+    assert "1 items" not in reason(1)
+
+
+def test_q4_source_stale_is_grey_with_reason():
+    mc = metric_colour(ref_lower("flow.cycle_time"), [row("W46", 4, status="source_stale", centre=2,
+                                                           signals=["beyond_limit"])], TODAY, cfg(), "days")
+    assert (mc.colour, mc.reason) == ("grey", "Source data is stale")
+
+
+def test_q4_overall_grey_when_every_area_is_grey_or_none():
+    assert overall([a("grey"), a("grey")]) == ("grey", 0, 0)
+    assert overall([]) == ("grey", 0, 0)

@@ -215,3 +215,41 @@ def test_health_check_rejects_empty_health_check(tmp_path):
     out = runner.invoke(app, ["dashboard", "health-check", "--file", str(res), "--rated-on", "2026-11-20", *base])
     assert out.exit_code == 1 and "no health_check entries" in out.output
     assert not (data / "snapshots").exists()
+
+
+# ------------------------------------------------------------------- B: polish
+
+
+def test_health_check_rows_reject_a_future_rated_on():
+    from datetime import UTC, datetime
+    now = datetime(2026, 11, 25, 23, 30, tzinfo=UTC)  # already 26 Nov in Berlin (the team's zone)
+    res = parsed([hc("Fun", "green", "up")])
+    assert health_check_rows(res, date(2026, 11, 26), team(), hcfg(), now)  # team-local today is fine
+    with pytest.raises(ValueError, match="later than today"):
+        health_check_rows(res, date(2026, 11, 27), team(), hcfg(), now)
+
+
+def test_cli_health_check_rejects_future_rated_on(tmp_path):
+    base, data = _cli(tmp_path)
+    res = tmp_path / "res.json"
+    res.write_text(json.dumps(retro_result([hc("Fun", "green", "up")])))
+    out = runner.invoke(app, ["dashboard", "health-check", "--file", str(res), "--rated-on", "2026-11-26",
+                              "--now", "2026-11-25T10:00:00Z", *base])
+    assert out.exit_code == 1 and "later than today" in out.output
+    assert not (data / "snapshots").exists()
+
+
+@pytest.mark.parametrize("which", ["followthrough", "health-check"])
+def test_malformed_ceremonies_yaml_is_a_clean_error(tmp_path, which):
+    base, data = _cli(tmp_path)
+    items, tickets, res = tmp_path / "items.json", tmp_path / "tickets.json", tmp_path / "res.json"
+    items.write_text("[]")
+    tickets.write_text("[]")
+    res.write_text(json.dumps(retro_result([hc("Fun", "green", "up")])))
+    (data / "config" / "ceremonies.yaml").write_text("not: [valid")
+    cmd = (["dashboard", "followthrough", "--items", str(items), "--tickets", str(tickets), "--today", "2026-11-25"]
+           if which == "followthrough" else
+           ["dashboard", "health-check", "--file", str(res), "--rated-on", "2026-11-20"])
+    out = runner.invoke(app, [*cmd, "--now", "2026-11-25T10:00:00Z", *base])
+    assert out.exit_code == 1 and "invalid input" in out.output
+    assert isinstance(out.exception, SystemExit), out.exception

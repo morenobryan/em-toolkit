@@ -92,6 +92,12 @@ def load_health(path: Path, catalogue: Catalogue) -> HealthConfig:
                 raise ValueError(f"area {area.id}: {m.id!r} must have role health_check")
             elif m.id not in known:
                 raise ValueError(f"area {area.id}: unknown metric {m.id!r}")
+            if m.role == "threshold":
+                if m.red_above is None and m.yellow_above is None:
+                    raise ValueError(f"area {area.id}: threshold metric {m.id!r} needs at least one limit "
+                                     "(red_above or yellow_above)")
+                if m.direction != "lower_better":
+                    raise ValueError(f"area {area.id}: threshold metric {m.id!r} must be lower_better")
     return cfg
 
 

@@ -71,7 +71,10 @@ def staleness(runs: list[dict], now: datetime, tz: str, cfg: HealthConfig, holid
     missed = _missed(last, now, ZoneInfo(tz), cfg, holidays)
     latest = max(runs, key=_at)
     if latest.get("status") != "ok":
-        return Staleness(True, f"Last run was {latest.get('status')}", last, missed)
+        status = latest.get("status")
+        reason = {"failed": "Last run failed", "partial": "Last run was partial"}.get(
+            status, f"Last run status: {status}")  # type: ignore[arg-type]
+        return Staleness(True, reason, last, missed)
     if missed >= cfg.stale_missed_slots:
         return Staleness(True, f"Missed {missed} scheduled refreshes", last, missed)
     return Staleness(False, None, last, missed)

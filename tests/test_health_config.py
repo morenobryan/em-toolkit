@@ -158,3 +158,24 @@ def test_pipeline_and_cli_compute_use_configured_hours(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_mod, "compute_all", fake)
     runner.invoke(app, ["compute", "--config", str(config), "--data", str(tmp_path / "data")])
     assert seen == [(time(7), time(18, 30))] * 2
+
+
+def _set_metric(mid, **kw):
+    def fn(raw):
+        for area in raw["areas"]:
+            for m in area["metrics"]:
+                if m["id"] == mid:
+                    m.update(kw)
+                    for k, v in kw.items():
+                        if v is None:
+                            m.pop(k)
+    return fn
+
+
+def test_threshold_needs_a_limit_and_lower_better(tmp_path):
+    no_limit = mutated(tmp_path, _set_metric("followthrough.overdue_items", red_above=None, yellow_above=None))
+    with pytest.raises(ValueError, match="at least one limit"):
+        load_health(no_limit, catalogue())
+    higher = mutated(tmp_path, _set_metric("followthrough.overdue_items", direction="higher_better"))
+    with pytest.raises(ValueError, match="lower_better"):
+        load_health(higher, catalogue())

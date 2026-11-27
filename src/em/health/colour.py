@@ -28,6 +28,7 @@ STATUS_REASONS = {
 RATINGS = {2: "green", 1: "yellow", 0: "red"}
 ARROWS = {"up": "↑", "flat": "→", "down": "↓"}
 FOLLOWTHROUGH_PREFIX = "followthrough."
+PERIOD_PLURALS = {"week": "weeks", "cycle": "cycles"}
 
 
 @dataclass(frozen=True)
@@ -78,21 +79,23 @@ def _signal(ref: MetricRef, closed: list[MetricRow], i: int) -> tuple[Colour, st
     if "beyond_limit" in r.signals:
         side = "upper" if r.value > r.centre else "lower"  # type: ignore[operator]
         return "red", f"Beyond the {side} limit ({r.period})"
+    kind = PERIOD_PLURALS.get(r.period_kind, "periods")
     if "run_of_8" in r.signals:
         k = max(_run_length(ref, closed, i), 8)  # the signal itself guarantees at least 8
-        return "yellow", f"{k} weeks on the wrong side of normal ({r.period})"
+        return "yellow", f"{k} {kind} on the wrong side of normal ({r.period})"
     if "3_of_4_near_limit" in r.signals:
-        return "yellow", f"Close to the limit 3 of the last 4 weeks ({r.period})"
+        return "yellow", f"Close to the limit 3 of the last 4 {kind} ({r.period})"
     return "green", WITHIN
 
 
 def _threshold(ref: MetricRef, r: MetricRow, unit: str) -> tuple[Colour, str]:
     value = r.value
     assert value is not None
-    label = f"{value:g} {unit}" if unit else f"{value:g}"
+    noun = unit[:-1] if value == 1 and unit.endswith("s") else unit  # "1 item", "3 items"
+    label = f"{value:g} {noun}" if noun else f"{value:g}"
     for colour, limit in (("red", ref.red_above), ("yellow", ref.yellow_above)):
         if limit is not None and value > limit:
-            return colour, f"{label}, above the limit of {limit:g}"  # type: ignore[return-value]
+            return colour, f"{label}, above the {colour} limit of {limit:g}"  # type: ignore[return-value]
     return "green", WITHIN
 
 

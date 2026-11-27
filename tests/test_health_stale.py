@@ -84,3 +84,9 @@ def test_stale_after_none_without_slots():
     from em.health.stale import stale_after
     c = HealthConfig(areas=[], health_check_topics=["Fun"], slots=[])
     assert stale_after(dt("2026-11-27T16:30:00Z"), TZ, c, []) is None
+
+
+def test_failed_last_run_reason_reads_well():
+    runs = [run("2026-11-27T09:07:00Z", "ok"), run("2026-11-27T11:07:00Z", "failed")]
+    s = staleness(runs, dt("2026-11-27T11:30:00Z"), TZ, cfg(), [])
+    assert s.stale and s.reason == "Last run failed"

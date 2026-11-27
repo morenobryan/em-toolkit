@@ -299,3 +299,41 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
                              ("mixed", [ref("flow.cycle_time"),
                                         ref("commitment.say_do", direction="higher_better")])], rows)
     assert got == [("mixed", "commitment.say_do"), ("old", "dora.lead_time")]
+
+
+# ------------------------------------------------------------------- B: polish and Q4 pins
+
+
+def test_fraction_shown_as_percentage(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<span class="id">commitment.say_do</span> <span>90%</span> (W47)' in html
+    assert "fraction" not in html.split("</style>")[1]
+    assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
+
+
+def test_json_address_first_has_n_and_period(tmp_path):
+    first = json.loads(render_json(model(tmp_path)))["address_first"][0]
+    assert first["area_id"] == "delivery" and first["n"] == 20 and first["period"] == "W47"
+
+
+def test_q4_empty_store_is_all_grey(tmp_path):
+    m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    assert {a.colour for a in m.areas} == {"grey"} and m.overall == ("grey", 0, 0)
+    assert m.address_first == []
+    assert "Overall: <span class=\"grey\">" in render_html(m)
+
+
+def _no_team_setup(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    (config / "teams" / "exa.yaml").unlink()
+    return config, data
+
+
+def test_cli_dashboard_commands_say_no_team_configured(tmp_path):
+    config, data = _no_team_setup(tmp_path)
+    base = ["--config", str(config), "--data", str(data)]
+    for cmd in (["dashboard", "build", "--json"],
+                ["dashboard", "followthrough", "--items", "x", "--tickets", "y", "--today", "2026-11-25"],
+                ["dashboard", "health-check", "--file", "x", "--rated-on", "2026-11-20"]):
+        r = runner.invoke(app, [*cmd, *base])
+        assert r.exit_code == 1 and "no team configured" in r.output, (cmd, r.output)

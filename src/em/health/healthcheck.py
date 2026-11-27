@@ -6,6 +6,7 @@ team's own rating, not a measured score. Written without `extras.open_period`.""
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from em.ceremonies.capture import CaptureResult
 from em.config import TeamConfig
@@ -19,6 +20,9 @@ RATING_VALUE = {"green": 2, "yellow": 1, "red": 0}
 def health_check_rows(result: CaptureResult, rated_on: date, team: TeamConfig, cfg: HealthConfig,
                       now: datetime | None = None) -> list[MetricRow]:
     now = now or datetime.now(UTC)
+    today = now.astimezone(ZoneInfo(team.timezone)).date()
+    if rated_on > today:
+        raise ValueError(f"--rated-on {rated_on} is later than today ({today}, {team.timezone})")
     allowed = {topic_slug(t) for t in cfg.health_check_topics}
     rows = []
     for e in result.health_check:

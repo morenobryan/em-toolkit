@@ -9,6 +9,7 @@ from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import typer
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from em.ceremonies.capture import CaptureError, validate_capture_detail
@@ -878,6 +879,14 @@ dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
 app.add_typer(dashboard_app, name="dashboard")
 
 
+def _one_team(teams: list[tuple[Path, TeamConfig]]) -> None:
+    """Dashboard commands work on exactly one team."""
+    if not teams:
+        _fail("no team configured: add a team with em-setup first")
+    if len(teams) > 1:
+        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+
+
 @dashboard_app.command("set-url")
 def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
     """Record the published artifact URL (data repo only)."""
@@ -939,8 +948,7 @@ def dashboard_build(
     if out is None and not json_out:
         _fail("pass --out FILE (or --json)")
     teams = _team_files(config, data, team)
-    if len(teams) != 1:
-        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    _one_team(teams)
     try:
         catalogue = load_catalogue(Path(config) / "metrics.yaml")
         health = load_health(Path(config) / "health.yaml", catalogue)
@@ -967,8 +975,7 @@ def dashboard_followthrough(
     """Write the follow-through counts as point-in-time snapshots (idempotent)."""
     from em.health.followthrough import LinearTicket, followthrough_rows
     teams = _team_files(config, data, team)
-    if len(teams) != 1:
-        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    _one_team(teams)
     path = ceremonies_path(config, data)
     if not path.exists():
         _fail(f"no ceremonies config at {path} (needed for holidays)")
@@ -977,7 +984,7 @@ def dashboard_followthrough(
         day = date.fromisoformat(today)
         action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
         linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())
-    except (ValidationError, ValueError, OSError) as exc:
+    except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
         _fail(f"invalid input: {exc}")
     rows = followthrough_rows(action_items, linear, day, teams[0][1], holidays, _now(now))
     typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")
@@ -995,8 +1002,7 @@ def dashboard_health_check(
     from em.health.config import load_health
     from em.health.healthcheck import health_check_rows
     teams = _team_files(config, data, team)
-    if len(teams) != 1:
-        _fail("pass --team " + " | ".join(t.key for _, t in teams))
+    _one_team(teams)
     path = ceremonies_path(config, data)
     if not path.exists():
         _fail(f"no ceremonies config at {path}")
@@ -1009,6 +1015,6 @@ def dashboard_health_check(
         rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, _now(now))
     except CaptureError as exc:
         _fail(f"health check rejected: {exc}")
-    except (ValidationError, ValueError, OSError) as exc:
+    except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
         _fail(f"invalid input: {exc}")
     typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")

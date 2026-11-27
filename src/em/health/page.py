@@ -97,7 +97,7 @@ def model_dict(model: DashboardModel) -> dict:
                   "missed_slots": s.missed_slots},
         "overall": {"colour": colour, "red_areas": reds, "yellow_areas": yellows},
         "address_first": [{"rank": i, "area_id": a.area_id, "area": a.name, "colour": a.colour,
-                           "metric_id": m.metric_id, "reason": m.reason}
+                           "metric_id": m.metric_id, "reason": m.reason, "n": m.n, "period": m.period}
                           for i, a, m in model.address_first],
         "areas": [{"area_id": a.area_id, "name": a.name, "order": a.order, "colour": a.colour,
                    "metrics": [_metric_dict(m) for m in a.metrics]} for a in model.areas],
@@ -198,11 +198,18 @@ def sparkline(values: list[float | None]) -> str:
             f'periods">' + "".join(parts) + "</svg>")
 
 
+def _value(value: float, unit: str) -> str:
+    """A fraction as a whole percentage ("23%"); anything else as the number and its unit."""
+    if unit == "fraction":
+        return f"{value * 100:.0f}%"
+    return f"{value:g}{(' ' + _e(unit)) if unit else ''}"
+
+
 def _metric_li(m: MetricColour) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     value = ""
     if m.value is not None and not health:
-        value = f" <span>{m.value:g}{(' ' + _e(m.unit)) if m.unit else ''}</span>"
+        value = f" <span>{_value(m.value, m.unit)}</span>"
     note = f'<span class="note">{_e(HEALTH_CHECK_NOTE)}</span>' if health else ""
     period = f" ({_e(m.period)})" if m.period and not health else ""
     return (f'<li><span class="id">{_e(m.metric_id)}</span>{value}{period} '
