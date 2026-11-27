@@ -580,6 +580,7 @@ def test_sync_plan_steps_order_and_limits():
     assert order == sorted(order)
     assert t.index("`uv run em dashboard build --out") < t.index("`uv run em capacity pto import")
     assert "--source calendar" in t and "read-only" in t
+    assert "--people <id,id,...>" in t and "calendars were actually read" in t  # Ruling Q17
     assert "never write to Notion or Linear" in t.lower() or "never write to notion or linear" in t.lower()
     assert "never send" in t.lower() and "planning not set up; run em-plan-setup" in t
 

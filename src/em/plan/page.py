@@ -28,7 +28,7 @@ from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.config import load_planning
 from em.plan.forecasts import ProjectForecast, capacity_weeks, forecast_json, forecast_project
 from em.plan.sprint import plan_sprint, sprint_json
-from em.plan.timeoff import active_time_off
+from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import (
     PlanSnapshot,
     flags_for,
@@ -238,6 +238,8 @@ def _sprint_card(s: dict) -> str:
     else:
         srcs = ", ".join(f"{k} {v}" for k, v in cap["sources"].items()) or "none in range"
         off = f"time off: {srcs} ({cap['people_out']} out)"
+    if s.get("calendars_not_read"):
+        off += f" · {unreadable_text(s['calendars_not_read'])}"
     unit = s["unit"]
     cands = "".join(f'<li><span class="key">{_e(c["key"])}</span> {_e(c["title"])} ({_num(c["size"])})</li>'
                     for c in s["candidates"])

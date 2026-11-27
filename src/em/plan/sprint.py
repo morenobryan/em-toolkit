@@ -18,7 +18,7 @@ from em.model import Issue
 from em.plan.capacity import Capacity, adjusted_since, person_days, typical_week, week_ratios
 from em.plan.history import choose_unit, history_weeks, median_points, size_of, team_weekly
 from em.plan.sim import amount_percentiles, simulate_by_date
-from em.plan.timeoff import TimeOff
+from em.plan.timeoff import TimeOff, calendar_unreadable
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
@@ -51,6 +51,7 @@ class SprintPlan:
     ratio: float
     adjusted_since: date | None
     candidates: list[RankedIssue]
+    calendar_unreadable: int = 0  # members whose calendar the latest import could not read (Ruling Q17)
     # What the planning page needs to rerun the simulation with other days out (not in sprint_json).
     inputs: dict = field(default_factory=dict)
 
@@ -126,7 +127,7 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start=start, end=end, weeks=weeks, source=source, cycle_number=cycle_number,
         unit=unit, unit_reason=reason, low=low, high=high, pulled_in=pulled, status=status,
         capacity=cap, ratio=sum(ratios) / len(ratios), adjusted_since=adjusted_since(records),
-        candidates=candidates,
+        candidates=candidates, calendar_unreadable=calendar_unreadable(store),
         inputs={"remaining": pulled, "done_samples": samples, "add_samples": [0.0], "ratios": ratios,
                 "weeks": weeks, "sizes": [c.size for c in candidates], "seed": params.seed,
                 "trials": params.mc_trials,
@@ -143,6 +144,7 @@ def sprint_json(plan: SprintPlan) -> dict:
         "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
         "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
                      "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
+        "calendars_not_read": plan.calendar_unreadable,
         "ratio": plan.ratio,
         "adjusted_since": plan.adjusted_since.isoformat() if plan.adjusted_since else None,
         "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}

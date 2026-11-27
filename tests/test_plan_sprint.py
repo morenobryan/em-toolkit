@@ -146,3 +146,29 @@ def test_sprint_text_names_time_off_sources_not_people(tmp_path):
     assert "time off: manual 1 (1 out)" in r.output
     assert "history not adjusted for time off before 2026-12-01" in r.output
     assert "ada" not in r.output.lower()
+
+
+def test_sprint_shows_calendar_coverage_count_only(tmp_path):
+    # Ruling Q17: "calendar not readable for N members", a count, never names.
+    from em.plan.timeoff import TimeOffEntry, import_time_off
+
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    team = synth_config()
+    save_team(team, data / "config" / "teams" / "exa.yaml")
+    _ctx(open_in_cycle=1, store_root=data)
+    store = JsonlStore(data)
+    store.upsert([Cycle(**CYCLE)])
+    args = ["plan", "sprint", "--config", str(CATALOGUE.parent), "--data", str(data), "--now", NOW.isoformat()]
+    out = json.loads(runner.invoke(app, [*args, "--json"]).output)
+    assert out["calendars_not_read"] == 0
+    assert "calendar not readable" not in runner.invoke(app, args).output
+    import_time_off(store, team, [TimeOffEntry(person="ada", start=date(2026, 12, 1), end=date(2026, 12, 1))],
+                    "calendar", (date(2026, 11, 24), date(2027, 3, 24)), NOW, people=["ada", "bo"])
+    r = runner.invoke(app, [*args, "--json"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["calendars_not_read"] == 3  # cy, di and ed
+    text = runner.invoke(app, args).output
+    assert "calendar not readable for 3 members" in text
+    for p in team.people:
+        assert p.name not in r.output + text and f'"{p.id}"' not in r.output

@@ -187,3 +187,20 @@ def test_cli_build_json_writes_no_file(tmp_path):
     assert json.loads(r.output)["team"] == "Example Synthetic Team" and not out.exists()
     r = runner.invoke(app, ["plan", "build", *_base(data)])
     assert r.exit_code != 0 and "--out" in r.output
+
+
+def test_page_shows_calendar_coverage_count_only(tmp_path):
+    # Ruling Q17: the sprint card says how many calendars could not be read; never who.
+    from em.plan.timeoff import TimeOffEntry, import_time_off
+
+    data, team = _data(tmp_path)
+    store = JsonlStore(data)
+    import_time_off(store, team, [TimeOffEntry(person="ada", start=TODAY, end=TODAY)], "calendar",
+                    (TODAY, TODAY + timedelta(days=120)), NOW, people=["ada", "bo"])
+    model = build_planning_model(store, CONFIG, data, team, NOW)
+    page = render_planning_html(model)
+    assert model.sprint["calendars_not_read"] == 2  # cy and di (veterans only)
+    assert "calendar not readable for 2 members" in page
+    for p in synth_config().people:
+        assert p.name not in page
+    assert '"ada"' not in _data_block(page) and '"bo"' not in _data_block(page)

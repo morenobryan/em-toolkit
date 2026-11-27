@@ -14,7 +14,15 @@ from pydantic import TypeAdapter, ValidationError
 from em.config import TeamConfig, load_team
 from em.pipeline import load_holidays, teams_dir
 from em.plan.capacity import person_days
-from em.plan.timeoff import TimeOffEntry, active_time_off, add_time_off, import_time_off, remove_time_off
+from em.plan.timeoff import (
+    TimeOffEntry,
+    active_time_off,
+    add_time_off,
+    calendar_unreadable,
+    import_time_off,
+    remove_time_off,
+    unreadable_text,
+)
 from em.store.jsonl import JsonlStore
 
 capacity_app = typer.Typer(help="Team capacity and time off.", no_args_is_help=True)
@@ -117,20 +125,29 @@ def pto_import(
     source: Annotated[str, typer.Option("--source", help="calendar | hr")],
     from_: Annotated[str, typer.Option("--from", help="Window start, YYYY-MM-DD.")],
     to: Annotated[str, typer.Option("--to", help="Window end, YYYY-MM-DD.")],
+    people: Annotated[Optional[str], typer.Option(
+        "--people", help="Comma-separated team-config ids whose calendars were read (required for calendar).")] = None,
     team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
     now: NowOpt = None,
 ) -> None:
-    """Sync calendar or HR time off for a window (never touches manual records)."""
+    """Sync calendar or HR time off for a window (never touches manual records). Only the
+    `--people` given have their records replaced; the others' are kept."""
     if source not in ("calendar", "hr"):
         _fail("source must be calendar or hr")
+    if source == "calendar" and people is None:
+        _fail("--source calendar needs --people: the ids of the members whose calendars were read")
+    read = [p.strip() for p in people.split(",") if p.strip()] if people is not None else None
     window = (_date(from_), _date(to))
     cfg = _team(config, data, team)
+    store = JsonlStore(data)
     try:
         entries = TypeAdapter(list[TimeOffEntry]).validate_json(Path(file).read_text(encoding="utf-8"))
-        changed = import_time_off(JsonlStore(data), cfg, entries, source, window, _now(now))  # type: ignore[arg-type]
+        changed = import_time_off(store, cfg, entries, source, window, _now(now), read)  # type: ignore[arg-type]
     except (ValidationError, ValueError, OSError) as exc:
         _fail(f"invalid input: {exc}")
     typer.echo(f"{changed} records changed")
+    if source == "calendar" and (n := calendar_unreadable(store)):
+        typer.echo(unreadable_text(n))
 
 
 @capacity_app.command("show")
@@ -147,9 +164,11 @@ def capacity_show(
         holidays = load_holidays(config, data)
     except Exception as exc:  # fail rather than silently planning with no holidays
         _fail(f"cannot load holidays: {exc}")
-    cap = person_days(cfg, start, end, holidays, active_time_off(JsonlStore(data)))
+    store = JsonlStore(data)
+    cap = person_days(cfg, start, end, holidays, active_time_off(store))
     out = {"from": start.isoformat(), "to": end.isoformat(), "person_days": round(cap.person_days, 2),
-           "people_out": cap.people_out, "sources": cap.sources, "no_data": cap.no_data}
+           "people_out": cap.people_out, "sources": cap.sources, "no_data": cap.no_data,
+           "calendars_not_read": calendar_unreadable(store)}
     if json_out:
         _echo_json(out)
         return
@@ -159,3 +178,5 @@ def capacity_show(
         typer.echo(f"  {s}: {n}")
     if cap.no_data:
         typer.echo("no time off recorded: capacity assumes everyone is available")
+    if out["calendars_not_read"]:
+        typer.echo(unreadable_text(out["calendars_not_read"]))

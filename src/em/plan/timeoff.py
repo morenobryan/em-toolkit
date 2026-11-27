@@ -10,6 +10,7 @@ from em.model import Record, UtcDatetime
 from em.store.jsonl import JsonlStore
 
 TimeOffSource = Literal["manual", "calendar", "hr"]
+COVERAGE_STATE = "plan_calendar_coverage"
 
 
 class TimeOff(Record):
@@ -66,12 +67,25 @@ def remove_time_off(store: JsonlStore, id: str, now: datetime) -> bool:
 
 
 def import_time_off(store: JsonlStore, team: TeamConfig, entries: list[TimeOffEntry],
-                    source: Literal["calendar", "hr"], window: tuple[date, date], now: datetime) -> int:
+                    source: Literal["calendar", "hr"], window: tuple[date, date], now: datetime,
+                    people: list[str] | None = None) -> int:
     """Sync one source's records for a window. Records of the same source that overlap the window
     and are missing from `entries` are tombstoned; manual records are never touched. Returns the
-    number of records changed, so a rerun returns 0."""
+    number of records changed, so a rerun returns 0.
+
+    `people` (Ruling Q17) are the team-config ids whose records were actually read: required for
+    the calendar, optional for HR. Only their records are tombstoned, so a calendar that could not
+    be read keeps its time off. A calendar import also stores the coverage counts (never ids)."""
+    if source == "calendar" and people is None:
+        raise ValueError("a calendar import needs --people: the members whose calendars were read")
+    known = {p.id for p in team.people}
+    read = None if people is None else set(people)
+    for pid in sorted((read or set()) - known):
+        raise ValueError(f"unknown person: {pid!r}")
     for e in entries:
         _check(team, e.person, e.start, e.end)
+        if read is not None and e.person not in read:
+            raise ValueError(f"entry for {e.person!r}, who is not in --people")
     existing = {r.id: r for r in store.load(TimeOff) if r.source == source}
     changes: list[TimeOff] = []
     seen: set[str] = set()
@@ -85,10 +99,24 @@ def import_time_off(store: JsonlStore, team: TeamConfig, entries: list[TimeOffEn
                                half_day=e.half_day, source=source, recorded_at=now))
     lo, hi = window
     for rid, rec in existing.items():
-        if rid not in seen and not rec.removed and rec.start <= hi and rec.end >= lo:
+        if (rid not in seen and not rec.removed and rec.start <= hi and rec.end >= lo
+                and (read is None or rec.person in read)):
             changes.append(rec.model_copy(update={"removed": True, "recorded_at": now}))
     store.upsert(changes)
+    if source == "calendar":
+        active = {p.id for p in team.people if p.team_start <= hi and (p.team_end is None or p.team_end > lo)}
+        store.write_state(COVERAGE_STATE, {"as_of": now.date().isoformat(), "read": len(read & active),
+                                           "unreadable": len(active - read)})
     return len(changes)
+
+
+def calendar_unreadable(store: JsonlStore) -> int:
+    """Members whose calendar the latest calendar import could not read (a count; 0 before any)."""
+    return int(store.read_state(COVERAGE_STATE).get("unreadable", 0))
+
+
+def unreadable_text(n: int) -> str:
+    return f"calendar not readable for {n} member{'' if n == 1 else 's'}"
 
 
 def active_time_off(store: JsonlStore) -> list[TimeOff]:

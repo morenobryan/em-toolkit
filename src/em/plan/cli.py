@@ -30,7 +30,7 @@ from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forec
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json
-from em.plan.timeoff import active_time_off
+from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import plan_report, project_flags, record_snapshots, update_due
 from em.runlog import last_success
 
@@ -205,6 +205,8 @@ def plan_sprint_cmd(
     else:
         srcs = ", ".join(f"{k} {v}" for k, v in cap.sources.items()) or "none in range"
         typer.echo(f"time off: {srcs} ({cap.people_out} out)")
+    if plan.calendar_unreadable:
+        typer.echo(unreadable_text(plan.calendar_unreadable))
     if plan.adjusted_since:
         typer.echo(f"history not adjusted for time off before {plan.adjusted_since}")
     for c in plan.candidates:
@@ -412,6 +414,8 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
             typer.echo(f"  flag: {fl['text']}")
     s = out["sprint"]
     typer.echo(f"sprint {s['start']}..{s['end']}: commit {s['low']:g} to {s['high']:g} {s['unit']}, {s['status']}")
+    if s["calendars_not_read"]:
+        typer.echo(f"  {unreadable_text(s['calendars_not_read'])}")
 
 
 @plan_app.command("update-due")

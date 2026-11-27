@@ -51,7 +51,7 @@ Capacity is person-days: working days minus holidays and time off, with half day
 
 Time off comes from:
 
-- **Calendar**: the sync schedule imports out-of-office events for the team members whose calendars you can see, read-only. Members whose calendars you cannot see are not imported.
+- **Calendar**: the sync schedule imports out-of-office events for the team members whose calendars you can see, read-only, and passes their ids with `--people`. Only those members' calendar records are replaced; members whose calendars could not be read keep the time off already stored. The capacity output, the sprint card and the report say "calendar not readable for N members" when N is above 0: a count, never names.
 - **HR**: `uv run em capacity pto import --source hr` accepts an HR export in the same JSON shape.
 - **Manual**: tell Claude in a session ("Ana is off the 22nd to the 31st"). After you confirm, `em-plan` runs `uv run em capacity pto add` and pushes the data repo.
 
