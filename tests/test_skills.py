@@ -310,10 +310,14 @@ def test_f4_approved_drafts_wait_for_confirmation_and_are_not_renudged():
 def test_f5_only_nudges_and_agenda_reminders_expire():
     for n in ("em-brief", "em-approve"):
         t = _skill(n)
-        assert "Only `nudge` and `agenda_reminder` Drafts expire" in t, n
+        assert "`nudge`, `agenda_reminder` and `stakeholder_update` Drafts expire" in t, n
+        assert "Only `nudge`" not in t, n
         assert "`linear_ticket` and `shared_page_update` Drafts never expire" in t, n
     assert "each with its age in working days" in _skill("em-brief")
-    assert "only those two kinds expire" in (ROOT / "schedules/ceremonies-brief.md").read_text()
+    sched = (ROOT / "schedules/ceremonies-brief.md").read_text()
+    assert "only those two kinds" not in sched
+    assert "nudge, agenda-reminder and stakeholder-update drafts" in sched
+    assert "`linear_ticket` and `shared_page_update` drafts never expire" in sched
 
 
 def test_f6_questions_stored_and_resolved():
@@ -578,7 +582,8 @@ def test_sync_plan_steps_order_and_limits():
 
 def test_brief_drafts_update_on_weekday():
     s = (ROOT / "schedules/ceremonies-brief.md").read_text()
-    assert "update.weekday" in s and "em-plan-update" in s and "uv run em plan show-config --json" in s
+    assert "uv run em plan update-due --json" in s and "`due` is true" in s and "`week`" in s
+    assert "em-plan-update" in s and "update.weekday" not in s
     b = _skill("em-brief")
     assert "uv run em plan flags --json" in b and "Projects" in b
 
@@ -591,3 +596,11 @@ def test_approve_and_setup_know_stakeholder_updates():
     d = (ROOT / "docs/ceremonies-capabilities.md").read_text()
     assert "slack_post_channel" in d and "notion_write_page" in d
     assert "docs/planning.md" in (ROOT / "docs/setup.md").read_text()
+
+
+def test_update_skill_gates_on_update_due():
+    t = _skill("em-plan-update")
+    assert "uv run em plan update-due --json" in t and "`week`" in t and "`due`" in t
+    assert "uv run em sync --full-history" in _skill("em-plan-setup")
+    assert "sync --full-history` once" in _skill("em-plan-setup") and "--team" not in _skill("em-plan-setup").split("em sync --full-history")[1].split("\n")[0]
+    assert "--team <KEY>` when several teams are configured" in _skill("em-brief")

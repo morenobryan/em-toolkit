@@ -10,7 +10,7 @@ Goal: track the projects Bryan wants forecasts for, set up the stakeholder updat
 ## Steps
 
 1. Run `uv run em data pull`, then `uv run em plan show-config --json`. If it fails, stop and show Bryan the error. Note the tracked projects, `artifact_url`, `republish` and the `update` settings, so a re-run reuses them.
-2. Run `uv run em sync --full-history` once, so the project membership and scope history are in the data store (add `--team <KEY>` if there are several teams). If it fails, stop and show Bryan the error.
+2. Run `uv run em sync --full-history` once, so the project membership and scope history are in the data store (it covers every team). If it fails, stop and show Bryan the error.
 3. List the team's Linear projects, from `uv run em query` or from the Linear connector (read-only). Show them by name and let Bryan pick the ones to track. For each picked project, ask:
    - the kind: `fixed_scope` (everything ranked has to be done, the question is when) or `fixed_date` (the date is fixed, the question is what fits);
    - for `fixed_date`: the target date and the MVP milestone (id or name). Explain that "MVP" is the default milestone name and that its target date is the default target (see `docs/planning.md`);

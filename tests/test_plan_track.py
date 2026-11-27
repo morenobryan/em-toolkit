@@ -321,3 +321,45 @@ def test_report_text_output(tmp_path):
     r = runner.invoke(app, ["plan", "flags", *_base(data)])
     assert r.exit_code == 0, r.output
     assert "Alpha" in r.output
+
+
+# ------------------------------------------------------------------ update-due
+
+def _due(tmp_path, day, holidays=()):
+    data, _ = _data(tmp_path, [])
+    if holidays:
+        from em.ceremonies.config import CeremoniesConfig, save_ceremonies
+        cfg = CeremoniesConfig.model_validate({"team": "EXA", "bryan_email": "b@example.com",
+                                               "timezone": "Europe/Berlin", "holidays": holidays})
+        save_ceremonies(cfg, data / "config" / "ceremonies.yaml")
+    r = runner.invoke(app, ["plan", "update-due", "--json", *_base(data, day)])
+    assert r.exit_code == 0, r.output
+    return json.loads(r.output)
+
+
+def test_update_due_on_the_weekday(tmp_path):
+    out = _due(tmp_path, datetime(2026, 11, 26, 6, 0, tzinfo=UTC))  # Thursday 07:00 Berlin
+    assert out == {"due": True, "week": "2026-W48", "weekday": "thu"}
+
+
+def test_update_not_due_on_wednesday(tmp_path):
+    out = _due(tmp_path, datetime(2026, 11, 25, 6, 0, tzinfo=UTC))
+    assert out["due"] is False and out["week"] == "2026-W48"
+
+
+def test_update_due_uses_team_local_date(tmp_path):
+    # Wednesday 23:30 UTC is already Thursday in Berlin.
+    assert _due(tmp_path, datetime(2026, 11, 25, 23, 30, tzinfo=UTC))["due"] is True
+
+
+def test_update_shifts_to_next_working_day_after_holiday(tmp_path):
+    hol = ["2026-11-26"]
+    assert _due(tmp_path / "a", datetime(2026, 11, 26, 6, 0, tzinfo=UTC), hol)["due"] is False
+    assert _due(tmp_path / "b", datetime(2026, 11, 27, 6, 0, tzinfo=UTC), hol) == {
+        "due": True, "week": "2026-W48", "weekday": "thu"}
+
+
+def test_update_week_id_is_iso_week_at_year_end():
+    from em.plan.track import update_due
+    assert update_due(date(2026, 12, 31), "thu", [])["week"] == "2026-W53"
+    assert update_due(date(2027, 1, 1), "thu", [])["week"] == "2026-W53"

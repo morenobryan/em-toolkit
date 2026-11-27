@@ -31,7 +31,7 @@ from em.plan.page import build_planning_model, render_planning_html, render_plan
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json
 from em.plan.timeoff import active_time_off
-from em.plan.track import plan_report, project_flags, record_snapshots
+from em.plan.track import plan_report, project_flags, record_snapshots, update_due
 from em.runlog import last_success
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
@@ -412,6 +412,23 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
             typer.echo(f"  flag: {fl['text']}")
     s = out["sprint"]
     typer.echo(f"sprint {s['start']}..{s['end']}: commit {s['low']:g} to {s['high']:g} {s['unit']}, {s['status']}")
+
+
+@plan_app.command("update-due")
+def plan_update_due_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                        json_out: JsonOpt = False, now: NowOpt = None) -> None:
+    """Is the weekly stakeholder update due today (team-local)? Also the ISO week id for replacing drafts."""
+    cfg = _load(config, data)
+    team_cfg = _team(config, data, team)
+    try:
+        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+        out = update_due(today, cfg.update.weekday, load_holidays(config, data))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    typer.echo(f"update {'due' if out['due'] else 'not due'} today ({out['weekday']}, week {out['week']})")
 
 
 # ------------------------------------------------------------------ the planning page

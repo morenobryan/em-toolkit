@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import ClassVar, Literal
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import previous_working_day
+from em.ceremonies.workdays import is_working_day, next_working_day, previous_working_day
 from em.compute import write_snapshots
 from em.config import TeamConfig
 from em.health.followthrough import point_in_time_row
@@ -318,6 +318,21 @@ def _report_project(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
         "changes_note": None if then is not None else NO_LAST_WEEK,
         "flags": _flag_json(flags), "notes": list(fc.notes),
     }
+
+
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
+
+
+def update_due(today: date, weekday: str, holidays: Iterable[date]) -> dict:
+    """Is the stakeholder update due on `today` (team-local date)? It is due on `weekday` of today's ISO
+    week, shifted to the next working day of the same week when that day is a holiday."""
+    holidays = list(holidays)
+    day = today - timedelta(days=today.weekday()) + timedelta(days=_WEEKDAYS.index(weekday))
+    if not is_working_day(day, holidays):
+        day = next_working_day(day, holidays)
+    iso = today.isocalendar()
+    due = day == today and day.isocalendar()[:2] == iso[:2]
+    return {"due": due, "week": f"{iso[0]}-W{iso[1]:02d}", "weekday": weekday}
 
 
 def plan_report(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, today: date,
