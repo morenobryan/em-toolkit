@@ -140,3 +140,16 @@ def test_writes_only_to_data_repo(tmp_path, monkeypatch):
     assert runner.invoke(app, ["plan", "set-republish", "manual", "--data", str(data)]).exit_code == 0
     assert not (code / "config").exists()
     assert (data / "config" / "planning.yaml").exists()
+
+
+@pytest.mark.parametrize("cmd", [["show-config"], ["flags"], ["flags", "--json"]])
+def test_malformed_planning_yaml_fails_cleanly(tmp_path, cmd):
+    data = _data(tmp_path)
+    path = writable_planning_path(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("projects: [unclosed\n  flags: {", encoding="utf-8")
+    r = _run(tmp_path, data, *cmd)
+    assert r.exit_code == 1, r.output
+    assert "error:" in r.output  # a clean message, not an uncaught exception
+    assert r.exception is None or isinstance(r.exception, SystemExit)
+    assert "Traceback" not in r.output

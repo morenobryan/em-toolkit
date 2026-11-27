@@ -9,6 +9,7 @@ from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import typer
+import yaml
 from pydantic import ValidationError
 
 from em.model import Project, ProjectMilestone
@@ -49,7 +50,7 @@ def _fail(msg: str, code: int = 1):
 def _load(config: Path, data: Path) -> PlanningConfig:
     try:
         return load_planning(config, data)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
 
 
@@ -190,7 +191,7 @@ def plan_sprint_cmd(
                             load_holidays(config, data), load_after_hours(config))
         keys = [k.strip() for k in candidates.split(",") if k.strip()] if candidates is not None else None
         plan = plan_sprint(ctx, store, load_holidays(config, data), active_time_off(store), out_days, keys)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     if json_out:
         typer.echo(json.dumps(sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
@@ -262,7 +263,7 @@ def _forecast(project: str, team: str | None, config: Path, data: Path, now: str
                             holidays, load_after_hours(config))
         return forecast_project(ctx, store, cfg, tracked[pid], holidays, active_time_off(store),
                                 growth_mult, out_days, target)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
 
 
@@ -347,7 +348,7 @@ def _context(config: Path, data: Path, team: str | None, now: str | None):
         holidays = load_holidays(config, data)
         ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
                             holidays, load_after_hours(config))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     return cfg, store, ctx, holidays
 
@@ -359,7 +360,7 @@ def plan_snapshot_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), 
     cfg, store, ctx, holidays = _context(config, data, team, now)
     try:
         changed = record_snapshots(store, ctx, cfg, holidays, active_time_off(store))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     typer.echo(f"{len(cfg.projects)} projects tracked, {changed} rows changed")
 
@@ -369,7 +370,10 @@ def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), dat
                    json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Early-warning flags and status per tracked project, from the stored snapshots."""
     cfg, store, ctx, holidays = _context(config, data, team, now)
-    projects = project_flags(store, ctx, cfg, holidays)
+    try:
+        projects = project_flags(store, ctx, cfg, holidays)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        _fail(str(exc))
     if json_out:
         typer.echo(json.dumps({"projects": projects}, sort_keys=True, indent=2, ensure_ascii=False))
         return
@@ -391,7 +395,7 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
     try:
         today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
         out = plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
@@ -427,7 +431,7 @@ def plan_update_due_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config")
     try:
         today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         out = update_due(today, cfg.update.weekday, load_holidays(config, data))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
@@ -451,7 +455,7 @@ def plan_build_cmd(
     _load(config, data)  # a broken planning.yaml fails here with a clear message
     try:
         model = build_planning_model(JsonlStore(data), config, data, team_cfg, _now(now))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         _fail(str(exc))
     if json_out:
         typer.echo(render_planning_json(model), nl=False)
