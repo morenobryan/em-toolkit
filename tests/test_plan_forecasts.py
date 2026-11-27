@@ -277,14 +277,49 @@ def test_backtest_cache_key_change_recomputes(monkeypatch):
     ctx = _small(ctx)
     calls = _count_sims(monkeypatch)
     backtest_rows(ctx, store, "items")
-    calls.clear()
-    params = ctx.catalogue.params.model_copy(update={"plan_backtest_trials": 50})
-    changed = dataclasses.replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params}))
-    backtest_rows(changed, store, "items")
-    assert calls
+    for update in ({"plan_backtest_trials": 50}, {"plan_horizon_weeks": 60}, {"plan_own_window_weeks": 6}):
+        calls.clear()
+        params = ctx.catalogue.params.model_copy(update=update)
+        changed = dataclasses.replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params}))
+        backtest_rows(changed, store, "items")
+        assert calls, update
     calls.clear()
     backtest_rows(ctx, store, "points")  # the unit is part of the key too
     assert calls
+
+
+def test_backtest_reestimate_recomputes(monkeypatch, tmp_path):
+    proj = _completed()
+    for s in proj["issues"]:
+        s["points"] = 3
+    ctx, store = plan_ctx([proj], NOW, store_root=tmp_path)
+    calls = _count_sims(monkeypatch)
+    backtest_rows(_small(ctx), store, "points")
+    calls.clear()
+    backtest_rows(_small(ctx), store, "points")
+    assert calls == []
+    next(s for s in proj["issues"] if s.get("done_week") == -3)["points"] = 5  # re-estimated
+    ctx, store = plan_ctx([proj], NOW, store_root=tmp_path)
+    backtest_rows(_small(ctx), store, "points")
+    assert calls
+
+
+def test_backtest_cache_pruned_to_this_run(tmp_path):
+    keep, drop = _completed("c1"), _completed("c2")
+    ctx, store = plan_ctx([keep, drop], NOW, store_root=tmp_path)
+    backtest_rows(_small(ctx), store, "items")
+    state = store.read_state("plan_backtest_cache")
+    assert {k.split("|")[0] for k in state} == {"c1", "c2"}
+    stale = {"c1|items|v0|old": {"growth": 0, "no_growth": 0, "n": 1},
+             "c1|points|v1|other-unit": {"growth": 0, "no_growth": 0, "n": 1}}
+    store.write_state("plan_backtest_cache", {**state, **stale})
+    drop["status"] = "started"  # reopened: no longer completed
+    ctx, store = plan_ctx([keep, drop], NOW, store_root=tmp_path)
+    backtest_rows(_small(ctx), store, "items")
+    after = store.read_state("plan_backtest_cache")
+    items = [k for k in after if k.split("|")[1] == "items"]
+    assert len(items) == 1 and items[0].startswith("c1|") and items[0] in state
+    assert "c1|points|v1|other-unit" in after  # other units' entries are left alone
 
 
 def test_backtest_skips_ramp_windows_without_done():

@@ -8,6 +8,8 @@ issue keys, titles and the project name only, never assignees or person names.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -287,14 +289,17 @@ def by_date_sim(fc: ProjectForecast, growth_mult: float = 1.0) -> ByDateSim | No
 # ------------------------------------------------------------------ backtests
 
 
-def _project_backtest(ctx: ComputeContext, p: Project, unit: Unit, trials: int) -> dict[str, int]:
-    """Hits per segment and window count for one completed project. Windows whose done basis is
-    not the project's own (no done yet) are skipped: they would forecast at team throughput."""
+def _last_done(s: ProjectSeries) -> int | None:
+    return max((i for i, d in enumerate(s.done) if d > 0), default=None)
+
+
+def _project_backtest(ctx: ComputeContext, s: ProjectSeries, trials: int) -> dict[str, int]:
+    """Hits per segment and window count for one completed project's series. Windows whose done
+    basis is not the project's own (no done yet) are skipped: they would forecast at team throughput."""
     params = ctx.catalogue.params
     min_weeks = params.plan_min_history_weeks
     out = {"growth": 0, "no_growth": 0, "n": 0}
-    s = project_series(ctx, p.id, unit, start_date=p.start_date)
-    last_done = max((i for i, d in enumerate(s.done) if d > 0), default=None)
+    last_done = _last_done(s)
     if len(s.weeks) < min_weeks or last_done is None:
         return out
     for k in range(min_weeks, min(len(s.weeks) - 1, last_done + 1)):
@@ -317,34 +322,52 @@ def _project_backtest(ctx: ComputeContext, p: Project, unit: Unit, trials: int) 
     return out
 
 
-def _cache_key(ctx: ComputeContext, project_id: str, unit: Unit) -> str:
+def _fingerprint(s: ProjectSeries, unit: Unit) -> str:
+    """sha256 of the project's series up to its last done week (later closed weeks only add zeros),
+    so re-estimates, moves, edits and reopenings invalidate a cached result."""
+    last = _last_done(s)
+    end = last + 1 if last is not None else len(s.weeks)
+    payload = {"unit": unit, "weeks": s.weeks[:end], "done": s.done[:end], "added": s.added[:end],
+               # whether the week after the last done has closed: it decides the final window
+               "closed_after": len(s.weeks) > end}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def _cache_key(ctx: ComputeContext, project_id: str, unit: Unit, fingerprint: str) -> str:
     p = ctx.catalogue.params
     version = ctx.catalogue.get(BACKTEST_METRIC).method_version
     return (f"{project_id}|{unit}|v{version}|t{p.plan_backtest_trials}|s{p.seed}"
-            f"|m{p.plan_min_history_weeks}")
+            f"|m{p.plan_min_history_weeks}|h{p.plan_horizon_weeks}|w{p.plan_own_window_weeks}|{fingerprint}")
+
+
+def _key_unit(key: str) -> str:
+    parts = key.split("|")
+    return parts[1] if len(parts) > 1 else ""
 
 
 def backtest_rows(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> list[MetricRow]:
     """How often a completed project's actual finish fell within the P85 forecast made at past
     weeks, with growth modelled (`growth`) and without (`no_growth`). n = windows.
 
-    Completed projects don't change, so each one's results are cached in store state
-    `plan_backtest_cache` (Ruling Q8), keyed on everything that affects them."""
+    Each completed project's result is cached in store state `plan_backtest_cache` (Ruling Q8),
+    keyed on every param that affects it and a fingerprint of the project's series. The saved
+    state keeps only this run's keys for this unit; other units' entries are left alone, since
+    the sync makes one call per unit."""
     closed = _closed_weeks(ctx)
     if not closed:
         return []
     trials = ctx.catalogue.params.plan_backtest_trials
     cache = store.read_state(BACKTEST_CACHE_STATE)
-    fresh = dict(cache)
+    fresh = {k: v for k, v in cache.items() if _key_unit(k) != unit}
     hits = {"growth": 0, "no_growth": 0}
     n = projects = 0
     for p in store.load(Project):
         if p.status != "completed":
             continue
-        key = _cache_key(ctx, p.id, unit)
-        if key not in fresh:
-            fresh[key] = _project_backtest(ctx, p, unit, trials)
-        res = fresh[key]
+        s = project_series(ctx, p.id, unit, start_date=p.start_date)
+        key = _cache_key(ctx, p.id, unit, _fingerprint(s, unit))
+        res = cache[key] if key in cache else _project_backtest(ctx, s, trials)
+        fresh[key] = res
         hits["growth"] += res["growth"]
         hits["no_growth"] += res["no_growth"]
         n += res["n"]
