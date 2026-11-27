@@ -1,0 +1,188 @@
+"""Colour engine (spec §7.2, §7.4): metric colours and reasons, area colour, overall, "Address first".
+
+Pure functions: no wall clock (callers pass `today`), no I/O."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+from em.health.config import Area, HealthConfig, MetricRef
+from em.metrics.rows import MetricRow
+
+Colour = Literal["red", "yellow", "green", "grey"]
+
+SEVERITY: dict[str, int] = {"red": 0, "yellow": 1, "green": 2, "grey": 3}
+SPARKLINE_LEN = 12
+MAX_ADDRESS_FIRST = 3
+WITHIN = "Within normal range"
+NO_DATA = "No data"
+STATUS_REASONS = {
+    "insufficient_data": "Not enough data yet",
+    "not_configured": "Not configured",
+    "low_n": "Too few observations",
+    # Not named in the spec's grey list; green needs status ok, so a stale source is grey too.
+    "source_stale": "Source data is stale",
+}
+RATINGS = {2: "green", 1: "yellow", 0: "red"}
+ARROWS = {"up": "↑", "flat": "→", "down": "↓"}
+
+
+@dataclass(frozen=True)
+class MetricColour:
+    metric_id: str
+    colour: Colour
+    reason: str
+    value: float | None
+    unit: str
+    n: int
+    period: str | None
+    first_seen: str | None
+    sparkline: list[float | None]
+
+
+@dataclass(frozen=True)
+class AreaColour:
+    area_id: str
+    name: str
+    order: int
+    colour: Colour
+    metrics: list[MetricColour]
+
+
+# ------------------------------------------------------------------------- metric
+
+
+def _wrong_side(ref: MetricRef, r: MetricRow) -> bool:
+    if r.value is None or r.centre is None:
+        return False
+    return r.value > r.centre if ref.direction == "lower_better" else r.value < r.centre
+
+
+def _run_length(ref: MetricRef, closed: list[MetricRow], i: int) -> int:
+    k = 0
+    while i - k >= 0 and _wrong_side(ref, closed[i - k]):
+        k += 1
+    return k
+
+
+def _signal(ref: MetricRef, closed: list[MetricRow], i: int) -> tuple[Colour, str]:
+    """XmR rules. Signals only count on the wrong side of the row's centre; without a centre they
+    are not applicable. forecast.backtest_calibration (window rows, no XmR per Project 1 R8) has
+    no centre, so it is effectively green when ok (grey handled by status before this)."""
+    r = closed[i]
+    if not _wrong_side(ref, r):
+        return "green", WITHIN
+    if "beyond_limit" in r.signals:
+        side = "upper" if r.value > r.centre else "lower"  # type: ignore[operator]
+        return "red", f"Beyond the {side} limit ({r.period})"
+    if "run_of_8" in r.signals:
+        k = max(_run_length(ref, closed, i), 8)  # the signal itself guarantees at least 8
+        return "yellow", f"{k} weeks on the wrong side of normal ({r.period})"
+    if "3_of_4_near_limit" in r.signals:
+        return "yellow", f"Close to the limit 3 of the last 4 weeks ({r.period})"
+    return "green", WITHIN
+
+
+def _threshold(ref: MetricRef, r: MetricRow, unit: str) -> tuple[Colour, str]:
+    value = r.value
+    assert value is not None
+    label = f"{value:g} {unit}" if unit else f"{value:g}"
+    for colour, limit in (("red", ref.red_above), ("yellow", ref.yellow_above)):
+        if limit is not None and value > limit:
+            return colour, f"{label}, above the limit of {limit:g}"  # type: ignore[return-value]
+    return "green", WITHIN
+
+
+def _health_check(r: MetricRow, today: date, cfg: HealthConfig) -> tuple[Colour, str]:
+    days = cfg.health_check_max_age_days
+    rated_on = r.extras.get("rated_on")
+    stale = f"Not rated in the last {days} days"
+    if not isinstance(rated_on, str):
+        return "grey", stale
+    if (today - date.fromisoformat(rated_on)).days > days:
+        return "grey", stale
+    rating = RATINGS.get(int(r.value))  # type: ignore[arg-type]
+    if rating is None:
+        return "grey", NO_DATA
+    trend = str(r.extras.get("trend", "flat"))
+    colour: Colour = "yellow" if rating == "green" and trend == "down" else rating  # type: ignore[assignment]
+    return colour, f"Team rated {rating} at the {rated_on} retro, trend {ARROWS.get(trend, '→')}"
+
+
+def _classify(ref: MetricRef, closed: list[MetricRow], i: int, today: date, cfg: HealthConfig,
+              unit: str) -> tuple[Colour, str]:
+    r = closed[i]
+    if r.status != "ok":
+        return "grey", STATUS_REASONS.get(r.status, NO_DATA)
+    if r.value is None:
+        return "grey", NO_DATA
+    if ref.role == "health_check":
+        return _health_check(r, today, cfg)
+    if ref.role == "threshold":
+        return _threshold(ref, r, unit)
+    if ref.role == "band" and r.band is not None:
+        if r.band == "low":
+            return "red", "Low DORA band"
+        if r.band == "medium":
+            return "yellow", "Medium DORA band"
+        return "green", WITHIN
+    return _signal(ref, closed, i)
+
+
+def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: HealthConfig,
+                  unit: str) -> MetricColour:
+    """Colour the latest closed row (rows with extras.open_period are never coloured)."""
+    closed = [r for r in rows if not r.extras.get("open_period")]
+    spark = [r.value for r in closed[-SPARKLINE_LEN:]]
+    if not closed:
+        return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark)
+    last = len(closed) - 1
+    colour, reason = _classify(ref, closed, last, today, cfg, unit)
+    first_seen = None
+    if colour in ("red", "yellow"):
+        j = last
+        while j > 0 and _classify(ref, closed, j - 1, today, cfg, unit)[0] == colour:
+            j -= 1
+        first_seen = closed[j].period
+    r = closed[last]
+    return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark)
+
+
+# ---------------------------------------------------------------- area / overall
+
+
+def _worst(colours: list[Colour]) -> Colour:
+    known = [c for c in colours if c != "grey"]
+    return min(known, key=SEVERITY.__getitem__) if known else "grey"
+
+
+def area_colour(area: Area, metric_colours: list[MetricColour]) -> AreaColour:
+    """Worst of red/yellow/green over the metrics; grey only if every metric is grey."""
+    return AreaColour(area.id, area.name, area.order, _worst([m.colour for m in metric_colours]),
+                      list(metric_colours))
+
+
+def overall(areas: list[AreaColour]) -> tuple[Colour, int, int]:
+    """(colour, red areas, yellow areas): red if any red, else yellow if any yellow, else green.
+    Never an average. Grey only when no area has a known colour."""
+    reds = sum(a.colour == "red" for a in areas)
+    yellows = sum(a.colour == "yellow" for a in areas)
+    return _worst([a.colour for a in areas]), reds, yellows
+
+
+def _worst_metric(area: AreaColour) -> MetricColour:
+    # min() keeps the first of equal severity: ties go to health.yaml order.
+    return min(area.metrics, key=lambda m: SEVERITY[m.colour])
+
+
+def address_first(areas: list[AreaColour], cfg: HealthConfig,
+                  latest_period: str) -> list[tuple[int, AreaColour, MetricColour]]:
+    """At most 3 red/yellow areas ranked by colour, weight (higher first), recency (worst metric
+    first seen in the latest closed period), then area order. Entries are numbered from 1."""
+    weights = {a.id: a.weight for a in cfg.areas}
+    picked = [(a, _worst_metric(a)) for a in areas if a.colour in ("red", "yellow") and a.metrics]
+    picked.sort(key=lambda am: (SEVERITY[am[0].colour], -weights.get(am[0].area_id, 1.0),
+                                0 if am[1].first_seen == latest_period else 1, am[0].order))
+    return [(i, a, m) for i, (a, m) in enumerate(picked[:MAX_ADDRESS_FIRST], start=1)]
