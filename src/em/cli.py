@@ -879,9 +879,28 @@ app.add_typer(dashboard_app, name="dashboard")
 @dashboard_app.command("set-url")
 def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
     """Record the published artifact URL (data repo only)."""
-    from em.health.config import DashboardConfig, save_dashboard, writable_dashboard_path
-    save_dashboard(DashboardConfig(artifact_url=url), writable_dashboard_path(data))
+    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
+    try:
+        cfg = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    save_dashboard(cfg.model_copy(update={"artifact_url": url}), writable_dashboard_path(data))
     typer.echo(f"artifact_url: {url}")
+
+
+@dashboard_app.command("set-republish")
+def dashboard_set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
+                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
+    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
+    if mode not in ("auto", "manual"):
+        _fail("mode must be auto or manual")
+    try:
+        cfg = load_dashboard(config, data)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    save_dashboard(cfg.model_copy(update={"republish": mode}), writable_dashboard_path(data))
+    typer.echo(f"republish: {mode}")
 
 
 @dashboard_app.command("show-config")
@@ -898,6 +917,7 @@ def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Pa
 
     def human(o):
         typer.echo(f"artifact_url: {o['dashboard']['artifact_url'] or '(not set)'}")
+        typer.echo(f"republish: {o['dashboard']['republish']}")
         for a in sorted(o["health"]["areas"], key=lambda a: a["order"]):
             typer.echo(f"{a['order']}. {a['name']} (weight {a['weight']}): {', '.join(m['id'] for m in a['metrics'])}")
         typer.echo(f"health-check topics: {', '.join(o['health']['health_check_topics'])}")

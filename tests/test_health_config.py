@@ -93,3 +93,24 @@ def test_show_config_json(tmp_path):
     runner.invoke(app, ["dashboard", "set-url", "https://claude.ai/artifact/y", *d])
     out = json.loads(runner.invoke(app, ["dashboard", "show-config", "--json", *d]).stdout)
     assert out["dashboard"]["artifact_url"] == "https://claude.ai/artifact/y"
+
+
+def test_set_republish_and_setters_merge(tmp_path):
+    d = ["--config", str(ROOT / "config"), "--data", str(tmp_path / "data")]
+
+    def show():
+        return json.loads(runner.invoke(app, ["dashboard", "show-config", "--json", *d]).stdout)["dashboard"]
+
+    assert show() == {"artifact_url": None, "republish": "auto"}
+    assert runner.invoke(app, ["dashboard", "set-republish", "manual", *d]).exit_code == 0
+    assert runner.invoke(app, ["dashboard", "set-url", "https://claude.ai/artifact/z", *d]).exit_code == 0
+    assert show() == {"artifact_url": "https://claude.ai/artifact/z", "republish": "manual"}
+    assert runner.invoke(app, ["dashboard", "set-republish", "auto", *d]).exit_code == 0
+    assert show() == {"artifact_url": "https://claude.ai/artifact/z", "republish": "auto"}
+
+
+def test_set_republish_rejects_other_values(tmp_path):
+    r = runner.invoke(app, ["dashboard", "set-republish", "never", "--config", str(ROOT / "config"),
+                            "--data", str(tmp_path / "data")])
+    assert r.exit_code != 0
+    assert not (tmp_path / "data/config/dashboard.yaml").exists()

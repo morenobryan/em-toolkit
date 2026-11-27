@@ -85,6 +85,7 @@ def load_health_topics(config_dir: Path) -> list[str] | None:
 
 class DashboardConfig(ConfigModel):
     artifact_url: str | None = None
+    republish: Literal["auto", "manual"] = "auto"
 
 
 def dashboard_path(config_dir: Path, data_dir: Path) -> Path | None:

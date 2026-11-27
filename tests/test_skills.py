@@ -9,6 +9,9 @@ from em.ceremonies.config import CAPABILITY_KEYS
 
 ROOT = Path(__file__).resolve().parent.parent
 
+TOPICS = ["Easy to release", "Health of codebase", "Suitable process", "Fun", "Sustainable pace",
+          "Teamwork", "Support", "Mission", "Pawns or players"]
+
 
 @pytest.mark.parametrize("name", ["em-setup", "em-sync", "em-metrics"])
 def test_skill_frontmatter_and_no_agent_specific_tools(name):
@@ -408,3 +411,52 @@ def test_skills_share_vocabulary():
         t = _skill(n)
         assert "Target page id" in t and "Target database id" in t, n
         assert "Question property" not in t and "parent id" not in t, n
+
+
+# ------------------------------------------------------------ Project 3: health dashboard
+
+@pytest.mark.parametrize("name", ["em-health-setup", "em-health"])
+def test_health_skill_rules(name):
+    t = _skill(name)
+    fm = yaml.safe_load(t.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", t)
+    for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", t):
+        assert cmd.startswith("uv run em "), (name, cmd)
+    assert "visible only to Bryan" in t and "never share" in t.lower()
+
+
+def test_health_skill_never_computes():
+    t = _skill("em-health").lower()
+    assert "uv run em dashboard build --json" in t and "never compute" in t and "team's own rating" in t
+    assert "address first" in t and "republish: manual" in t
+
+
+def test_health_setup_flow_and_privacy():
+    t = _skill("em-health-setup")
+    assert "uv run em dashboard build --out" in t and "uv run em dashboard set-url" in t
+    assert "uv run em dashboard set-republish manual" in t and "docs/health-check.md" in t
+    assert "uv run em data push -m" in t and "private" in t and "no runtime capabilities" in t
+    assert "/tmp/" not in t and "Never edit `dashboard.yaml` by hand" in t
+
+
+def test_capture_health_check_rules():
+    t = _skill("em-capture").lower()
+    assert "em dashboard health-check" in t and "never infer a rating" in t
+    assert "uv run em dashboard show-config --json" in t and "--rated-on" in t
+
+
+def test_sync_schedule_builds_and_never_sends():
+    t = (ROOT / "schedules/sync.md").read_text().lower()
+    assert "em dashboard build" in t and "em dashboard followthrough" in t and "never send" in t
+    assert "republish: manual" in t and "never write to notion or linear" in t and "/tmp/" not in t
+
+
+def test_health_check_doc_lists_all_topics():
+    t = (ROOT / "docs/health-check.md").read_text()
+    assert all(topic in t for topic in TOPICS) and "not a validated" in t.lower()
+
+
+def test_setup_docs_project3_section():
+    t = (ROOT / "docs/setup.md").read_text()
+    assert "Project 3" in t and "em-health-setup" in t and "docs/health-check.md" in t
