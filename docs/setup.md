@@ -99,7 +99,7 @@ Do this only after the first run above works. Never create the two cloud schedul
 
 ## Project 3: team health dashboard
 
-Do this after the first run works, and after Project 2 if you want follow-through counts (they need the ceremonies config and the Notion Action Items).
+Do this after the first run works, and after Project 2 if you want follow-through counts (they need the ceremonies config and the Notion Action Items). Without them, or when a follow-through fetch or update fails, the sync skips only the follow-through update and still builds and republishes the page; its summary names the failed steps, and follow-through counts not updated since the week before show grey. Only a failed or empty build skips the republish.
 
 1. **Update the sync schedule first.** Replace its prompt with the current contents of `schedules/sync.md`. It now also reads the open Action Items (Notion) and `retro`-labelled tickets (Linear), read-only, writes the follow-through counts, builds the page and republishes it. Add the Notion and Linear connectors (read-only use) and allow the Artifact publish. It still never sends messages and never writes to Notion or Linear.
 2. **Run `em-health-setup`.** It builds the page, publishes it once as a private artifact (no runtime capabilities, never shared: only Bryan sees it), records the URL with `uv run em dashboard set-url`, pushes it with `uv run em data push -m "dashboard: artifact url"`, and asks you to run the sync schedule once to check that the page refreshes. If the schedule cannot republish, setup records `uv run em dashboard set-republish manual`; then `em-health` rebuilds and republishes the page when you ask.

@@ -519,3 +519,20 @@ def test_health_check_rows_are_pushed_after_capture():
     sched = (ROOT / "schedules/ceremonies-capture.md").read_text()
     step5 = sched[sched.index("\n5. "):sched.index("\n6. ")]
     assert "health check was recorded" in step5 and "uv run em data push -m" in step5
+
+
+def test_sync_followthrough_failure_never_blocks_build_or_republish():
+    # A3(a) / Ruling Q9: only a failed or empty build skips the republish.
+    t = (ROOT / "schedules/sync.md").read_text()
+    steps = {n: t[t.index(f"   {n}. "):] for n in range(1, 7)}
+    for n in (1, 2, 3):
+        s = steps[n][:steps[n].index(f"   {n + 1}. ")]
+        assert not re.search(r"skip[^.;]*4\.[45]", s), (n, s)
+        assert "steps 4.4 to 4.6 still run" in s, (n, s)
+    build = steps[4][:steps[4].index("   5. ")]
+    assert "skip 4.5" in build and "missing or empty" in build
+    assert "half-done" not in t
+    assert "Whatever the status, also name every failed or skipped dashboard step" in t
+    d = (ROOT / "docs/setup.md").read_text()
+    p3 = d[d.index("## Project 3"):]
+    assert "still builds and republishes" in p3 and "grey" in p3
