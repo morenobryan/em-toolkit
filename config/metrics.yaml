@@ -524,6 +524,23 @@ metrics:
     method_version: 1
     requires: [workflow]
     cross_team_safe: false
+  - id: plan.projects_at_risk
+    area: forecast
+    definition: >-
+      Tracked projects showing an early warning: a low chance, a sharp drop in the chance, or scope
+      added outrunning work done. A point-in-time count; for fixed-date projects the chance is the
+      MVP's.
+    formula: >-
+      Count of tracked projects with a low_chance, sharp_drop or scope_outrunning flag from the day's
+      planning snapshots, written for the week containing the day of the run. n = tracked projects.
+      With no tracked projects the row is not_configured.
+    sources: [linear]
+    unit: projects
+    period_kind: week
+    min_n: 0
+    method_version: 1
+    requires: [workflow]
+    cross_team_safe: false
   - id: wellbeing.after_hours_share
     area: wellbeing
     definition: >-

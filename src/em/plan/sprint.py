@@ -126,3 +126,19 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         unit=unit, unit_reason=reason, low=low, high=high, pulled_in=pulled, status=status,
         capacity=cap, ratio=sum(ratios) / len(ratios), adjusted_since=adjusted_since(records),
         candidates=candidates)
+
+
+def sprint_json(plan: SprintPlan) -> dict:
+    """Sources and counts only: no person names."""
+    return {
+        "start": plan.start.isoformat(), "end": plan.end.isoformat(), "weeks": plan.weeks,
+        "source": plan.source, "cycle_number": plan.cycle_number,
+        "unit": plan.unit, "unit_reason": plan.unit_reason,
+        "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
+        "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
+                     "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
+        "ratio": plan.ratio,
+        "adjusted_since": plan.adjusted_since.isoformat() if plan.adjusted_since else None,
+        "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}
+                       for c in plan.candidates],
+    }

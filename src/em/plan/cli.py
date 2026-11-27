@@ -6,6 +6,7 @@ import json
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Optional
+from zoneinfo import ZoneInfo
 
 import typer
 from pydantic import ValidationError
@@ -27,8 +28,9 @@ from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
 from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_project
 from em.plan.sim import cut_chance
-from em.plan.sprint import SprintPlan, plan_sprint
+from em.plan.sprint import plan_sprint, sprint_json
 from em.plan.timeoff import active_time_off
+from em.plan.track import plan_report, project_flags, record_snapshots
 from em.runlog import last_success
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
@@ -171,22 +173,6 @@ def plan_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("d
         typer.echo("projects: (none tracked)")
 
 
-def _sprint_json(plan: SprintPlan) -> dict:
-    """Sources and counts only: no person names."""
-    return {
-        "start": plan.start.isoformat(), "end": plan.end.isoformat(), "weeks": plan.weeks,
-        "source": plan.source, "cycle_number": plan.cycle_number,
-        "unit": plan.unit, "unit_reason": plan.unit_reason,
-        "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
-        "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
-                     "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
-        "ratio": plan.ratio,
-        "adjusted_since": plan.adjusted_since.isoformat() if plan.adjusted_since else None,
-        "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}
-                       for c in plan.candidates],
-    }
-
-
 @plan_app.command("sprint")
 def plan_sprint_cmd(
     out_days: Annotated[float, typer.Option("--out-days", help="Extra person-days out this sprint.")] = 0.0,
@@ -206,7 +192,7 @@ def plan_sprint_cmd(
     except (OSError, ValueError) as exc:
         _fail(str(exc))
     if json_out:
-        typer.echo(json.dumps(_sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
+        typer.echo(json.dumps(sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
         return
     label = f"cycle {plan.cycle_number}" if plan.cycle_number is not None else f"{plan.weeks} weeks"
     typer.echo(f"sprint {plan.start}..{plan.end} ({label}, {plan.unit}: {plan.unit_reason})")
@@ -365,3 +351,85 @@ def plan_by_date_cmd(
         typer.echo(f"  {r.key} {r.title} ({r.size:g}){' [MVP]' if r.mvp else ''}: {c:.0%} {b}")
     if cut is not None:
         typer.echo(f"top {cut}: chance {_pct(cut_value)}")
+
+
+# ------------------------------------------------------------------ tracking, flags and report
+
+
+def _context(config: Path, data: Path, team: str | None, now: str | None):
+    """(planning config, store, context, holidays), loaded as `em plan sprint` does."""
+    cfg = _load(config, data)
+    team_cfg = _team(config, data, team)
+    try:
+        _, catalogue, _ = load_config(config, data)
+        store = JsonlStore(data)
+        holidays = load_holidays(config, data)
+        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
+                            holidays, load_after_hours(config))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    return cfg, store, ctx, holidays
+
+
+@plan_app.command("snapshot")
+def plan_snapshot_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      now: NowOpt = None) -> None:
+    """Record today's forecast snapshot per tracked project, the at-risk count and the backtests (idempotent)."""
+    cfg, store, ctx, holidays = _context(config, data, team, now)
+    try:
+        changed = record_snapshots(store, ctx, cfg, holidays, active_time_off(store))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    typer.echo(f"{len(cfg.projects)} projects tracked, {changed} rows changed")
+
+
+@plan_app.command("flags")
+def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                   json_out: JsonOpt = False, now: NowOpt = None) -> None:
+    """Early-warning flags and status per tracked project, from the stored snapshots."""
+    cfg, store, ctx, holidays = _context(config, data, team, now)
+    projects = project_flags(store, ctx, cfg, holidays)
+    if json_out:
+        typer.echo(json.dumps({"projects": projects}, sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    if not projects:
+        typer.echo("projects: (none tracked)")
+    for p in projects:
+        typer.echo(f"{p['name'] or p['project_id']} ({p['status']}, snapshot {p['snapshot_day'] or 'none'})")
+        for f in p["flags"]:
+            typer.echo(f"  {f['kind']}: {f['text']}")
+        if not p["flags"]:
+            typer.echo("  no flags")
+
+
+@plan_app.command("report")
+def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                    json_out: JsonOpt = False, now: NowOpt = None) -> None:
+    """Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint."""
+    cfg, store, ctx, holidays = _context(config, data, team, now)
+    try:
+        today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
+        out = plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+        return
+    typer.echo(f"data as of {out['data_as_of'] or '-'}")
+    for p in out["projects"]:
+        typer.echo(f"{p['name'] or p['project_id']} ({p['kind']}): {p['status']}, target {p['target'] or '-'}")
+        f = p["finish"]
+        typer.echo(f"  finish P50 {f['p50'] or '-'}, P85 {f['p85'] or '-'}, P95 {f['p95'] or '-'}")
+        if p["mvp"] is not None:
+            typer.echo(f"  MVP {p['mvp']['name'] or '-'}: chance {_pct(p['mvp']['chance'])}, "
+                       f"{len(p['mvp']['will'])} issues will make it")
+        c = p["changes"]
+        if c is None:
+            typer.echo(f"  {p['changes_note']}")
+        else:
+            typer.echo(f"  since {c['since']}: chance {_pct(c['chance_then'])} -> {_pct(c['chance_now'])}, "
+                       f"remaining {c['remaining_then']:g} -> {c['remaining_now']:g}, added {c['scope_added']:g}")
+        for fl in p["flags"]:
+            typer.echo(f"  flag: {fl['text']}")
+    s = out["sprint"]
+    typer.echo(f"sprint {s['start']}..{s['end']}: commit {s['low']:g} to {s['high']:g} {s['unit']}, {s['status']}")

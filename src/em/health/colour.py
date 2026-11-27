@@ -119,7 +119,8 @@ def _classify(ref: MetricRef, closed: list[MetricRow], i: int, today: date, cfg:
               unit: str) -> tuple[Colour, str]:
     r = closed[i]
     if r.status != "ok":
-        return "grey", STATUS_REASONS.get(r.status, NO_DATA)
+        reason = r.extras.get("reason")  # a row may say why it isn't ok ("No tracked projects")
+        return "grey", reason if isinstance(reason, str) else STATUS_REASONS.get(r.status, NO_DATA)
     if r.value is None:
         return "grey", NO_DATA
     if ref.role == "health_check":
