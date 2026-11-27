@@ -1,0 +1,55 @@
+"""Dashboard staleness: how many scheduled refreshes were really missed."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from em.ceremonies.workdays import is_working_day
+from em.health.config import HealthConfig
+
+
+@dataclass(frozen=True)
+class Staleness:
+    stale: bool
+    reason: str | None
+    last_success: datetime | None
+    missed_slots: int
+
+
+def _parse(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def _at(run: dict) -> datetime:
+    return _parse(run.get("finished_at") or run["started_at"])
+
+
+def _missed(last: datetime, now: datetime, zone: ZoneInfo, cfg: HealthConfig, holidays: list[date]) -> int:
+    slots = [time.fromisoformat(s) for s in cfg.slots]
+    day = last.astimezone(zone).date()
+    end = now.astimezone(zone).date()
+    count = 0
+    while day <= end:
+        if is_working_day(day, holidays):
+            for t in slots:
+                inst = datetime.combine(day, t, tzinfo=zone)
+                if last < inst <= now:
+                    count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def staleness(runs: list[dict], now: datetime, tz: str, cfg: HealthConfig, holidays: list[date]) -> Staleness:
+    oks = [r for r in runs if r.get("status") == "ok"]
+    if not oks:
+        return Staleness(True, "No successful run yet", None, 0)
+    last = max(_at(r) for r in oks)
+    missed = _missed(last, now, ZoneInfo(tz), cfg, holidays)
+    latest = max(runs, key=_at)
+    if latest.get("status") != "ok":
+        return Staleness(True, f"Last run was {latest.get('status')}", last, missed)
+    if missed >= cfg.stale_missed_slots:
+        return Staleness(True, f"Missed {missed} scheduled refreshes", last, missed)
+    return Staleness(False, None, last, missed)
