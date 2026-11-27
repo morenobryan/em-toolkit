@@ -37,7 +37,7 @@ def test_series_dates_scope_by_join_not_creation(tmp_path):
     ]}], NOW, tmp_path)
     s = project_series(ctx, "p1", "items")
     assert s.weeks == [wk(-3), wk(-2), wk(-1)]
-    assert s.added == [1.0, 1.0, 0.0]
+    assert s.added == [0.0, 1.0, 0.0]  # a is the baseline scope; b is growth
     assert s.done == [0.0, 0.0, 1.0]
     a = next(i for i in ctx.issues if i.id == "a")
     assert week_id(joined_at(a, ctx.events), TZ) == wk(-3)
@@ -58,10 +58,10 @@ def test_series_leaving_and_canceled_reduce_added(tmp_path):
     ]}], NOW, tmp_path)
     items = project_series(ctx, "p1", "items")
     assert items.weeks == [wk(-4), wk(-3), wk(-2), wk(-1)]
-    assert items.added == [4.0, 1.0, -2.0, 0.0]
+    assert items.added == [0.0, 1.0, -2.0, 0.0]  # a, b, c, f are the baseline scope
     assert items.done == [0.0, 0.0, 0.0, 1.0]
     pts = project_series(ctx, "p1", "points")  # median of 1, 2, 3, 5, 8 = 3
-    assert pts.added == [9.0, 5.0, -7.0, 2.0]
+    assert pts.added == [0.0, 5.0, -7.0, 2.0]
     assert pts.done == [0.0, 0.0, 0.0, 3.0]
     assert project_series(ctx, "nope", "items") == ProjectSeries(weeks=[], done=[], added=[])
 
@@ -74,21 +74,40 @@ def test_size_of(tmp_path):
     assert size_of(b, "points", 3.0) == 3.0
 
 
+def _iso(offset: int) -> str:
+    return week_at(NOW, offset).date().isoformat()
+
+
 def test_milestone_series_uses_seen_dates(tmp_path):
     ctx, _ = plan_ctx([{"id": "p1", "milestones": [{"id": "m1", "name": "MVP"}], "issues": [
         {"id": "x", "created_week": -5, "milestone": "m1", "done_week": -1},
         {"id": "y", "created_week": -6, "joined_week": -4, "milestone": "m1"},
         {"id": "z", "created_week": -6},  # in the project, not the milestone
     ]}], NOW, tmp_path)
-    seen = {"x": f"m1@{week_at(NOW, -2).date().isoformat()}"}
+    # Milestone baseline: end of the first-seen week (y, -3); x was seen later, so it is growth.
+    seen = {"y": f"m1@{_iso(-3)}", "x": f"m1@{_iso(-2)}"}
     s = project_series(ctx, "p1", "items", milestone_id="m1", milestone_seen=seen)
-    assert s.weeks == [wk(-4), wk(-3), wk(-2), wk(-1)]
-    assert s.added == [1.0, 0.0, 1.0, 0.0]
-    assert s.done == [0.0, 0.0, 0.0, 1.0]
-    # A seen entry for another milestone is ignored: falls back to the project join.
-    stale = {"x": f"m9@{week_at(NOW, -2).date().isoformat()}"}
+    assert s.weeks == [wk(-5), wk(-4), wk(-3), wk(-2), wk(-1)]  # from x's project join
+    assert s.added == [0.0, 0.0, 0.0, 1.0, 0.0]
+    assert s.done == [0.0, 0.0, 0.0, 0.0, 1.0]
+    # A seen entry for another milestone is ignored: x falls back to its project join (-5),
+    # which is before the milestone baseline, so it is baseline scope.
+    stale = {"y": f"m1@{_iso(-3)}", "x": f"m9@{_iso(-2)}"}
     s2 = project_series(ctx, "p1", "items", milestone_id="m1", milestone_seen=stale)
-    assert s2.weeks[0] == wk(-5) and s2.added == [1.0, 1.0, 0.0, 0.0, 0.0]
+    assert s2.weeks[0] == wk(-5) and s2.added == [0.0] * 5
+
+
+def test_milestone_rollout_keeps_done_history_without_growth_spike(tmp_path):
+    ctx, _ = plan_ctx([{"id": "p1", "milestones": [{"id": "m1"}], "issues": [
+        {"id": "a", "created_week": -6, "milestone": "m1", "done_week": -4},
+        {"id": "b", "created_week": -6, "milestone": "m1", "done_week": -3},
+        {"id": "c", "created_week": -6, "milestone": "m1"},
+    ]}], NOW, tmp_path)
+    seen = {i: f"m1@{_iso(-1)}" for i in ("a", "b", "c")}  # the first update_milestone_seen run
+    s = project_series(ctx, "p1", "items", milestone_id="m1", milestone_seen=seen)
+    assert s.weeks == [wk(n) for n in range(-6, 0)]
+    assert s.done == [0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
+    assert s.added == [0.0] * 6
 
 
 def test_update_milestone_seen_first_seen_and_reset_on_move(tmp_path):
@@ -132,16 +151,43 @@ def test_pooled_growth_ratio_and_team_weekly(tmp_path):
     ctx, store = plan_ctx([
         {"id": "old", "status": "completed", "issues": [
             {"id": f"o{n}", "created_week": -8, "done_week": -7 + n} for n in range(4)] + [
-            {"id": "o9", "created_week": -6, "done_week": -2}]},  # added 5, done 5 over 8 weeks
+            {"id": "o9", "created_week": -6, "done_week": -2}]},  # growth 1, done 5 over 8 weeks
         {"id": "short", "status": "completed", "issues": [
             {"id": "s1", "created_week": -2, "done_week": -1}]},  # 2 weeks: too little history
         {"id": "live", "issues": [{"id": "l1", "created_week": -9}]},  # not completed
     ], NOW, tmp_path)
-    assert pooled_growth_ratio(ctx, store, "items") == pytest.approx(5 / 5)
+    assert pooled_growth_ratio(ctx, store, "items") == pytest.approx(1 / 5)  # only o9 is growth
     weekly = team_weekly(ctx, "items")
     assert len(weekly) <= ctx.catalogue.params.mc_window_weeks and sum(weekly) == 6.0
     empty_ctx, empty_store = plan_ctx([{"id": "live", "issues": [{"id": "l1"}]}], NOW, tmp_path / "e")
     assert pooled_growth_ratio(empty_ctx, empty_store, "items") is None
+
+
+def test_pooled_ratio_zero_without_growth(tmp_path):
+    ctx, store = plan_ctx([{"id": "p", "status": "completed", "issues": [
+        {"id": f"i{n}", "created_week": -6, "done_week": -5 + n % 4} for n in range(6)]}], NOW, tmp_path)
+    assert pooled_growth_ratio(ctx, store, "items") == 0.0
+
+
+def test_pooled_ratio_counts_only_scope_joined_after_baseline(tmp_path):
+    ctx, store = plan_ctx([{"id": "p", "status": "completed", "issues": [
+        *({"id": f"b{n}", "created_week": -6, "done_week": -5 + n % 4} for n in range(6)),
+        *({"id": f"g{n}", "created_week": -8, "joined_week": -4} for n in range(3)),
+    ]}], NOW, tmp_path)
+    assert pooled_growth_ratio(ctx, store, "items") == pytest.approx(3 / 6)
+
+
+def test_start_date_sets_the_baseline(tmp_path):
+    start = week_at(NOW, -4).date()
+    ctx, store = plan_ctx([{"id": "p", "start": start, "status": "completed", "issues": [
+        {"id": "a", "created_week": -6, "done_week": -2},
+        {"id": "b", "created_week": -5, "done_week": -2},
+        {"id": "c", "created_week": -3, "done_week": -1},
+    ]}], NOW, tmp_path)
+    s = project_series(ctx, "p", "items", start_date=start)
+    assert s.weeks[0] == wk(-6) and s.added == [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    assert project_series(ctx, "p", "items").added == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0]
+    assert pooled_growth_ratio(ctx, store, "items") == pytest.approx(1 / 3)  # uses start_date
 
 
 def _cal(segment: str, value: float | None, period: str = "2026-W47", day: int = 16) -> MetricRow:

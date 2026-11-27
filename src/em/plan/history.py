@@ -2,6 +2,10 @@
 
 Turns stored Linear issues and project-move events into each project's weekly `done` and
 `added` series. Scope is dated by when an issue joined the project, not by when it was created.
+
+`added` is scope growth (Ruling Q2): change after the baseline, which is the end of the week
+holding `Project.start_date`, or else the end of the series' first week. Scope that joined
+before the baseline is the initial scope, not growth.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from em.metrics.forecast import Unit, weekly_series
 from em.metrics.rows import ComputeContext, MetricRow
 from em.metrics.timeline import IssueTimeline
 from em.model import Issue, IssueEvent, Project
-from em.periods import week_id, weeks_between
+from em.periods import week_id, week_period, weeks_between
 from em.store.jsonl import JsonlStore
 
 MILESTONE_SEEN_STATE = "plan_milestone_seen"
@@ -58,9 +62,15 @@ def median_points(ctx: ComputeContext) -> float:
     return float(median(pts)) if pts else 1.0
 
 
-def _project_events(issue_id: str, events: Iterable[IssueEvent]) -> list[IssueEvent]:
-    return sorted((e for e in events if e.issue_id == issue_id and e.kind == "project"),
-                  key=lambda e: (e.at, e.id))
+def _project_events_by_issue(events: Iterable[IssueEvent]) -> dict[str, list[IssueEvent]]:
+    """Project-move events grouped by issue, each list sorted by time (one pass)."""
+    out: dict[str, list[IssueEvent]] = defaultdict(list)
+    for e in events:
+        if e.kind == "project":
+            out[e.issue_id].append(e)
+    for evs in out.values():
+        evs.sort(key=lambda e: (e.at, e.id))
+    return out
 
 
 def joined_at(issue: Issue, project_events: Iterable[IssueEvent]) -> datetime:
@@ -107,48 +117,84 @@ def _seen_start(value: str | None, milestone_id: str, tz: str) -> datetime | Non
 # ------------------------------------------------------------------ series
 
 
+def _week_end(at: datetime, tz: str) -> datetime:
+    return week_period(week_id(at, tz), tz).end
+
+
+def _local_midnight(day: date, tz: str) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=ZoneInfo(tz))
+
+
 def project_series(
     ctx: ComputeContext,
     project_id: str,
     unit: Unit,
     milestone_id: str | None = None,
     milestone_seen: dict[str, str] | None = None,
+    start_date: date | None = None,
 ) -> ProjectSeries:
-    """Weekly done and added scope (team timezone, closed weeks only).
+    """Weekly done and growth (team timezone, closed weeks only), from the first join.
 
-    added = size joining - size leaving - size canceled; done = size whose done_at falls in
-    the week. With `milestone_id`, members are the issues currently in that milestone, joined
-    on their `milestone_seen` date or else the date they joined the project."""
+    Baseline (Ruling Q2): the end of the week holding `start_date` (the project's
+    `Project.start_date`), else the end of the first join's week. `added` counts only changes
+    at or after the baseline: joins add, leaves and cancels subtract. `done` is size whose
+    done_at falls in the week while the issue was in the project.
+
+    With `milestone_id` (Ruling Q3), members are the issues currently in that milestone. The
+    baseline is the later of the project baseline and the end of the week of the milestone's
+    first-seen date (earliest `milestone_seen` date across its issues). An issue joins the
+    milestone on its seen date, else when it joined the project; done is counted for every
+    member, whatever its seen date."""
     tz = ctx.team.timezone
     med = median_points(ctx) if unit == "points" else 1.0
-    seen = milestone_seen or {}
+    by_issue = _project_events_by_issue(ctx.events)
+    project_moves = {i.id: _moves(i, by_issue.get(i.id, []), project_id) for i in ctx.issues}
+    project_first = min((at for mv in project_moves.values() for at, sign in mv if sign > 0), default=None)
+    if project_first is None and milestone_id is None:
+        return ProjectSeries(weeks=[], done=[], added=[])
+    baseline = (_week_end(_local_midnight(start_date, tz), tz) if start_date is not None
+                else _week_end(project_first, tz) if project_first is not None else None)
+
+    # (issue, timeline, moves) per member; moves are (time, +1 join | -1 leave | 0 history start:
+    # a milestone member's series reaches back to its project join, so its done history counts).
+    members: list[tuple[Issue, IssueTimeline, list[tuple[datetime, int]]]] = []
+    if milestone_id is None:
+        for issue in ctx.issues:
+            t = ctx.timelines.get(issue.id)
+            if t is not None and project_moves[issue.id]:
+                members.append((issue, t, project_moves[issue.id]))
+    else:
+        seen = milestone_seen or {}
+        first_seen: datetime | None = None
+        for issue in ctx.issues:
+            t = ctx.timelines.get(issue.id)
+            if t is None or issue.project_milestone_id != milestone_id:
+                continue
+            in_project = _moves(issue, by_issue.get(issue.id, []), issue.project_id) if issue.project_id else []
+            joined = min((at for at, sign in in_project if sign > 0), default=issue.created_at)
+            seen_at = _seen_start(seen.get(issue.id), milestone_id, tz)
+            if seen_at is not None:
+                first_seen = seen_at if first_seen is None else min(first_seen, seen_at)
+            members.append((issue, t, [(min(joined, seen_at or joined), 0), (seen_at or joined, 1)]))
+        if not members:
+            return ProjectSeries(weeks=[], done=[], added=[])
+        if first_seen is not None:
+            seen_end = _week_end(first_seen, tz)
+            baseline = seen_end if baseline is None else max(baseline, seen_end)
+
     added: dict[str, float] = defaultdict(float)
     done: dict[str, float] = defaultdict(float)
     first: datetime | None = None
-    for issue in ctx.issues:
-        t = ctx.timelines.get(issue.id)
-        if t is None:
-            continue
-        evs = _project_events(issue.id, ctx.events)
-        if milestone_id is None:
-            moves = _moves(issue, evs, project_id)
-        elif issue.project_milestone_id == milestone_id:
-            project_moves = _moves(issue, evs, issue.project_id) if issue.project_id else []
-            fallback = min((at for at, s in project_moves if s > 0), default=issue.created_at)
-            moves = [(_seen_start(seen.get(issue.id), milestone_id, tz) or fallback, 1)]
-        else:
-            moves = []
-        if not moves:
-            continue
+    for issue, t, moves in members:
         size = size_of(t, unit, med)
         for at, sign in moves:
-            added[week_id(at, tz)] += sign * size
-            if sign > 0 and (first is None or at < first):
-                first = at
+            first = at if first is None else min(first, at)
+            if baseline is not None and at >= baseline:
+                added[week_id(at, tz)] += sign * size
         cancel = _canceled_at(issue, t)
-        if cancel is not None and _member_at(moves, cancel):
+        if cancel is not None and baseline is not None and cancel >= baseline and _member_at(moves, cancel):
             added[week_id(cancel, tz)] -= size
-        if t.done_at is not None and not t.canceled and _member_at(moves, t.done_at):
+        if t.done_at is not None and not t.canceled and (milestone_id is not None or _member_at(moves, t.done_at)):
             done[week_id(t.done_at, tz)] += size
     if first is None:
         return ProjectSeries(weeks=[], done=[], added=[])
@@ -182,13 +228,13 @@ def team_weekly(ctx: ComputeContext, unit: Unit) -> list[float]:
 
 
 def pooled_growth_ratio(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> float | None:
-    """Sum of added / sum of done over completed projects with enough history."""
+    """Sum of growth / sum of done over completed projects with enough history."""
     min_weeks = ctx.catalogue.params.plan_min_history_weeks
     total_added = total_done = 0.0
     for p in store.load(Project):
         if p.status != "completed":
             continue
-        s = project_series(ctx, p.id, unit)
+        s = project_series(ctx, p.id, unit, start_date=p.start_date)
         if len(s.weeks) < min_weeks:
             continue
         total_added += sum(s.added)
