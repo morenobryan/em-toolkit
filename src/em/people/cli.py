@@ -34,6 +34,7 @@ from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
+from em.team import members_on
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -328,12 +329,20 @@ def register(person_app: typer.Typer) -> None:
             _fail("--source must be design_docs or manual")
         if _load(config, data).evidence.sources.get(source) != "on":
             _fail(f"evidence source {source} is off")
-        people = {p.id for p in _team(config, data, team).people}
+        team_cfg = _team(config, data, team)
+        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+        people = {p.id for p in team_cfg.people}
+        members = {p.id for p in members_on(team_cfg, today)}
         try:
-            n = import_entries(JsonlStore(data), file, source, _now(now), people=people)  # type: ignore[arg-type]
+            out = import_entries(JsonlStore(data), file, source, _now(now), people=people,  # type: ignore[arg-type]
+                                 members=members)
         except ValueError as exc:
             _fail(str(exc))
-        typer.echo(f"imported {n} new suggestions")
+        typer.echo(f"imported {out['imported']} new suggestions")
+        if out["skipped_forgotten"]:
+            typer.echo(f"{out['skipped_forgotten']} skipped (dated on or before a forget date)")
+        if out["skipped_not_member"]:
+            typer.echo(f"{out['skipped_not_member']} skipped (not a current member)")
 
     @person_app.command("forget")
     def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],

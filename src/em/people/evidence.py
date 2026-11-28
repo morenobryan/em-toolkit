@@ -153,10 +153,13 @@ class ImportItem(BaseModel):
 
 
 def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs", "manual"], now: datetime,
-                   people: Iterable[str] | None = None) -> int:
+                   people: Iterable[str] | None = None, members: Iterable[str] | None = None) -> dict[str, int]:
     """Import a JSON list of {person, date, theme, title, link, source_ref} as suggestions.
 
-    The whole file is validated before anything is written. Returns the number of new entries."""
+    The whole file is validated before anything is written. `people` are the team-config ids (an
+    unknown person is an error). Entries dated on or before the person's forget date are skipped,
+    and design docs are kept only for `members`, today's team members. Returns
+    {"imported", "skipped_forgotten", "skipped_not_member"}."""
     if source not in IMPORT_KINDS:
         raise ValueError(f"unknown import source: {source!r}")
     try:
@@ -166,7 +169,10 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     if not isinstance(raw, list):
         raise ValueError("the file must hold a JSON list of {person, date, theme, title, link, source_ref}")
     known = set(people) if people is not None else None
+    current = set(members) if members is not None else None
+    forgotten = forgotten_on(store)
     entries = []
+    skipped = {"skipped_forgotten": 0, "skipped_not_member": 0}
     for n, obj in enumerate(raw):
         try:
             item = ImportItem.model_validate(obj)
@@ -174,10 +180,16 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
             raise ValueError(f"entry {n}: {exc}") from exc
         if known is not None and item.person not in known:
             raise ValueError(f"entry {n}: unknown person {item.person!r}")
+        if item.person in forgotten and item.date <= forgotten[item.person]:
+            skipped["skipped_forgotten"] += 1
+            continue
+        if source == "design_docs" and current is not None and item.person not in current:
+            skipped["skipped_not_member"] += 1
+            continue
         entries.append(new_entry(person=item.person, day=item.date, theme=item.theme, kind=IMPORT_KINDS[source],
                                  title=item.title, link=item.link, source=source, source_ref=item.source_ref,
                                  now=now))
-    return upsert_suggestions(store, entries)
+    return {"imported": upsert_suggestions(store, entries), **skipped}
 
 
 def forgotten_on(store: JsonlStore) -> dict[str, date]:

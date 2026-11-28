@@ -240,22 +240,60 @@ def test_manual_import_rejects_quote_field(tmp_path):
 
 def test_capture_impact_lands_suggested(tmp_path):
     store = people_ctx({}, NOW)[1]
-    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW) == 1
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 1
     [e] = store.load(EvidenceEntry)
     assert (e.status, e.source, e.kind, e.theme, e.link) == (
         "suggested", "manual", "impact", "growth", "https://www.notion.so/private-note-1")
     set_status(store, e.id, "dismissed", NOW)
-    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW) == 0  # never resurrected
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0  # never resurrected
     assert store.load(EvidenceEntry)[0].status == "dismissed"
 
     doc = {**ITEM, "theme": "leadership", "title": "RFC: queue design", "source_ref": "notion:abc"}
-    assert import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW) == 1
+    assert import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW)["imported"] == 1
     d = next(e for e in store.load(EvidenceEntry) if e.source == "design_docs")
     assert (d.status, d.kind) == ("suggested", "design_doc")
 
     added = add_manual(store, "ada", date(2026, 11, 25), "delivery", "Unblocked the release", "https://x/y",
                        accepted=True, now=NOW)
     assert added.status == "accepted" and added.source == "manual"
+
+
+def test_forget_then_import_brings_nothing_old_back(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    forget(store, "ada", today=date(2026, 11, 27))
+    doc = {**ITEM, "date": "2026-10-01", "theme": "leadership", "title": "RFC: old design", "source_ref": "notion:old"}
+    out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, members={"ada", "bo"})
+    assert out == {"imported": 0, "skipped_forgotten": 1, "skipped_not_member": 0}
+    out = import_entries(store, _write(tmp_path, [{**ITEM, "date": "2026-11-27"}]), "manual", NOW)
+    assert out["imported"] == 0 and out["skipped_forgotten"] == 1  # on the forget date: skipped too
+    assert store.load(EvidenceEntry) == []
+    # After the forget date, new entries are accepted again.
+    later = {**doc, "date": "2026-11-28", "source_ref": "notion:new"}
+    assert import_entries(store, _write(tmp_path, [later]), "design_docs", NOW, members={"ada"})["imported"] == 1
+
+
+def test_design_doc_import_only_for_current_members(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    doc = {**ITEM, "person": "bo", "theme": "leadership", "title": "RFC: queue design", "source_ref": "notion:abc"}
+    out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, people={"ada", "bo"}, members={"ada"})
+    assert out == {"imported": 0, "skipped_forgotten": 0, "skipped_not_member": 1}
+    # The manual (capture) source accepts any team-config person.
+    out = import_entries(store, _write(tmp_path, [{**ITEM, "person": "bo"}]), "manual", NOW, people={"ada", "bo"},
+                         members={"ada"})
+    assert out["imported"] == 1
+
+
+def test_cli_import_skips_former_members(tmp_path):
+    data = tmp_path / "data"
+    ctx, _ = people_ctx({"people": [{"id": "ada"}, {"id": "bo", "team_end": date(2026, 10, 1)}]}, NOW, store_root=data)
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
+    save_people(PeopleConfig(), writable_people_path(data))
+    f = _write(tmp_path, [{**ITEM, "person": "bo", "source_ref": "notion:bo"}, {**ITEM, "source_ref": "notion:ada"}])
+    r = runner.invoke(app, ["person", "evidence", "import", "--config", str(CONFIG_DIR), "--data", str(data),
+                            "--now", NOW.isoformat(), "--file", str(f), "--source", "design_docs"])
+    assert r.exit_code == 0, r.output
+    assert "imported 1 new suggestions" in r.output and "1 skipped (not a current member)" in r.output
 
 
 def test_forget_removes_person_records_and_warns():
