@@ -148,7 +148,8 @@ def _inputs(config: Path, data: Path, team: str | None, person: str | None, now:
 
 
 def _slipping_text(s: dict) -> list[str]:
-    if s["status"] not in ("ok", "not_enough_time_off_data", "not_enough_history", "not_enough_available_weeks"):
+    if s["status"] not in ("ok", "stale_data", "not_enough_time_off_data", "not_enough_history",
+                           "not_enough_available_weeks"):
         return [f"{s['person']}: {s['status']} (no signal)"]
     label = "Items" if s["unit"] == "items" else "Points"
     wm, bm = s["window_median"], s["baseline_median"]
@@ -158,6 +159,7 @@ def _slipping_text(s: dict) -> list[str]:
     head = {"ok": "worth asking about: output below the usual" if s["firing"] else "no slipping signal",
             "not_enough_time_off_data": "not enough time-off data to judge (no signal)",
             "not_enough_history": "not enough history (no signal)",
+            "stale_data": "data not synced recently enough to judge (no signal)",
             "not_enough_available_weeks": f"{s['reason']} (no signal)"}[s["status"]]
     lines = [f"{s['person']}: {head}", f"  {facts}"]
     if s["rule"]:

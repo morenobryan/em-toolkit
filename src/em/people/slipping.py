@@ -14,6 +14,9 @@ It fires only when all of these hold:
   window weeks are both included and known (Ruling P10; otherwise `not_enough_available_weeks`).
   The window median and the rules read only those weeks.
 
+Only weeks that the last Linear/GitHub sync covers count as closed; when the latest closed week
+isn't covered, the status is `stale_data` (Ruling P11).
+
 A single bad week can't move the median, so it never fires. Nothing is recorded: signals are
 computed on demand.
 """
@@ -34,7 +37,7 @@ from em.people.availability import TimeOffCoverage, week_availability, week_know
 from em.people.config import PeopleConfig
 from em.people.questions import SLIPPING_QUESTIONS, pick
 from em.people.roles import RoleChange, baseline_start
-from em.people.stuck import _find, person_status, stuck_issues, waiting_issues
+from em.people.stuck import FRESH_SOURCES, _find, data_fresh_until, person_status, stuck_issues, synced_on, waiting_issues
 from em.periods import Period
 from em.plan.history import choose_unit
 from em.plan.timeoff import TimeOff
@@ -43,7 +46,7 @@ from em.stats.xmr import xmr
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
-Status = Literal["ok", "not_enough_history", "not_enough_time_off_data", "not_enough_available_weeks",
+Status = Literal["ok", "stale_data", "not_enough_history", "not_enough_time_off_data", "not_enough_available_weeks",
                  "not_configured", "not_member", "ramping"]
 
 BELOW_Q1_RULE = "3_of_4_below_q1"
@@ -155,7 +158,11 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
         return Slipping(person=person, status=status, firing=False, unit=unit)
     who = ser.who
 
-    closed = [w for w in ctx.weeks if w.end <= ctx.now]
+    # Ruling P11: a week counts as closed only when the synced data covers it.
+    fresh = data_fresh_until(ctx)
+    closed = [w for w in ctx.weeks if w.end <= fresh]
+    latest = [w for w in ctx.weeks if w.end <= ctx.now][-1:]
+    stale = bool(latest) and latest[0].end > fresh
     window = [week(p) for p in closed[-sc.window_weeks:]]
     start = baseline_start(who, team, changes)
     base_all = [week(p) for p in closed[:-sc.window_weeks] if local_dates(p, tz)[0] >= start]
@@ -170,6 +177,9 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
                   window_median=_pct(win_vals, 50))
     context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok)
 
+    if stale:
+        context = [f"Linear/GitHub data last synced {synced_on(ctx)}", *context]
+        return Slipping(status="stale_data", firing=False, context=context, **common)
     if len(window) < sc.window_weeks or len(base) < sc.min_baseline_weeks:
         return Slipping(status="not_enough_history", firing=False, context=context, **common)
     if sum(w.known for w in window) < sc.min_known_weeks:
@@ -241,6 +251,7 @@ def signals(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: s
     holidays, time_off = list(holidays), list(time_off)
     out = {
         "person": person,
+        "data_as_of": {s: ctx.data_as_of[s].isoformat() for s in sorted(FRESH_SOURCES) if s in ctx.data_as_of},
         "stuck": [_plain(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person)],
         "waiting": [_plain(w) for w in waiting_issues(ctx, store, cfg, holidays, time_off, person)],
         "slipping": slipping_dict(slipping(ctx, store, cfg, person, holidays, time_off, coverage, changes)),

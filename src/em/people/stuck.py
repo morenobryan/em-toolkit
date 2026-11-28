@@ -5,7 +5,8 @@
   completed issues, or no estimate, uses the team's overall P85 ("all sizes").
 - `long_and_quiet`: `long` and no movement by the assignee for `quiet_working_days` full working
   days. Only the assignee's own activity counts. Cycle rollovers, bots and other people's edits
-  never do, and days the assignee was off never count as quiet.
+  never do, and days the assignee was off never count as quiet. Quiet days count only up to the
+  last Linear/GitHub sync, and data more than one working day old keeps the level at `long`.
 
 Fairness comes first: when the issue's history predates actor tracking, movement is unknown and
 the level stays `long`. People who are unmapped, off the team or ramping up get no signal.
@@ -38,6 +39,8 @@ SIZE_METRIC = "estimation.cycle_time_by_size"
 ROW_PERCENTILE = 85  # the size rows carry extras.p85 only
 DAY = 86400.0
 UNKNOWN = "last attributable movement unknown"
+FRESH_SOURCES = ("linear", "github")
+STALE_WORKING_DAYS = 1  # older data than this downgrades long_and_quiet to long (Ruling P11)
 
 Status = Literal["ok", "not_configured", "not_member", "ramping"]
 
@@ -81,6 +84,18 @@ def _find(ctx: ComputeContext, person_id: str) -> Person:
 
 def _local(t: datetime, tz: str) -> date:
     return t.astimezone(ZoneInfo(tz)).date()
+
+
+def data_fresh_until(ctx: ComputeContext) -> datetime:
+    """The time up to which both Linear and GitHub data are synced (Ruling P11), at most `ctx.now`."""
+    synced = [ctx.data_as_of[s] for s in FRESH_SOURCES if s in ctx.data_as_of]
+    return min([*synced, ctx.now])
+
+
+def synced_on(ctx: ComputeContext) -> str:
+    """The team-local date of `data_fresh_until`, for context lines ("never" before any sync)."""
+    fresh = data_fresh_until(ctx)
+    return "never" if fresh.year <= 1970 else _local(fresh, ctx.team.timezone).isoformat()
 
 
 def person_status(ctx: ComputeContext, person_id: str) -> Status:
@@ -278,6 +293,9 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
     ids = {i.id for i in ctx.issues}
     comments = [c for c in store.load(IssueComment) if c.issue_id in ids]
     open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")}
+    # Ruling P11: quiet days count only up to the last sync, and stale data never says quiet.
+    fresh_day = min(_local(data_fresh_until(ctx), tz), today)
+    stale = _working_days(fresh_day, today, holidays) > STALE_WORKING_DAYS
     out: list[StuckIssue] = []
     for issue, timeline, owner, is_waiting in _candidates(ctx, cfg, person):
         if is_waiting:
@@ -299,9 +317,11 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
         quiet = None
         if known:
             since = max(d for d in (moved, _local(anchor, tz)) if d is not None)
-            quiet = sum(1 for d in _days(since + timedelta(days=1), today)
+            quiet = sum(1 for d in _days(since + timedelta(days=1), fresh_day)
                         if is_working_day(d, holidays) and _off(d, mine) < 1.0)
         level = "long_and_quiet" if quiet is not None and quiet >= cfg.stuck.quiet_working_days else "long"
+        if stale:
+            level = "long"
 
         context: list[str] = []
         off = sum(_off(d, mine) for d in _days(start, today + timedelta(days=1)) if is_working_day(d, holidays))
@@ -315,6 +335,8 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
             context.append("estimate changed after start")
         if not known:
             context.append(UNKNOWN)
+        if stale:
+            context.append(f"data last synced {synced_on(ctx)}")
 
         out.append(StuckIssue(
             issue_id=issue.id, key=issue.key, title=issue.title, person=owner.id, level=level,

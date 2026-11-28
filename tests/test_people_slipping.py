@@ -14,7 +14,7 @@ from em.people.questions import SLIPPING_QUESTIONS, pick
 from em.people.roles import RoleChange
 from em.people.slipping import signals, slipping
 from em.plan.timeoff import active_time_off
-from fixtures.peoplefix import people_ctx
+from fixtures.peoplefix import people_ctx, synced
 from fixtures.synth import CATALOGUE
 
 runner = CliRunner()
@@ -194,7 +194,7 @@ def test_signals_combined_json(tmp_path):
     ctx, store = _setup([3] * 12 + [1, 1, 1, 1], store_root=data)
     store.upsert(covered())
     out = signals(ctx, store, PeopleConfig(), "ada", [], active_time_off(store), covered(), [])
-    assert list(out) == sorted(out) == ["person", "slipping", "stuck", "waiting"]
+    assert list(out) == sorted(out) == ["data_as_of", "person", "slipping", "stuck", "waiting"]
     assert out["person"] == "ada" and out["stuck"] == [] and out["waiting"] == []
     assert out["slipping"]["firing"] is True and out["slipping"]["status"] == "ok"
     json.dumps(out)
@@ -202,10 +202,13 @@ def test_signals_combined_json(tmp_path):
     (data / "config" / "teams").mkdir(parents=True)
     save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
     args = ["--config", str(CONFIG_DIR), "--data", str(data), "--now", NOW.isoformat()]
+    r = runner.invoke(app, ["person", "slipping", *args, "--person", "ada", "--json"])
+    assert json.loads(r.output)["status"] == "stale_data"  # never synced: no judgement
+    synced(store, NOW)
     r = runner.invoke(app, ["person", "signals", *args, "--person", "ada", "--json"])
     assert r.exit_code == 0, r.output
     cli = json.loads(r.output)
-    assert sorted(cli) == ["person", "slipping", "stuck", "waiting"] and cli["slipping"]["firing"] is True
+    assert sorted(cli) == ["data_as_of", "person", "slipping", "stuck", "waiting"] and cli["slipping"]["firing"] is True
     assert "bo" not in cli["slipping"]["window"].__repr__()
     r = runner.invoke(app, ["person", "slipping", *args, "--person", "ada", "--json"])
     assert r.exit_code == 0 and json.loads(r.output)["rule"] == "3_of_4_below_q1"
@@ -224,6 +227,22 @@ def test_vacation_then_one_bad_week_does_not_fire():
     s = run([3] * 12 + [0, 0, 0, 0], specs={"time_off": off})
     assert (s.status, s.firing, s.rule, s.question) == ("not_enough_available_weeks", False, None, None)
     assert s.reason == "not enough available weeks in the window to judge"
+
+
+def test_stale_sync_does_not_fire():
+    # Ruling P11: the sync stopped two weeks ago, so the last two closed weeks look empty.
+    stale = {"linear": datetime(2026, 11, 13, 12, tzinfo=UTC), "github": datetime(2026, 11, 20, 12, tzinfo=UTC)}
+    s = run([3] * 12 + [3, 1, 0, 0], specs={"data_as_of": stale})
+    assert (s.status, s.firing, s.rule, s.question) == ("stale_data", False, None, None)
+    assert "Linear/GitHub data last synced 2026-11-13" in s.context
+    # Fresh data: the same series fires.
+    assert run([3] * 12 + [3, 1, 0, 0]).firing
+
+
+def test_signals_json_has_data_as_of():
+    ctx, store = _setup([3] * 12 + [3, 3, 3, 3])
+    out = signals(ctx, store, PeopleConfig(), "ada", [], active_time_off(store), covered(), [])
+    assert out["data_as_of"] == {"github": NOW.isoformat(), "linear": NOW.isoformat()}
 
 
 def test_two_weeks_off_and_one_bad_week_does_not_fire():

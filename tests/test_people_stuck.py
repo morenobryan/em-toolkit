@@ -93,6 +93,20 @@ def test_time_off_does_not_count_as_quiet_and_shows_as_context():
     assert "2 days of time off in this period" in s.context
 
 
+def test_stale_sync_is_not_long_and_quiet():
+    # Ruling P11: last sync Tue 24 (3 working days before Fri 27). Ada last moved it on Fri 20;
+    # Mon 23 is the only quiet day the data can see, and the level stays long.
+    stale = {"linear": at(24, 12), "github": at(25, 12)}
+    s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])], "data_as_of": stale})
+    assert (s.level, s.quiet_days) == ("long", 1)
+    assert "data last synced 2026-11-24" in s.context
+    # Synced the day before: not stale, and the days before it count as quiet.
+    s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])],
+              "data_as_of": {"linear": at(26, 12), "github": at(26, 12)}})
+    assert (s.level, s.quiet_days) == ("long_and_quiet", 3)
+    assert not any("last synced" in c for c in s.context)
+
+
 def test_context_blocked_and_estimate_changed():
     s = _one({"issues": [
         _long(comments=[{"at": at(26), "by": "ada"}],

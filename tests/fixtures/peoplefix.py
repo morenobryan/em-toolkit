@@ -14,7 +14,8 @@
      "prs": [{"number", "author", "keys", "created", "first_commit", "updated", "merged"}],
      "reviews": [{"pr": number, "author", "at", "state"}],
      "time_off": [{"person", "start", "end", "half_day", "source"}],
-     "snapshots": True}                                            # write estimation rows
+     "snapshots": True,                                            # write estimation rows
+     "data_as_of": {"linear": datetime, "github": datetime}}       # default: both at `now`
 
 Actors ("assignee", "started_by", "by"): a person id maps to that person's Linear id; any
 other string is used verbatim as a Linear user id (e.g. "lin-bryan"); None means no actor.
@@ -48,6 +49,8 @@ from em.metrics.estimation import compute_estimation
 from em.metrics.rows import ComputeContext
 from em.model import Issue, IssueComment, IssueEvent, PrReview, PullRequest, Relation
 from em.plan.timeoff import TimeOff
+from em.runlog import RunRecord, append_run
+from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
 from fixtures.synth import CATALOGUE, REPO, TEAM_ID, _ok, synth_config
 
@@ -159,10 +162,17 @@ def people_ctx(specs: dict, now: datetime, store_root=None) -> tuple[ComputeCont
                 for t in specs.get("time_off", [])]
     if records:
         store.upsert(records)
-    ctx = build_context(store, team, load_catalogue(CATALOGUE), now, {"linear": now, "github": now})
+    ctx = build_context(store, team, load_catalogue(CATALOGUE), now,
+                        specs.get("data_as_of", {"linear": now, "github": now}))
     if specs.get("snapshots", True):
         write_snapshots(store, compute_estimation(ctx))
     return ctx, store
+
+
+def synced(store: JsonlStore, at: datetime) -> None:
+    """Log a successful Linear and GitHub sync finishing at `at`, so the CLI's data_as_of is `at`."""
+    append_run(store, RunRecord("r-synced", at, at, "ok", {"linear": SyncResult("linear", True),
+                                                          "github": SyncResult("github", True)}, 0, []))
 
 
 # ------------------------------------------------------------------ peer-level activity
