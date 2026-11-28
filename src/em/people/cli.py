@@ -6,6 +6,7 @@ Everything is written to the data repo only. `register` adds the commands to the
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Optional
@@ -14,9 +15,14 @@ import typer
 import yaml
 from pydantic import TypeAdapter
 
+from em.compute import build_context
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.roles import LevelEntry, RoleChange
-from em.plan.capacity_cli import TeamOpt, _team
+from em.people.stuck import StuckIssue, person_status, stuck_issues
+from em.pipeline import data_as_of, load_config, load_holidays
+from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
+from em.plan.timeoff import active_time_off
+from em.runlog import last_success
 from em.store.jsonl import JsonlStore
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
@@ -91,6 +97,29 @@ def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
     return LevelEntry(id=identity, identity=identity, level=level.strip(), since=since)
 
 
+def _stuck_text(s: dict) -> list[str]:
+    basis = "all sizes" if s["usual_basis"] == "all_sizes" else "same size"
+    if not s["movement_known"]:
+        moved = "last attributable movement unknown"
+    elif s["last_movement"] is None:
+        moved = f"no movement by the assignee yet ({s['quiet_days']} quiet working days)"
+    else:
+        moved = f"last movement {s['last_movement']} ({s['quiet_days']} quiet working days)"
+    lines = [f"{s['key']}  {s['title']}  [{s['person']}]  {s['level']}",
+             f"  in progress {s['days_in_progress']} working days; usual {s['usual_days']:.1f} calendar days "
+             f"(P85, {basis})",
+             f"  {moved}"]
+    lines += [f"  - {c}" for c in s["context"] if c != "last attributable movement unknown"]
+    lines.append(f"  ask: {s['question']}")
+    return lines
+
+
+def _stuck_dict(s: StuckIssue) -> dict:
+    out = asdict(s)
+    out["last_movement"] = s.last_movement.isoformat() if s.last_movement else None
+    return out
+
+
 def register(person_app: typer.Typer) -> None:
     levels_app = typer.Typer(help="Engineer levels by identity (private data store).", no_args_is_help=True)
     peers_app = typer.Typer(help="Peer comparison switch (off until approved).", no_args_is_help=True)
@@ -117,6 +146,37 @@ def register(person_app: typer.Typer) -> None:
             typer.echo(json.dumps(out, sort_keys=True))
         else:
             typer.echo(yaml.safe_dump(out, sort_keys=False, allow_unicode=True).rstrip())
+
+    @person_app.command("stuck")
+    def person_stuck(person: Annotated[Optional[str], typer.Option("--person", help="Person id from the team config.")] = None,
+                     team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                     now: NowOpt = None, json_out: JsonOpt = False) -> None:
+        """Open issues in progress much longer than usual for their size (private 1:1 prep)."""
+        team_cfg = _team(config, data, team)
+        if person is not None and person not in {p.id for p in team_cfg.people}:
+            _fail(f"unknown person: {person!r}")
+        cfg = _load(config, data)
+        try:
+            _, catalogue, _ = load_config(config, data)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            _fail(str(exc))
+        store = JsonlStore(data)
+        holidays = load_holidays(config, data)
+        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)), holidays)
+        items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, active_time_off(store), person)]
+        out: dict = {"issues": items}
+        if person is not None:
+            out = {"person": person, "status": person_status(ctx, person), **out}
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+            return
+        if person is not None and out["status"] != "ok":
+            typer.echo(f"{person}: {out['status']} (no signal)")
+            return
+        if not items:
+            typer.echo("no stuck work")
+        for s in items:
+            typer.echo("\n".join(_stuck_text(s)))
 
     @person_app.command("role-change")
     def person_role_change(person: Annotated[str, typer.Argument(help="Person id from the team config.")],

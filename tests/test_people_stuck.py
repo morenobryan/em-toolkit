@@ -1,0 +1,184 @@
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from em.cli import app
+from em.config import save_team
+from em.model import IssueComment
+from em.people.config import PeopleConfig, StuckConfig
+from em.people.questions import SLIPPING_QUESTIONS, STUCK_QUESTIONS, pick
+from em.people.stuck import last_movement, person_status, stuck_issues
+from em.plan.timeoff import active_time_off
+from fixtures.peoplefix import people_ctx
+from fixtures.synth import CATALOGUE
+
+runner = CliRunner()
+NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)  # Friday
+CONFIG_DIR = Path(CATALOGUE).parent
+# 8 done size-3 issues of 7.0 calendar days (5 working days): P85 by size is 7.0.
+SIZE3 = {"count": 8, "points": 3, "cycle_days": 7.0}
+
+
+def at(day: int, hour: int = 10) -> datetime:
+    return datetime(2026, 11, day, hour, 0, tzinfo=UTC)
+
+
+def _long(iid="a1", assignee="ada", points=3, **kw) -> dict:
+    """In progress since Thu 19 Nov: 8.2 calendar days, 6 working days by Friday 27."""
+    return {"id": iid, "assignee": assignee, "points": points, "started": at(19, 8), **kw}
+
+
+def _run(specs, cfg=None, person=None, holidays=()):
+    ctx, store = people_ctx({"history": [SIZE3], **specs}, NOW)
+    return stuck_issues(ctx, store, cfg or PeopleConfig(), list(holidays), active_time_off(store), person=person)
+
+
+def _one(specs, **kw):
+    out = _run(specs, **kw)
+    assert len(out) == 1, out
+    return out[0]
+
+
+def test_long_vs_long_and_quiet_thresholds():
+    quiet3 = _one({"issues": [_long(comments=[{"at": at(23), "by": "ada"}])]})  # Mon; Tue-Thu quiet
+    assert (quiet3.level, quiet3.days_in_progress, quiet3.usual_days, quiet3.usual_basis) == (
+        "long_and_quiet", 6, 7.0, "size")
+    assert (quiet3.last_movement, quiet3.quiet_days, quiet3.movement_known) == (date(2026, 11, 23), 3, True)
+    assert quiet3.person == "ada" and quiet3.key == "EXA-a1"
+
+    quiet2 = _one({"issues": [_long(comments=[{"at": at(24), "by": "ada"}])]})  # Tue; Wed-Thu quiet
+    assert (quiet2.level, quiet2.quiet_days) == ("long", 2)
+
+    # within the usual time: no signal at all, however quiet
+    assert _run({"issues": [{"id": "a2", "assignee": "ada", "points": 3, "started": at(23, 8)}]}) == []
+
+
+def test_others_activity_does_not_reset_quiet():
+    base = _long(comments=[{"at": at(23), "by": "ada"}, {"at": at(26), "by": "lin-bryan"}],
+                 events=[{"at": at(25), "kind": "cycle", "from": "c1", "to": "c2", "by": None},  # rollover
+                         {"at": at(26), "kind": "project", "from": None, "to": "p1", "by": "lin-linear-bot"},
+                         {"at": at(26, 11), "kind": "project", "from": "p1", "to": "p2", "by": "lin-bryan"}])
+    prs = [{"number": 1, "author": "renovate[bot]", "keys": ["EXA-a1"], "created": at(26), "updated": at(26)},
+           {"number": 2, "author": "bryan-gh", "keys": ["EXA-a1"], "created": at(26), "updated": at(26)}]
+    reviews = [{"pr": 2, "author": "bo-synth", "at": at(26)}]
+    s = _one({"issues": [base], "prs": prs, "reviews": reviews})
+    assert (s.level, s.last_movement, s.quiet_days) == ("long_and_quiet", date(2026, 11, 23), 3)
+
+
+def test_assignee_prs_reviews_and_events_count_as_movement():
+    ctx, store = people_ctx({"history": [SIZE3], "issues": [_long(
+        events=[{"at": at(24), "kind": "project", "from": None, "to": "p1", "by": "ada"}])],
+        "prs": [{"number": 3, "author": "ADA-synth", "keys": ["exa-a1"], "created": at(20),
+                 "first_commit": at(19), "updated": at(25)},
+                {"number": 4, "author": "ada-synth", "keys": ["EXA-a1"], "created": at(21)}],
+        "reviews": [{"pr": 4, "author": "ada-synth", "at": at(26)}]}, NOW)
+    issue = next(i for i in ctx.issues if i.id == "a1")
+    ada = next(p for p in ctx.team.people if p.id == "ada")
+    comments = store.load(IssueComment)
+    assert last_movement(issue, ada, ctx, comments, ctx.prs, ctx.reviews) == date(2026, 11, 26)  # own PR reply
+    assert last_movement(issue, ada, ctx, comments, ctx.prs, []) == date(2026, 11, 25)  # PR updated
+    # a PR authored by someone else is not the assignee's movement, even when linked
+    others = [p.model_copy(update={"author": "bryan-gh"}) for p in ctx.prs]
+    assert last_movement(issue, ada, ctx, comments, others, []) == date(2026, 11, 24)  # ada's own event
+    bo = next(p for p in ctx.team.people if p.id == "bo")
+    assert last_movement(issue, bo, ctx, comments, ctx.prs, ctx.reviews) is None
+
+
+def test_time_off_does_not_count_as_quiet_and_shows_as_context():
+    s = _one({"issues": [_long(comments=[{"at": at(23), "by": "ada"}])],
+              "time_off": [{"person": "ada", "start": date(2026, 11, 25), "end": date(2026, 11, 26)}]})
+    assert (s.level, s.quiet_days) == ("long", 1)
+    assert "2 days of time off in this period" in s.context
+
+
+def test_context_blocked_and_estimate_changed():
+    s = _one({"issues": [
+        _long(comments=[{"at": at(26), "by": "ada"}],
+              events=[{"at": at(20), "kind": "estimate", "from": 3.0, "to": 3.0, "by": "ada"}]),
+        {"id": "b9", "key": "EXA-9", "assignee": None, "state": "todo", "relations": [("blocks", "a1")]},
+        {"id": "b8", "key": "EXA-8", "assignee": None, "state": "done", "done": at(20), "started": at(18),
+         "relations": [("blocks", "a1")]},
+    ]})
+    assert "blocked by EXA-9" in s.context
+    assert not any("EXA-8" in c for c in s.context)
+    assert "estimate changed after start" in s.context
+
+
+def test_size_fallback_all_sizes():
+    one = {"count": 8, "points": 1, "cycle_days": 2.0}
+    out = {s.issue_id: s for s in _run({"history": [SIZE3, one], "issues": [
+        _long("a1", points=5), _long("a2", points=3), _long("a3", points=None)]})}
+    assert out["a1"].usual_basis == "all_sizes" and out["a1"].usual_days == 7.0  # P85 of 8x2.0 + 8x7.0
+    assert out["a2"].usual_basis == "size"
+    assert out["a3"].usual_basis == "all_sizes"
+    # estimates off: every issue uses the all-sizes P85
+    off = _run({"estimates": "none", "issues": [_long("a2", points=3)]})
+    assert [(s.usual_basis, s.usual_days) for s in off] == [("all_sizes", 7.0)]
+    # sizes come from the stored estimation rows: without them, a P85 run uses all sizes
+    no_rows = _run({"snapshots": False, "issues": [_long("a2", points=3)]})
+    assert [s.usual_basis for s in no_rows] == ["all_sizes"]
+    # a percentile the rows don't carry comes from the timelines, size by size
+    p50 = PeopleConfig(stuck=StuckConfig(size_percentile=50))
+    assert [s.usual_basis for s in _run({"snapshots": False, "issues": [_long("a2", points=3)]}, cfg=p50)] == ["size"]
+    # too little history overall: no signal
+    assert _run({"history": [{"count": 3, "points": 3, "cycle_days": 1.0}], "issues": [_long()]}) == []
+
+
+def test_no_signal_in_ramp_or_waiting_state():
+    specs = {"issues": [_long("e1", assignee="ed"),  # ed joined 2026-10-09: inside the 90-day ramp
+                        _long("a1", state="waiting")]}
+    ctx, _ = people_ctx({"history": [SIZE3], **specs}, NOW)
+    assert person_status(ctx, "ed") == "ramping"
+    assert [s.issue_id for s in _run(specs)] == ["a1"]  # In Review is flagged unless configured as waiting
+    cfg = PeopleConfig(stuck=StuckConfig(waiting_states=["in review"]))
+    assert _run(specs, cfg=cfg) == []
+
+
+def test_old_events_without_actor_movement_unknown():
+    s = _one({"issues": [_long(legacy=True)]})
+    assert (s.level, s.movement_known, s.quiet_days) == ("long", False, None)
+    assert "last attributable movement unknown" in s.context
+
+
+def test_unmapped_person_not_configured():
+    people = [{"id": "ada", "linear_id": None}, {"id": "bo", "team_end": date(2026, 11, 1)},
+              {"id": "cy", "github": None}, {"id": "di"}]
+    specs = {"people": people, "issues": [_long("a1", assignee="lin-ada"), _long("b1", assignee="bo"),
+                                          _long("c1", assignee="cy"), _long("d1", assignee="di")]}
+    ctx, _ = people_ctx({"history": [{**SIZE3, "assignee": "di"}], **specs}, NOW)
+    assert [person_status(ctx, p) for p in ("ada", "bo", "cy", "di")] == [
+        "not_configured", "not_member", "not_configured", "ok"]
+    assert [s.issue_id for s in _run(specs | {"history": [{**SIZE3, "assignee": "di"}]})] == ["d1"]
+    assert _run(specs | {"history": [{**SIZE3, "assignee": "di"}]}, person="ada") == []
+
+
+def test_question_from_template_set():
+    s = _one({"issues": [_long()]})
+    assert s.question == pick(STUCK_QUESTIONS, "EXA-a1")
+    assert s.question in {t.format(key="EXA-a1") for t in STUCK_QUESTIONS}
+    assert pick(STUCK_QUESTIONS, "EXA-a1") == pick(STUCK_QUESTIONS, "EXA-a1")
+    assert len({pick(STUCK_QUESTIONS, f"EXA-{n}") for n in range(40)}) > 1
+    assert pick(SLIPPING_QUESTIONS, "ada") in SLIPPING_QUESTIONS
+
+
+def test_stuck_json_no_other_people(tmp_path):
+    data = tmp_path / "data"
+    ctx, _ = people_ctx({"history": [SIZE3], "issues": [
+        _long("a1"), {**_long("b1", assignee="bo"), "key": "EXA-77", "title": "Other person's work"}]},
+        NOW, store_root=data)
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
+    args = ["person", "stuck", "--config", str(CONFIG_DIR), "--data", str(data), "--now", NOW.isoformat()]
+    r = runner.invoke(app, [*args, "--person", "ada", "--json"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["status"] == "ok" and [i["key"] for i in out["issues"]] == ["EXA-a1"]
+    for other in ("EXA-77", "Other person", "lin-bo", "bo-synth", "Bo Synth", '"bo"'):
+        assert other not in r.output
+    r = runner.invoke(app, [*args, "--person", "ada"])
+    assert r.exit_code == 0 and "EXA-a1" in r.output and "EXA-77" not in r.output
+    r = runner.invoke(app, [*args, "--json"])
+    assert {i["key"] for i in json.loads(r.output)["issues"]} == {"EXA-a1", "EXA-77"}
+    assert runner.invoke(app, [*args, "--person", "nobody"]).exit_code == 1

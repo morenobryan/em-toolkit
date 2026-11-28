@@ -1,0 +1,282 @@
+"""Stuck work, for Bryan's private 1:1 prep: open issues in progress much longer than usual for their size.
+
+- `long`: in progress longer than the team's P85 cycle time for the issue's size. Both sides are
+  calendar days, the unit of the cycle-time rows. A size with fewer than `min_size_samples`
+  completed issues, or no estimate, uses the team's overall P85 ("all sizes").
+- `long_and_quiet`: `long` and no movement by the assignee for `quiet_working_days` full working
+  days. Only the assignee's own activity counts. Cycle rollovers, bots and other people's edits
+  never do, and days the assignee was off never count as quiet.
+
+Fairness comes first: when the issue's history predates actor tracking, movement is unknown and
+the level stays `long`. People who are unmapped, off the team or ramping up get no signal.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from em.ceremonies.workdays import is_working_day
+from em.compute import SNAPSHOT_DIR
+from em.config import Person
+from em.metrics.attribution import same_login
+from em.metrics.flow import cycle_days
+from em.metrics.rows import ComputeContext
+from em.model import Issue, IssueComment, PrReview, PullRequest
+from em.people.config import PeopleConfig
+from em.people.questions import STUCK_QUESTIONS, pick
+from em.people.roles import ramp_end
+from em.plan.timeoff import TimeOff
+from em.store.jsonl import JsonlStore
+from em.team import members_on
+
+SIZE_METRIC = "estimation.cycle_time_by_size"
+ROW_PERCENTILE = 85  # the size rows carry extras.p85 only
+DAY = 86400.0
+UNKNOWN = "last attributable movement unknown"
+
+Status = Literal["ok", "not_configured", "not_member", "ramping"]
+
+
+@dataclass(frozen=True)
+class StuckIssue:
+    issue_id: str
+    key: str
+    title: str
+    person: str  # team-config person id
+    level: Literal["long", "long_and_quiet"]
+    days_in_progress: int  # working days from the first active day up to today (today excluded)
+    usual_days: float  # the P85 cycle time in calendar days
+    usual_basis: Literal["size", "all_sizes"]
+    last_movement: date | None  # latest day of attributable movement by the assignee
+    quiet_days: int | None  # full working days since, minus time off; None when movement is unknown
+    movement_known: bool
+    context: list[str]
+    question: str
+
+
+def _find(ctx: ComputeContext, person_id: str) -> Person:
+    for p in ctx.team.people:
+        if p.id == person_id:
+            return p
+    raise KeyError(f"unknown person: {person_id!r}")
+
+
+def _local(t: datetime, tz: str) -> date:
+    return t.astimezone(ZoneInfo(tz)).date()
+
+
+def person_status(ctx: ComputeContext, person_id: str) -> Status:
+    """Whether a person can get a signal today. Raises KeyError for a person not in the team config."""
+    team = ctx.team
+    person = _find(ctx, person_id)
+    if team.section_status("people") == "needs_review" or not person.linear_id or not person.github:
+        return "not_configured"
+    today = _local(ctx.now, team.timezone)
+    if person not in members_on(team, today):
+        return "not_member"
+    if today < ramp_end(person, team):
+        return "ramping"
+    return "ok"
+
+
+# ------------------------------------------------------------------ movement
+
+
+def _linked_prs(issue: Issue, prs: Iterable[PullRequest]) -> list[PullRequest]:
+    key = issue.key.upper()
+    urls = {u.rstrip("/").lower() for u in issue.pr_urls}
+    return [p for p in prs
+            if key in {k.upper() for k in p.linear_keys}
+            or f"https://github.com/{p.repo}/pull/{p.number}".lower() in urls]
+
+
+def last_movement(issue: Issue, person: Person, ctx: ComputeContext, comments: Iterable[IssueComment],
+                  prs: Iterable[PullRequest], reviews: Iterable[PrReview]) -> date | None:
+    """Latest day (team timezone) the person moved the issue, or None when nothing is attributable.
+
+    Counts history entries whose actor is the person, their comments, and linked PRs they
+    authored: opened, a commit (first commit or last update, from the PR's creation on) and
+    their own reviews or replies on a linked PR. Review requests are not stored, so they don't
+    count. Times after `ctx.now` are ignored."""
+    stamps: list[datetime] = []
+    if person.linear_id:
+        stamps += [e.at for e in ctx.events if e.issue_id == issue.id and e.actor_id == person.linear_id]
+        stamps += [c.created_at for c in comments if c.issue_id == issue.id and c.author_id == person.linear_id]
+    if person.github:
+        linked = _linked_prs(issue, prs)
+        for p in linked:
+            if same_login(p.author, person.github):
+                stamps.append(p.created_at)
+                stamps += [t for t in (p.first_commit_at, p.updated_at) if t is not None and t >= p.created_at]
+        ids = {p.id for p in linked}
+        stamps += [r.submitted_at for r in reviews if r.pr_id in ids and same_login(r.author, person.github)]
+    stamps = [t for t in stamps if t <= ctx.now]
+    return _local(max(stamps), ctx.team.timezone) if stamps else None
+
+
+def _movement_known(issue: Issue, ctx: ComputeContext, comments: list[IssueComment]) -> bool:
+    """History synced before actors existed has no actor anywhere and no comment records."""
+    return (any(e.actor_id is not None for e in ctx.events if e.issue_id == issue.id)
+            or any(c.issue_id == issue.id for c in comments))
+
+
+# --------------------------------------------------------------- usual time
+
+
+def _pct(xs: list[float], q: int) -> float:
+    return float(np.percentile(np.asarray(xs, dtype=float), q, method="linear"))
+
+
+def _size_rows(store: JsonlStore, team_key: str) -> list[dict]:
+    """The latest stored `estimation.cycle_time_by_size` window rows for the team (newest method)."""
+    snap = store.root / SNAPSHOT_DIR
+    rows = [obj for path in (sorted(snap.glob("*.jsonl")) if snap.exists() else [])
+            for obj in store.read_partition(f"{SNAPSHOT_DIR}/{path.name}").values()
+            if obj.get("metric_id") == SIZE_METRIC and obj.get("team") == team_key
+            and obj.get("scope") == "team" and obj.get("status") != "not_configured"]
+    if not rows:
+        return []
+    newest = max(r["method_version"] for r in rows)
+    rows = [r for r in rows if r["method_version"] == newest]
+    latest = max(r["period"] for r in rows)
+    return [r for r in rows if r["period"] == latest]
+
+
+@dataclass(frozen=True)
+class _Usual:
+    by_size: dict[str, tuple[float, int]]  # segment -> (percentile days, completed n)
+    overall: float | None
+
+
+def _usual(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig) -> _Usual:
+    """Per-size values from the stored size rows; the overall value from the timelines over the
+    same trailing window (`estimation_window_weeks`), so both read the same completed issues.
+    A percentile other than 85 is not in the rows, so then sizes come from the timelines too."""
+    q, min_n = cfg.stuck.size_percentile, cfg.stuck.min_size_samples
+    rows = _size_rows(store, ctx.team.key)
+    start = (min(datetime.fromisoformat(r["period_start"]) for r in rows) if rows
+             else ctx.now - timedelta(weeks=ctx.catalogue.params.estimation_window_weeks))
+    pairs = [(t.points, cycle_days(t)) for t in ctx.timelines.values()
+             if t.done_at is not None and start <= t.done_at <= ctx.now and cycle_days(t) is not None]
+    overall = _pct([c for _, c in pairs], q) if len(pairs) >= min_n else None
+    if q == ROW_PERCENTILE:
+        by_size = {r["segment"]: (float(r["extras"]["p85"]), int(r["n"])) for r in rows
+                   if r.get("segment") is not None and r.get("extras", {}).get("p85") is not None}
+    else:
+        groups: dict[str, list[float]] = {}
+        for p, c in pairs:
+            if p is not None:
+                groups.setdefault(f"{p:g}", []).append(c)
+        by_size = {s: (_pct(cs, q), len(cs)) for s, cs in groups.items()}
+    return _Usual(by_size=by_size, overall=overall)
+
+
+def _usual_for(points: float | None, usual: _Usual, min_n: int) -> tuple[float, str] | None:
+    size = usual.by_size.get(f"{points:g}") if points is not None else None
+    if size is not None and size[1] >= min_n:
+        return size[0], "size"
+    if usual.overall is not None:
+        return usual.overall, "all_sizes"
+    return None
+
+
+# ------------------------------------------------------------------ signal
+
+
+def _days(lo: date, hi: date) -> Iterable[date]:
+    """Days lo <= d < hi."""
+    d = lo
+    while d < hi:
+        yield d
+        d += timedelta(days=1)
+
+
+def _off(day: date, mine: list[TimeOff]) -> float:
+    covering = [r for r in mine if r.start <= day <= r.end]
+    if not covering:
+        return 0.0
+    return 0.5 if all(r.half_day for r in covering) else 1.0
+
+
+def _natural(key: str) -> tuple:
+    prefix, _, num = key.rpartition("-")
+    return (prefix, 0, int(num), "") if num.isdigit() else (prefix, 1, 0, num)
+
+
+def _assigned_on(issue: Issue, person: Person, ctx: ComputeContext) -> date | None:
+    """The latest day the issue was assigned to the person; quiet time starts no earlier."""
+    days = [e.at for e in ctx.events if e.issue_id == issue.id and e.kind == "assignee"
+            and e.to_value == person.linear_id and e.at <= ctx.now]
+    return _local(max(days), ctx.team.timezone) if days else None
+
+
+def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holidays: Iterable[date],
+                 time_off: Iterable[TimeOff], person: str | None = None) -> list[StuckIssue]:
+    """Long-running open issues of the team's signal-eligible people (or one person), by issue key.
+
+    Issues in a configured waiting state get no signal."""
+    team, tz = ctx.team, ctx.team.timezone
+    holidays = set(holidays)
+    time_off = [r for r in time_off if not r.removed]
+    today = _local(ctx.now, tz)
+    usual = _usual(ctx, store, cfg)
+    ids = {i.id for i in ctx.issues}
+    comments = [c for c in store.load(IssueComment) if c.issue_id in ids]
+    waiting = {s.strip().lower() for s in cfg.stuck.waiting_states}
+    by_linear = {p.linear_id: p for p in team.people if p.linear_id}
+    open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")}
+    out: list[StuckIssue] = []
+    for issue in ctx.issues:
+        timeline = ctx.timelines[issue.id]
+        if team.workflow.states.get(issue.state_id) not in ("active", "waiting") or timeline.first_active_at is None:
+            continue
+        owner = by_linear.get(issue.assignee_id)
+        if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
+            continue
+        if {team.workflow.names.get(issue.state_id, "").lower(), issue.state_id.lower()} & waiting:
+            continue
+        found = _usual_for(timeline.points, usual, cfg.stuck.min_size_samples)
+        if found is None:
+            continue
+        usual_days, basis = found
+        if (ctx.now - timeline.first_active_at).total_seconds() / DAY <= usual_days:
+            continue
+
+        start = _local(timeline.first_active_at, tz)
+        mine = [r for r in time_off if r.person == owner.id]
+        days_in_progress = sum(1 for d in _days(start, today) if is_working_day(d, holidays))
+        moved = last_movement(issue, owner, ctx, comments, ctx.prs, ctx.reviews)
+        known = _movement_known(issue, ctx, comments)
+        quiet = None
+        if known:
+            since = max(d for d in (moved, start, _assigned_on(issue, owner, ctx)) if d is not None)
+            quiet = sum(1 for d in _days(since + timedelta(days=1), today)
+                        if is_working_day(d, holidays) and _off(d, mine) < 1.0)
+        level = "long_and_quiet" if quiet is not None and quiet >= cfg.stuck.quiet_working_days else "long"
+
+        context: list[str] = []
+        off = sum(_off(d, mine) for d in _days(start, today + timedelta(days=1)) if is_working_day(d, holidays))
+        if off:
+            context.append(f"{off:g} day{'' if off == 1 else 's'} of time off in this period")
+        blockers = sorted((o.key for o in ctx.issues if o.id in open_ids and o.id != issue.id
+                           and any(r.type == "blocks" and r.issue_id == issue.id for r in o.relations)),
+                          key=_natural)
+        context += [f"blocked by {k}" for k in blockers]
+        if timeline.reestimated:
+            context.append("estimate changed after start")
+        if not known:
+            context.append(UNKNOWN)
+
+        out.append(StuckIssue(
+            issue_id=issue.id, key=issue.key, title=issue.title, person=owner.id, level=level,
+            days_in_progress=days_in_progress, usual_days=usual_days, usual_basis=basis,
+            last_movement=moved, quiet_days=quiet, movement_known=known, context=context,
+            question=pick(STUCK_QUESTIONS, issue.key),
+        ))
+    return sorted(out, key=lambda s: _natural(s.key))
