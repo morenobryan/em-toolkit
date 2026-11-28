@@ -44,47 +44,45 @@ NOT_ENABLED = "Company comparison not enabled"
 FOCUS_TITLE = "What we're working on"
 OURS_SIGNIFICANT = 3  # Ruling C14
 
-VP_CSS = (".vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}"
+VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}"
           ".vp th,.vp td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}"
           ".vp caption{text-align:left;font-weight:600;padding:8px 0 4px}"
           ".focus{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:0 0 16px}"
           ".focus h2{margin:0 0 4px;font-size:1.125rem}"
           ".vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
-          ".subtitle{margin:0 0 4px;color:var(--muted)}")
+          ".subtitle{margin:0 0 4px;color:var(--muted)}"
+          "@media (max-width:600px){.vp{table-layout:auto;min-width:30rem}}")
 
 
 def _ours(x: float | None) -> float | None:
     return None if x is None else float(f"{x:.{OURS_SIGNIFICANT}g}")
 
 
-def _differs_from_bounds(shown: float, raw: dict) -> bool:
-    return shown not in (raw["p25"], raw["p75"])
-
-
 def _ours_at_bound(raw: dict, unit: str) -> tuple[float | None, int | None]:
     """Our value for display, and the percentage decimals for fractions. 3 significant figures
     (Ruling C14); when that equals a shown bound while the position is not "within", more digits
-    until the two differ, so the page never says "80% vs 80%, needs attention"."""
+    until the two differ, so the page never says "80% vs 80%, needs attention". If even the extra
+    digits cannot tell them apart, the default precision stays."""
     x = raw.get("ours")
     if x is None:
         return None, None
     fraction = unit == "fraction"
-    if fraction:
-        base = _ours(x)
-        if raw.get("position") in (None, "within") or round(base * 100) not in (round(raw["p25"] * 100), round(raw["p75"] * 100)):
-            return base, 0
-        for d in range(1, MAX_EXTRA_DIGITS + 1):
-            shown = round(x * 100, d)
-            if round(shown) != shown or shown not in (round(raw["p25"] * 100), round(raw["p75"] * 100)):
-                return round(x, d + 2), d
-        return round(x, MAX_EXTRA_DIGITS + 2), MAX_EXTRA_DIGITS
+    default = (_ours(x), 0)
     if raw.get("position") in (None, "within"):
-        return _ours(x), None
-    for sig in range(OURS_SIGNIFICANT, OURS_SIGNIFICANT + MAX_EXTRA_DIGITS + 1):
-        shown = float(f"{x:.{sig}g}")
-        if _differs_from_bounds(shown, raw):
-            return shown, None
-    return shown, None
+        return default
+    if fraction:  # shown as whole percentages; extra digits are decimals of the percentage
+        bounds = {round(raw["p25"] * 100), round(raw["p75"] * 100)}
+        candidates = [default, *((round(x, d + 2), d) for d in range(1, MAX_EXTRA_DIGITS + 1))]
+        shown = lambda v, d: round(v * 100, d)  # noqa: E731
+    else:
+        bounds = {raw["p25"], raw["p75"]}
+        candidates = [(float(f"{x:.{sig}g}"), None)
+                      for sig in range(OURS_SIGNIFICANT, OURS_SIGNIFICANT + MAX_EXTRA_DIGITS + 1)]
+        shown = lambda v, d: v  # noqa: E731
+    for value, decimals in candidates:
+        if shown(value, decimals or 0) not in bounds:
+            return value, decimals
+    return default[0], default[1] if fraction else None
 
 
 def _entry(raw: dict, units: dict[str, str]) -> dict:
@@ -184,8 +182,8 @@ def _row(m: dict) -> str:
 def _table(a: dict, ours_only: bool) -> str:
     cols = "<th>Metric</th><th>Ours</th>" + ("" if ours_only else "<th>Company range</th><th>Teams</th><th>Position</th>")
     rows = "".join(_row(m) for m in a["metrics"])
-    return (f'<table class="vp"><caption>{_e(a["area"])}</caption><thead><tr>{cols}</tr></thead>'
-            f"<tbody>{rows}</tbody></table>")
+    return (f'<div class="tw"><table class="vp"><caption>{_e(a["area"])}</caption><thead><tr>{cols}</tr></thead>'
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 def render_html(model: dict) -> str:

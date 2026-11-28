@@ -369,3 +369,21 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
     out = render_html(build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []))
     assert "colspan" not in out and "Arrow = our recent" not in out
     assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
+
+
+def test_vp_bound_extra_digits_give_up_gracefully(cdata, monkeypatch):
+    rep = crafted_report()
+    rep["areas"][0]["metrics"][0].update(ours=5.2000001, position="worse")
+    sd = next(m for a in rep["areas"] for m in a["metrics"] if m["metric"] == "commitment.say_do")
+    sd.update(ours=0.8000001, position="better")
+    model = model_for(cdata, monkeypatch, rep)
+    out = render_html(model)
+    assert "5.2 days" in out and "5.2000" not in out
+    assert "80%" in out and "80.0" not in out
+    assert all_metrics(model)["commitment.say_do"]["ours_decimals"] == 0
+
+
+def test_vp_tables_scroll_inside_their_own_box():
+    out = render_html(sample_model())
+    assert out.count('<div class="tw"><table') == out.count("<table")
+    assert ".tw{overflow-x:auto}" in out and "max-width:600px" in out
