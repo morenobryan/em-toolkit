@@ -7,6 +7,7 @@ from typing import ClassVar, Literal
 
 from em.config import ConfigModel, TeamConfig
 from em.model import Record, UtcDatetime
+from em.people.availability import TimeOffCoverage
 from em.store.jsonl import JsonlStore
 
 TimeOffSource = Literal["manual", "calendar", "hr"]
@@ -103,6 +104,9 @@ def import_time_off(store: JsonlStore, team: TeamConfig, entries: list[TimeOffEn
                 and (read is None or rec.person in read)):
             changes.append(rec.model_copy(update={"removed": True, "recorded_at": now}))
     store.upsert(changes)
+    if read:
+        store.upsert([TimeOffCoverage(id=_id(source, pid, lo, hi), person=pid, source=source, start=lo,
+                                      end=hi, recorded_at=now) for pid in sorted(read)])
     if source == "calendar":
         active = {p.id for p in team.people if p.team_start <= hi and (p.team_end is None or p.team_end > lo)}
         store.write_state(COVERAGE_STATE, {"as_of": now.date().isoformat(), "read": len(read & active),
