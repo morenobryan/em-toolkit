@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +7,10 @@ from em.compare.ranges import (
     AREAS, MetricComparison, compare_metric, company_weekly_median, direction_of, gap_size, round2,
 )
 from em.compare.values import COMPARED, TeamValue
+from em.config import load_catalogue
+from em.health.config import load_health
+
+ROOT = Path(__file__).resolve().parent.parent
 
 M = "flow.cycle_time"
 HI, LO = "higher_better", "lower_better"
@@ -32,8 +37,19 @@ def test_round2():
     assert round2(-3.149) == -3.1
 
 
-def test_areas_cover_compared():
-    assert set(AREAS) == set(COMPARED)
+def test_areas_in_compared_order():
+    assert tuple(AREAS) == COMPARED
+
+
+def test_real_health_directions():
+    health = load_health(ROOT / "config" / "health.yaml", load_catalogue(ROOT / "config" / "metrics.yaml"))
+    assert {m: direction_of(m, health) for m in COMPARED} == {
+        "team.throughput_per_engineer": HI, "flow.cycle_time": LO,
+        "dora.deploy_frequency": HI, "dora.change_failure_rate": LO, "dora.recovery_time": LO,
+        "commitment.say_do": HI, "velocity.cv": LO,
+        "estimation.signal_strength": HI,
+        "pr.time_to_first_review": LO, "pr.time_to_merge": LO,
+    }
 
 
 def test_direction_of_uses_health_then_fallback():
@@ -92,10 +108,23 @@ def test_all_equal_values_within():
     assert cmp(tv(6.9), others_of(7, 7, 7, 7, 7)).position == "better"
 
 
-def test_position_uses_unrounded_bounds():
-    # p75 = 3.14 unrounded (displayed 3.1); ours 3.14 is on the bound, so within
-    c = cmp(tv(3.14), others_of(1, 2, 3, 3.14, 3.14))
-    assert c.p75 == 3.1 and c.position == "within"
+def test_position_uses_displayed_bounds():
+    # p75 = 3.16 is shown as 3.2: ours 3.18 is inside what the reader sees
+    c = cmp(tv(3.18), others_of(1, 2, 3, 3.16, 3.16))
+    assert c.p75 == 3.2 and c.position == "within"
+    # p75 = 3.14 is shown as 3.1: ours 3.12 is above it
+    c = cmp(tv(3.12), others_of(1, 2, 3, 3.14, 3.14))
+    assert c.p75 == 3.1 and c.position == "worse" and gap_size(c) > 0
+
+
+def test_gap_positive_exactly_when_worse():
+    for direction in (LO, HI):
+        for ours in (-5, 0, 1.9, 2, 3, 4, 4.1, 5, 9, 50):
+            c = cmp(tv(ours), others_of(1, 2, 3, 4, 5), direction=direction)
+            assert (gap_size(c) > 0) == (c.position == "worse"), (direction, ours)
+    for ours in (3.18, 3.12, 3.2, 3.1, 3.14):  # around rounding edges
+        c = cmp(tv(ours), others_of(1, 2, 3, 3.14, 3.14))
+        assert (gap_size(c) > 0) == (c.position == "worse")
 
 
 def test_not_comparable_when_ours_ineligible():
@@ -117,6 +146,7 @@ def test_no_data_when_ours_has_no_value():
     ([10, 10, 10, 10, 11.1, 11.1, 11.1, 11.1], "up"),
     ([10, 10, 10, 10, 8.9, 8.9, 8.9, 8.9], "down"),
     ([1, 2, 3, 4, 5, 6, 7, 8], "up"),              # mean(5..8) vs mean(1..4)
+    ([5, 5, 5, 5, 5, 5, 5, 5, 5, 1, 1, 1], "down"),  # only the last 8 count
 ])
 def test_trends_flat_band(series, expected):
     c = cmp(tv(5), others_of(1, 2, 3, 4, 5), our_weekly=series, company=series)
@@ -126,12 +156,14 @@ def test_trends_flat_band(series, expected):
 
 def test_trend_edge_cases():
     base = dict(ours=tv(5), others=others_of(1, 2, 3, 4, 5))
-    # nothing before the last 4: no prior mean
-    assert cmp(**base, our_weekly=[1, 2, 3, 4]).our_trend is None
-    # None entries are skipped; an all-None half gives None
+    # fewer than 8 entries: no trend, however clear the movement
+    for n in (0, 4, 5, 6, 7):
+        assert cmp(**base, our_weekly=[1] * (n - n // 2) + [9] * (n // 2)).our_trend is None
+    # each half needs at least 2 non-null values
     assert cmp(**base, our_weekly=[None] * 4 + [1, 2, 3, 4]).our_trend is None
+    assert cmp(**base, our_weekly=[1, None, None, None, 4, 4, 4, 4]).our_trend is None
+    assert cmp(**base, our_weekly=[1, 1, 1, 1, 4, None, None, None]).our_trend is None
     assert cmp(**base, our_weekly=[1, 2, None, None, 4, 4, None, None]).our_trend == "up"
-    assert cmp(**base, our_weekly=[]).our_trend is None
     # prior mean 0: no division; 0 -> 0 is flat, 0 -> nonzero follows the sign
     assert cmp(**base, our_weekly=[0] * 8).our_trend == "flat"
     assert cmp(**base, our_weekly=[0] * 4 + [1] * 4).our_trend == "up"
@@ -154,22 +186,28 @@ def test_company_weekly_median_index_wise_with_min_teams():
               tv(1, weekly=[7, 8, 9]), tv(1, weekly=[9, 10, 9]),
               tv(1, weekly=[100, 100, 100], eligible=False)]
     # index 2 has only four non-null values from eligible teams -> None; ineligible team ignored
-    assert company_weekly_median(others, 5) == [5, 6, None]
-    assert company_weekly_median(others, 4) == [pytest.approx(5), pytest.approx(6), 9]
-    assert company_weekly_median([], 5) == []
+    assert company_weekly_median(others, 5, M) == [5, 6, None]
+    assert company_weekly_median(others, 4, M) == [pytest.approx(5), pytest.approx(6), 9]
+    assert company_weekly_median([], 5, M) == []
+
+
+def test_company_weekly_median_skips_valueless_others():
+    others = [tv(1, weekly=[1, 1]) for _ in range(4)] + [tv(None, weekly=[9, 9])]
+    assert company_weekly_median(others, 5, M) == [None, None]
+    assert company_weekly_median(others, 4, M) == [1, 1]
 
 
 def test_company_weekly_median_right_aligns_unequal_lengths():
     others = [tv(1, weekly=[1, 2]), tv(1, weekly=[2]), tv(1, weekly=[3, 4])]
-    assert company_weekly_median(others, 3) == [None, 2]
-    assert company_weekly_median(others, 2) == [2, 2]
+    assert company_weekly_median(others, 3, M) == [None, 2]
+    assert company_weekly_median(others, 2, M) == [2, 2]
 
 
 def test_company_weekly_median_is_empty_for_cycle_metrics():
     cyc = [tv(0.8, "commitment.say_do", weekly=[0.7, 0.8, 0.9, 1.0] * 2) for _ in range(6)]
-    assert company_weekly_median(cyc, 5) == []
+    assert company_weekly_median(cyc, 5, "commitment.say_do") == []
     vel = [tv(0.3, "velocity.cv", weekly=[0.3] * 8) for _ in range(6)]
-    assert company_weekly_median(vel, 5) == []
+    assert company_weekly_median(vel, 5, "velocity.cv") == []
 
 
 def test_gap_size():
@@ -182,7 +220,7 @@ def test_gap_size():
     eq = cmp(tv(8), others_of(5, 5, 5, 5, 5))                       # iqr 0 -> median*0.1 scale
     assert gap_size(eq) == pytest.approx(3 / 0.5)
     zero = cmp(tv(1), others_of(0, 0, 0, 0, 0))                     # scale floor 1e-9, no ZeroDivision
-    assert gap_size(zero) == pytest.approx(1 / 1e-9)
+    assert gap_size(zero) == 10.0                                   # capped (Ruling C12)
     assert gap_size(cmp(tv(1), others_of(1, 2))) == 0               # no range
 
 
@@ -201,7 +239,7 @@ def test_no_individual_team_value_in_output():
     planted = [1.2345, 2.3456, 3.4567, 4.5678, 5.6789, 6.7891, 7.8912]
     weekly = [[v + i * 0.001234 for i in range(8)] for v in planted]
     others = [tv(v, weekly=w) for v, w in zip(planted, weekly)]
-    company = company_weekly_median(others, 5)
+    company = company_weekly_median(others, 5, M)
     c = cmp(tv(99.99), others, our_weekly=[9.87654] * 8, company=company)
     assert c.status == "ok" and c.n_teams == 7
     nums = set(_numbers(asdict(c)))
