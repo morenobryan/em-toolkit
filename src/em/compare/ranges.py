@@ -2,7 +2,8 @@
 
 Privacy: only the rounded (2 significant figures) P25, median and P75 of the eligible other teams
 leave this module, never a minimum, a maximum or any single team's value. A trend is only a
-direction word. Position is judged on the unrounded quartiles; the rounded ones are for display."""
+direction word. Position and gap are judged on our unrounded value against the displayed (rounded)
+quartiles, so the word always agrees with what the reader sees."""
 
 from __future__ import annotations
 
