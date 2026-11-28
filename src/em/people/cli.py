@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import asdict
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Optional, get_args
 from zoneinfo import ZoneInfo
@@ -97,6 +97,15 @@ def _get(tree: dict, key: str):
     for part in key.split("."):
         tree = tree[part]
     return tree
+
+
+def _identity(raw: str) -> str:
+    """github:<login> (lower-cased, as stored) or linear:<id>; fails otherwise."""
+    identity = raw.strip()
+    kind, _, ref = identity.partition(":")
+    if kind.lower() not in ("github", "linear") or not ref:
+        _fail(f"identity must be github:<login> or linear:<id>: {raw!r}")
+    return identity.lower() if kind.lower() == "github" else f"linear:{ref}"
 
 
 def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
@@ -224,8 +233,11 @@ def _packet_text(p: dict) -> list[str]:
     lines.append("Output per available week:")
     for q in p["output"]:
         m, b = q["median_per_available_week"], q["baseline_median"]
+        left = [f"{q[k]} {label}" for k, label in (("ramp_weeks", "ramp-up"), ("unknown_weeks", "unknown-availability"))
+                if q.get(k)]
         lines.append(f"  {q['quarter']}: {q['unit']} median {'n/a' if m is None else f'{m:g}'} over {q['weeks']} weeks, "
-                     f"baseline {'n/a' if b is None else f'{b:g}'}")
+                     f"baseline {'n/a' if b is None else f'{b:g}'}"
+                     + (f" (left out: {', '.join(left)} weeks)" if left else ""))
     if p["peers"]["status"] == "disabled":
         lines.append(f"Peers: disabled. {p['peers']['reason']}")
     else:
@@ -255,8 +267,10 @@ def register(person_app: typer.Typer) -> None:
             typer.echo(f"{source}: {n} new")
         for source, reason in out["skipped"].items():
             typer.echo(f"{source}: skipped ({reason})")
-        for person, msg in out["errors"].items():
-            typer.echo(f"cross_team_reviews: {person} not searched ({msg}); retried on the next run")
+        if out["errors"]:
+            n = len(out["errors"])
+            typer.echo(f"cross_team_reviews: {n} {'person' if n == 1 else 'people'} not searched; "
+                       "retried on the next run")
 
     @evidence_app.command("list")
     def evidence_list(person: Annotated[Optional[str], typer.Option("--person", help="Person id.")] = None,
@@ -346,6 +360,9 @@ def register(person_app: typer.Typer) -> None:
     @person_app.command("forget")
     def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],
                       yes: Annotated[bool, typer.Option("--yes", help="Confirm the deletion.")] = False,
+                      identity: Annotated[Optional[list[str]], typer.Option(
+                          "--identity", help="Extra github:<login> or linear:<id> whose levels to remove "
+                                             "(repeatable; for people no longer in the team config).")] = None,
                       team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                       now: NowOpt = None) -> None:
         """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
@@ -357,11 +374,13 @@ def register(person_app: typer.Typer) -> None:
         identities = [] if match is None else [
             *([f"github:{match.github}"] if match.github else []),
             *([f"linear:{match.linear_id}"] if match.linear_id else [])]
+        identities += [_identity(i) for i in identity or []]
         out = forget(JsonlStore(data), person, identities, today=today)
         typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
                    f"{out['time_off_coverage']} time-off coverage, {out['levels']} levels")
-        if match is None:
-            typer.echo("note: not in the team config, so levels (kept by identity) were not matched")
+        if match is None and not identity:
+            typer.echo("note: not in the team config, so levels (kept by identity) were not matched; "
+                       "pass --identity to remove them")
         typer.echo(out["warning"])
         if match is not None and match.team_start <= today and (match.team_end is None or match.team_end >= today):
             typer.echo(f"{person} is still on the team; evidence after today will be collected again. "
@@ -475,7 +494,7 @@ def register(person_app: typer.Typer) -> None:
                            level: Annotated[Optional[str], typer.Option("--level", help="New level.")] = None,
                            note: Annotated[str, typer.Option("--note", help="Free-text note.")] = "",
                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
-                           team: TeamOpt = None) -> None:
+                           team: TeamOpt = None, now: NowOpt = None) -> None:
         """Record a change of allocation and/or level (data repo only)."""
         day = _date(on)
         if allocation is None and level is None:
@@ -486,7 +505,7 @@ def register(person_app: typer.Typer) -> None:
         if person not in {p.id for p in cfg.people}:
             _fail(f"unknown person: {person!r}")
         rec = RoleChange(id=f"{person}:{day}", person=person, on=day, allocation=allocation, level=level,
-                         note=note, recorded_at=datetime.now(UTC))
+                         note=note, recorded_at=_now(now))
         JsonlStore(data).upsert([rec])
         typer.echo(f"role change recorded for {person} on {day}")
 
@@ -499,6 +518,16 @@ def register(person_app: typer.Typer) -> None:
         entry = _entry(identity, level, _date(since) if since else None)
         JsonlStore(data).upsert([entry])
         typer.echo(f"{entry.identity}: {entry.level}")
+
+    @levels_app.command("remove")
+    def levels_remove(identity: Annotated[str, typer.Argument(help="github:<login> or linear:<id>.")],
+                      data: DataOpt = Path("data")) -> None:
+        """Remove one engineer's level by identity (also for people no longer in the team config)."""
+        ident = _identity(identity)
+        store = JsonlStore(data)
+        if not store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity == ident]):
+            _fail(f"no level recorded for {ident}")
+        typer.echo(f"{ident}: removed")
 
     @levels_app.command("import")
     def levels_import(file: Annotated[Path, typer.Option("--file", help="YAML or JSON list of {identity, level, since?}.")],

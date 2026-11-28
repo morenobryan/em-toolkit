@@ -257,6 +257,16 @@ def test_facts_built_in_code():
     assert slipping_dict(run([3] * 16, specs=people))["facts"] is None  # no signal, no facts
 
 
+def test_points_context_counts_unestimated_items():
+    extra = {"id": "noest", "assignee": "ada", "points": None,
+             "started": datetime(2026, 11, 9, 9, tzinfo=UTC), "done": datetime(2026, 11, 10, 9, tzinfo=UTC)}
+    s = run([3] * 12 + [3, 3, 3, 3], unit="points",
+            specs={"issues": [*series([3] * 12 + [3, 3, 3, 3], unit="points"), extra]})
+    assert s.unit == "points"
+    assert "1 of 5 completed items unestimated" in s.context
+    assert not any("unestimated" in c for c in run([3] * 16).context)  # items mode: not shown
+
+
 def test_two_weeks_off_and_one_bad_week_does_not_fire():
     off = [{"person": "ada", "start": monday(14, 16), "end": monday(15, 16) + timedelta(days=4)}]
     s = run([3] * 12 + [3, 0, 0, 0], specs={"time_off": off})

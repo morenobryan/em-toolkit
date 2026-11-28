@@ -109,6 +109,10 @@ def test_packet_peers_disabled_text(tmp_path):
             "--from", "2026-01-01", "--to", "2026-12-31"]
     r = runner.invoke(app, ["person", "packet", *args])
     assert r.exit_code == 0, r.output
+    assert "2026-Q4: items median n/a over 0 weeks, baseline 3 (left out: 7 unknown-availability weeks)" in r.output
+    store.upsert(covered())  # time off read for the year: the weeks count
+    r = runner.invoke(app, ["person", "packet", *args])
+    assert r.exit_code == 0, r.output
     assert f"Peers: disabled. {DISABLED_REASON}" in r.output and "shipped it" in r.output
     assert "2026-Q4: items median 3 over 7 weeks" in r.output
     r = runner.invoke(app, ["person", "packet", *args, "--json"])
@@ -136,3 +140,16 @@ def test_every_evidence_item_has_link(tmp_path):
     out = _build(ctx, store)
     items = [e for v in out["evidence"].values() for e in v]
     assert len(items) == 4 and all(e["link"] for e in items)
+
+
+def test_packet_quarters_leave_out_ramp_and_unknown_weeks(tmp_path):
+    # Ada joined on 2026-06-01: her 90-day ramp ends on 2026-08-30. Time off is known only to Nov 8.
+    data = tmp_path / "data"
+    specs = {"issues": series([3] * 16), "snapshots": False, "people": [{"id": "ada", "team_start": date(2026, 6, 1)}]}
+    ctx, store = people_ctx(specs, NOW, store_root=data)
+    out = packet(ctx, store, PeopleConfig(), "ada", START, END, peers_store(store.root), [], active_time_off(store),
+                 covered(end=date(2026, 11, 8)), [])
+    q3, q4 = out["output"]
+    assert (q3["quarter"], q3["weeks"], q3["ramp_weeks"], q3["unknown_weeks"]) == ("2026-Q3", 5, 4, 0)
+    assert (q4["quarter"], q4["weeks"], q4["ramp_weeks"], q4["unknown_weeks"]) == ("2026-Q4", 5, 0, 2)
+    assert q3["median_per_available_week"] == 3

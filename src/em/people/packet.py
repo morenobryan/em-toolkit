@@ -1,7 +1,8 @@
 """Facts for one person's private calibration packet over a date range.
 
-Accepted evidence by theme, output per calendar quarter, the peer-level comparison (or its disabled
-shape), and context (time off, ramp period, role changes). A later skill writes these to Bryan's
+Accepted evidence by theme, output per calendar quarter (ramp-up weeks and weeks with unknown time
+off left out of the median and counted as `ramp_weeks` and `unknown_weeks`), the peer-level
+comparison (or its disabled shape, labelled with its own date range), and context (time off, ramp period, role changes). A later skill writes these to Bryan's
 private Notion. Signals (stuck, waiting, slipping, questions) are never part of it.
 """
 
@@ -52,14 +53,20 @@ def _output(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: s
     tz, sc = ctx.team.timezone, cfg.slipping
     weeks = [(local_dates(p, tz)[0], ser.week(p)) for p in ctx.weeks if p.end <= ctx.now]
     base_from = baseline_start(ser.who, ctx.team, changes)
+    ramp = ramp_end(ser.who, ctx.team)
     out = []
     for key in sorted({_quarter(d) for d, _ in weeks if start <= d <= end}):
-        vals = [w.value for d, w in weeks if _quarter(d) == key and start <= d <= end and not w.excluded]
+        mine = [(d, w) for d, w in weeks if _quarter(d) == key and start <= d <= end]
+        # Ramp-up weeks and weeks with unknown time off are left out of the median, and counted.
+        in_ramp = [w for d, w in mine if d < ramp]
+        unknown = [w for d, w in mine if d >= ramp and not w.known]
+        vals = [w.value for d, w in mine if d >= ramp and w.known and not w.excluded]
         upto = [(d, w) for d, w in weeks if d <= _quarter_end(*key)]
         base = [w.value for d, w in upto[:-sc.window_weeks] if d >= base_from and not w.excluded]
         out.append({"quarter": f"{key[0]}-Q{key[1]}", "median_per_available_week": _pct(vals, 50),
                     "baseline_median": _pct(base, 50) if len(base) >= sc.min_baseline_weeks else None,
-                    "weeks": len(vals), "unit": ser.unit})
+                    "weeks": len(vals), "ramp_weeks": len(in_ramp), "unknown_weeks": len(unknown),
+                    "unit": ser.unit})
     return out
 
 

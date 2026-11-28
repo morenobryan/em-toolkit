@@ -659,6 +659,7 @@ def test_packet_skill_rules():
     t = _skill("em-person-packet")
     assert "adds no claims" in t and "links" in t and "Kind `calibration`" in t
     assert "uv run em person packet --person" in t and "Briefs database" in t
+    assert "`note` exactly as given" in t and "`window.from` to `window.to`" in t and "`unknown_weeks`" in t
 
 
 def test_capture_impact_rules():
@@ -675,13 +676,15 @@ def test_sync_person_steps_and_limits():
                                   "`uv run em person peers sync`", "Always run `uv run em data push")]
     assert order == sorted(order)
     assert "peers.enabled" in t and "Delete all temp files" in t and "read-only" in t
+    assert "Notion page id or Drive file id" in t
     assert "never write to Notion or Linear" in t and "Never send messages" in t
 
 
 def test_setup_skill_covers_every_setting():
     t = _skill("em-person-setup")
     for x in ("levels set", "levels import", "evidence.sources.<source> on", "evidence.docs_locations",
-              "stuck.waiting_states", "peers enable --approved-on", "works council", "person forget"):
+              "stuck.waiting_states", "peers enable --approved-on", "works council", "person forget",
+              "levels remove", "--identity", "no comment data"):
         assert x in t, x
 
 

@@ -181,7 +181,7 @@ def test_text_notes_missing_comment_data(tmp_path):
 def test_context_blocked_and_estimate_changed():
     s = _one({"issues": [
         _long(comments=[{"at": at(26), "by": "ada"}],
-              events=[{"at": at(20), "kind": "estimate", "from": 3.0, "to": 3.0, "by": "ada"}]),
+              events=[{"at": at(20), "kind": "estimate", "from": 2.0, "to": 3.0, "by": "ada"}]),
         {"id": "b9", "key": "EXA-9", "assignee": None, "state": "todo", "relations": [("blocks", "a1")]},
         {"id": "b8", "key": "EXA-8", "assignee": None, "state": "done", "done": at(20), "started": at(18),
          "relations": [("blocks", "a1")]},

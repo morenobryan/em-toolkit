@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.config import save_team
 from em.people.config import PeopleConfig, load_people, writable_people_path
-from em.people.roles import LevelEntry, RoleChange, allocation_on, baseline_start, level_on
+from em.people.roles import LevelEntry, RoleChange, allocation_on, baseline_start, level_on, ramp_end
 from em.store.jsonl import JsonlStore
 from em.team import ramp_weight
 from fixtures.synth import synth_config
@@ -179,3 +179,41 @@ def test_peers_cannot_be_enabled_without_approval(tmp_path):
     r = _cli(tmp_path, data, "peers", "enable", "--approved-on", "2026-11-01", "--note", "VP ok")
     assert r.exit_code == 0, r.output
     assert load_people(tmp_path / "config", data).peers.enabled is True
+
+
+def test_ramp_end_fitted_curve():
+    team = synth_config()
+    fitted = team.model_copy(update={"ramp": team.ramp.model_copy(update={"curve": "fitted",
+                                                                          "fitted": [0.3, 0.6, 0.9]})})
+    ada = next(p for p in fitted.people if p.id == "ada")
+    end = ramp_end(ada, fitted)
+    assert end == ada.team_start + timedelta(days=90)  # 30 days per fitted step
+    assert ramp_weight(ada, end - timedelta(days=1), fitted.ramp) < 1.0
+    assert ramp_weight(ada, end, fitted.ramp) == 1.0
+    # An internal transfer ignores the fitted curve and uses transfer_days.
+    moved = ada.model_copy(update={"internal_transfer": True})
+    assert ramp_end(moved, fitted) == ada.team_start + timedelta(days=fitted.ramp.transfer_days)
+
+
+def test_role_change_honours_now(tmp_path):
+    data = _data(tmp_path)
+    r = runner.invoke(app, ["person", "role-change", "ada", "--on", "2026-03-01", "--level", "L4",
+                            "--config", str(tmp_path / "config"), "--data", str(data), "--now", NOW.isoformat()])
+    assert r.exit_code == 0, r.output
+    assert [c.recorded_at for c in JsonlStore(data).load(RoleChange)] == [NOW]
+
+
+def test_levels_remove_and_forget_extra_identities(tmp_path):
+    data = _data(tmp_path)
+    for ident in ("github:gone-login", "linear:u-gone", "github:stay-login"):
+        assert _cli(tmp_path, data, "levels", "set", ident, "L3").exit_code == 0
+    r = _cli(tmp_path, data, "levels", "remove", "GitHub:Gone-Login")
+    assert r.exit_code == 0 and "github:gone-login: removed" in r.output
+    assert sorted(lv.identity for lv in JsonlStore(data).load(LevelEntry)) == ["github:stay-login", "linear:u-gone"]
+    assert _cli(tmp_path, data, "levels", "remove", "github:gone-login").exit_code == 1  # nothing to remove
+    # A person no longer in the team config: their identities are passed explicitly.
+    r = runner.invoke(app, ["person", "forget", "gone", "--yes", "--identity", "linear:u-gone",
+                            "--config", str(tmp_path / "config"), "--data", str(data), "--now", NOW.isoformat()])
+    assert r.exit_code == 0, r.output
+    assert "1 levels" in r.output
+    assert [lv.identity for lv in JsonlStore(data).load(LevelEntry)] == ["github:stay-login"]

@@ -189,7 +189,7 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
                   baseline_median=_pct(base_vals, 50), baseline_q1=_pct(base_vals, 25),
                   window_median=_pct(win_vals, 50))
     common["facts"] = facts_line(unit, common["window_median"], common["baseline_median"], len(window), len(base))
-    context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok, coverage)
+    context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok, coverage, unit)
 
     if stale:
         context = [f"Linear/GitHub data last synced {synced_on(ctx)}", *context]
@@ -215,7 +215,7 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
 
 def _context(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, who, holidays: list[date],
              time_off: list[TimeOff], window: list[_Week], base: list[_Week], estimates_ok: bool,
-             coverage: list[TimeOffCoverage]) -> list[str]:
+             coverage: list[TimeOffCoverage], unit: str) -> list[str]:
     out: list[str] = []
     n = len(window)
     mine = [r for r in time_off if r.person == who.id]
@@ -230,6 +230,9 @@ def _context(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, who, hol
         out.append(f"{UNKNOWN}: {', '.join(unknown)}")
 
     done = [t for w in window for t in w.done]
+    if unit == "points" and done:
+        missing = sum(1 for t in done if t.points is None)
+        out.append(f"{missing} of {len(done)} completed items unestimated")
     if estimates_ok and done:
         big = sum(1 for t in done if t.points is not None and t.points >= BIG_POINTS)
         out.append(f"{big} of {len(done)} ticket{'' if len(done) == 1 else 's'} in the window "

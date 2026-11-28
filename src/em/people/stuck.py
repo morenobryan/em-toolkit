@@ -151,6 +151,7 @@ def last_movement(issue: Issue, person: Person, ctx: ComputeContext, comments: I
                 stamps += [t for t in (p.first_commit_at, p.updated_at) if t is not None and t >= p.created_at]
         ids = {p.id for p in linked}
         # Ruling P6: review requests would count, but the store has no requester, so they can't.
+        # A PR's updated_at is also bumped by other people's activity on it, so quiet can be understated.
         stamps += [r.submitted_at for r in reviews if r.pr_id in ids and same_login(r.author, person.github)]
     stamps = [t for t in stamps if t <= ctx.now]
     return _local(max(stamps), ctx.team.timezone) if stamps else None

@@ -408,3 +408,18 @@ def test_cli_evidence_flow(tmp_path, monkeypatch):
     bad = runner.invoke(app, ["person", "evidence", "list", "--data", str(data), "--status", "bogus"])
     assert bad.exit_code == 1 and "--status must be one of suggested, accepted, dismissed" in bad.output
     assert {x.person for x in store.load(EvidenceEntry)} == {"bo", "cy"}
+
+
+def test_cli_find_errors_print_a_count(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    ctx, _ = _setup(data)
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
+    save_people(PeopleConfig(), writable_people_path(data))
+    monkeypatch.setattr("em.people.cli.find_evidence", lambda *a, **k: {
+        "added": {}, "skipped": {}, "errors": {"ada": "HTTP 502", "bo": "HTTP 502"}})
+    r = runner.invoke(app, ["person", "evidence", "find", "--config", str(CONFIG_DIR), "--data", str(data),
+                            "--now", NOW.isoformat()])
+    assert r.exit_code == 0, r.output
+    assert "cross_team_reviews: 2 people not searched; retried on the next run" in r.output
+    assert "ada" not in r.output and "bo" not in r.output
