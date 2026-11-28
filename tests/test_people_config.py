@@ -160,3 +160,22 @@ def test_writes_only_to_data_repo(tmp_path):
     assert writable_people_path(data).exists()
     written = PeopleConfig.model_validate(yaml.safe_load(writable_people_path(data).read_text()))
     assert written.stuck.quiet_working_days == 5
+
+
+def test_peers_cannot_be_enabled_without_approval(tmp_path):
+    data = _data(tmp_path)
+    assert _cli(tmp_path, data, "set", "slipping.window_weeks", "6").exit_code == 0
+    before = writable_people_path(data).read_text()
+    r = _cli(tmp_path, data, "set", "peers.enabled", "true")
+    assert r.exit_code == 1 and "Traceback" not in r.output
+    assert writable_people_path(data).read_text() == before
+    for text in ("peers:\n  enabled: true\n", "peers:\n  enabled: true\n  approved_on: 2026-11-01\n  approval_note: '  '\n"):
+        writable_people_path(data).write_text(text)
+        r = _cli(tmp_path, data, "show-config")
+        assert r.exit_code == 1 and "Traceback" not in r.output
+        with pytest.raises(ValueError):
+            load_people(tmp_path / "config", data)
+    writable_people_path(data).write_text(before)
+    r = _cli(tmp_path, data, "peers", "enable", "--approved-on", "2026-11-01", "--note", "VP ok")
+    assert r.exit_code == 0, r.output
+    assert load_people(tmp_path / "config", data).peers.enabled is True

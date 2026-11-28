@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from em.config import ConfigModel
 from em.store.jsonl import atomic_write
@@ -67,6 +67,12 @@ class PeersConfig(ConfigModel):
     min_active_weeks: int = Field(8, ge=1)
     linear_team_ids: list[str] = Field(default_factory=list)
     repos: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _approval_required(self) -> PeersConfig:
+        if self.enabled and (self.approved_on is None or not (self.approval_note or "").strip()):
+            raise ValueError("peers cannot be enabled without approved_on and a non-blank approval_note")
+        return self
 
 
 class PeopleConfig(ConfigModel):
