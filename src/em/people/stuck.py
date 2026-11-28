@@ -68,6 +68,7 @@ class StuckIssue:
     movement_known: bool
     context: list[str]
     question: str
+    comment_data: bool = True  # False when the store has no comment record at all for the issue (Ruling P17)
 
 
 @dataclass(frozen=True)
@@ -375,6 +376,6 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
             issue_id=issue.id, key=issue.key, title=issue.title, person=owner.id, level=level,
             days_in_progress=days_in_progress, calendar_days_in_progress=round(elapsed, 1), usual_days=usual_days, usual_basis=basis,
             last_movement=moved, quiet_days=quiet, movement_known=known, context=context,
-            question=pick(STUCK_QUESTIONS, issue.key),
+            question=pick(STUCK_QUESTIONS, issue.key), comment_data=any(c.issue_id == issue.id for c in comments),
         ))
     return sorted(out, key=lambda s: _natural(s.key))

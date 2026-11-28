@@ -122,6 +122,8 @@ def _stuck_text(s: dict) -> list[str]:
              f"calendar days (P85, {basis}); {s['days_in_progress']} working days so far",
              f"  {moved}"]
     lines += [f"  - {c}" for c in s["context"] if c != "last attributable movement unknown"]
+    if not s.get("comment_data", True):
+        lines.append("  - no comment data")
     lines.append(f"  ask: {s['question']}")
     return lines
 

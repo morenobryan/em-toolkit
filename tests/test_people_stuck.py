@@ -163,6 +163,21 @@ def test_unknown_time_off_keeps_level_long():
     assert _one({"issues": [spec]}, coverage=early).level == "long"
 
 
+def test_text_notes_missing_comment_data(tmp_path):
+    # Ruling P17: comment freshness can't be checked offline, so the text says when a long issue
+    # has no comment records at all.
+    data = tmp_path / "data"
+    ctx, _ = people_ctx({"history": [SIZE3], "issues": [
+        _long("a1"), _long("a2", comments=[{"at": at(26), "by": "ada"}])]}, NOW, store_root=data)
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
+    r = runner.invoke(app, ["person", "stuck", "--config", str(CONFIG_DIR), "--data", str(data), "--now",
+                            NOW.isoformat(), "--person", "ada"])
+    assert r.exit_code == 0, r.output
+    a1, a2 = r.output.split("EXA-a2  Task a2", 1)
+    assert "no comment data" in a1 and "no comment data" not in a2
+
+
 def test_context_blocked_and_estimate_changed():
     s = _one({"issues": [
         _long(comments=[{"at": at(26), "by": "ada"}],

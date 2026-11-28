@@ -19,6 +19,10 @@ Goal: configure the private per-person signals, the evidence log and the optiona
 8. Run `uv run em data push -m "person signals: setup"`.
 9. Summarize the settings that changed and what remains for Bryan, such as the approval.
 
+## After the first live sync
+
+Comment freshness can't be checked offline, so check it once after the first scheduled sync that follows setup. Run `uv run em person stuck`. If a long issue shows "no comment data" although its Linear ticket has recent comments, the sync is not storing comment records: tell Bryan that quiet days then rest on history and pull requests only, and that he should raise it before relying on "long and quiet".
+
 ## Rules
 
 - Never edit `people.yaml` by hand; use `uv run em person set`.
