@@ -127,3 +127,13 @@ Do this after Projects 1, 2 and 4 work (it uses ramp-up periods, the Briefs data
 4. **Prep.** `em-prep` adds a "Worth asking about" section to a report's 1:1 brief when there is something to raise, and a line with the number of new evidence suggestions. Both go to the private Briefs database only.
 5. **Review evidence.** Say "review evidence" to run `em-person-evidence`: accept, dismiss or edit suggestions, or add evidence you state yourself. Capture also suggests entries from "impact" items in 1:1 and retro notes: the quote stays in your private notes, and the log keeps a title, theme and link only.
 6. **Calibration.** Say "calibration packet for <person>" to run `em-person-packet`. It writes a private Briefs page (kind `calibration`) that restates accepted evidence, output and context with their links, and adds no claims of its own.
+
+## Project 6: cross-team comparison
+
+Do this after Projects 1 and 3 work. Read `docs/compare.md` first: it says what the company range means, what is stored about other teams and what is never shown. Comparison stays off until you have approval.
+
+1. **Get approval first.** Comparison reads other teams' Linear and GitHub data. Get access and written approval from HR and, where one applies, the works council (Betriebsrat). Until `uv run em compare enable --approved-on <date> --note "<who approved it and how>"` has run, nothing about other teams is fetched.
+2. **Update the sync schedule.** Replace its prompt with the current contents of `schedules/sync.md`. It now also runs `uv run em compare sync` and `uv run em compare snapshot` when comparison is on, builds the VP page and republishes it. It still never sends messages and never writes to Notion or Linear.
+3. **Run `em-compare-setup`.** It records the approval, adds the comparison teams under neutral keys, lets you confirm the config sections you know, runs the first sync, publishes the VP page once as a private artifact (no runtime capabilities), records the URL with `uv run em compare set-url` and pushes with `uv run em data push -m "compare: setup"`. You share the link with the VP yourself.
+4. **Ask "how do we compare?"** The `em-compare` skill answers from `uv run em compare report --json`. It never names, ranks or lists other teams and never computes anything.
+5. **See the gaps.** Once comparison has data, the private dashboard gets a learning section with the biggest gaps and practice pointers.

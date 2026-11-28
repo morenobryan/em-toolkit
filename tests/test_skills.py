@@ -705,3 +705,75 @@ def test_time_off_import_does_not_depend_on_tracked_projects():
     step2 = t[i2:t.index("   3. Run `uv run em plan build")]
     assert "no project is tracked, skip 5.2 to 5.4" in step2 and "plan snapshot" in step2
     assert "Step 5.1 always runs" in t
+
+
+# ------------------------------------------------------------ Project 6: cross-team comparison
+
+COMPARE_SKILLS = ["em-compare-setup", "em-compare"]
+COMPARE_FILES = [f"skills/{n}/SKILL.md" for n in COMPARE_SKILLS] + ["schedules/sync.md", "docs/setup.md",
+                                                                    "docs/compare.md"]
+
+
+@pytest.mark.parametrize("name", COMPARE_SKILLS)
+def test_compare_skill_frontmatter_rules(name):
+    text = _skill(name)
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text
+    for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", text):
+        assert cmd.startswith("uv run em "), (name, cmd)
+
+
+@pytest.mark.parametrize("rel", COMPARE_FILES)
+def test_compare_commands_resolve_with_their_subcommand(rel):
+    seen = 0
+    for code in re.findall(r"`(uv run em compare [^`]*)`", (ROOT / rel).read_text()):
+        words = [w for w in code.split()[4:] if not w.startswith(("-", "<", "[", "'", '"'))][:1]
+        if not words:
+            continue
+        seen += 1
+        assert _resolves(["compare", *words]), (rel, code)
+    assert seen
+
+
+def test_compare_skill_never_names_teams():
+    t = _skill("em-compare")
+    assert "never name" in t.lower() and "uv run em compare report --json" in t
+    assert "never compute" in t.lower() and "n_teams" in t
+    assert "per-person" in t.lower()
+
+
+def test_setup_requires_approval_before_enable():
+    t = _skill("em-compare-setup")
+    assert "HR" in t and "works council" in t.lower()
+    assert t.index("works council") < t.index("`uv run em compare enable --approved-on")
+    assert t.index("`uv run em compare enable --approved-on") < t.index("`uv run em compare add-team")
+    assert "explicitly confirms" in t and "--note" in t
+    assert "refuses before approval" in t
+    # the page is built outside both repos, published private with no capabilities, and shared by Bryan.
+    assert "outside the code repo and the data repo" in t and "no runtime capabilities" in t
+    assert t.index("`uv run em compare build-vp --out") < t.index("`uv run em compare set-url")
+    assert "shares the link with the VP himself" in t
+    assert "never named" in t.lower() and "pseudonymous, not anonymous" in t
+    assert "author" in t and "paths" in t and "unsupported" in t
+    assert "`uv run em compare confirm" in t and "--shared-repo" in t and "`uv run em compare sync`" in t
+    assert t.index("`uv run em compare sync`") < t.index("`uv run em compare build-vp --out")
+    assert 'uv run em data push -m "compare:' in t
+
+
+def test_sync_compare_steps_order_and_limits():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em compare sync`", "`uv run em compare snapshot`",
+                                  "`uv run em compare build-vp --out", "republish the VP page",
+                                  "Always run `uv run em data push")]
+    assert order == sorted(order)
+    # after the person-signal steps, so after planning too
+    assert t.index("`uv run em person evidence find`") < t.index("`uv run em compare sync`")
+    assert "compare show-config --json" in t and "vp_page.artifact_url" in t
+    assert "dashboard not set up" in t and "VP page not set up; run em-compare-setup" in t
+    assert "manual" in t and "ours only" in t
+    assert "skip 7.2" in t or "skips the republish" in t
+    assert "Delete all temp files" in t
+    assert "never write to Notion or Linear" in t and "Never send messages" in t
+    assert "read-only" in t
