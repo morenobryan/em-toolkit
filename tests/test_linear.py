@@ -345,7 +345,7 @@ def test_comments_stored_without_body(tmp_path):
             for line in f.read_text().splitlines()]
     assert rows and all("body" not in r for r in rows)
     from em.sources.linear import ISSUES_QUERY
-    assert "comments(first: 50) { nodes { id createdAt user { id } } }" in ISSUES_QUERY
+    assert "comments(last: 50) { nodes { id createdAt user { id } } }" in ISSUES_QUERY
     assert "body" not in ISSUES_QUERY
 
 

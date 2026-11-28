@@ -17,6 +17,7 @@ from em.store.jsonl import JsonlStore
 
 BACKOFF = (1, 2, 4, 8, 16)
 
+# Comments use last: 50 so a long thread keeps its newest comments; otherwise the assignee would look quiet.
 ISSUES_QUERY = """
 query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
   issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: 100, after: $cursor, orderBy: updatedAt) {
@@ -24,7 +25,7 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
       id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
       labels { nodes { name } }
-      comments(first: 50) { nodes { id createdAt user { id } } }
+      comments(last: 50) { nodes { id createdAt user { id } } }
       relations { nodes { type relatedIssue { id } } }
       attachments { nodes { url sourceType } }
       history(first: 100) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
