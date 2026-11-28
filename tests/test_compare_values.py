@@ -6,6 +6,7 @@ import pytest
 
 from conftest import NOW
 from em.compare.values import COMPARED, REQUIRES, TeamValue, comparison_headcount, our_values, team_values
+from em.compare import values as values_mod
 from em.compare.values import weekly_headcount, window_periods
 from em.compute import compute_team
 from em.model import PullRequest, PrReview
@@ -13,6 +14,34 @@ from fixtures.comparefix import compare_world, world_ctx
 from fixtures.synth import REPO, at, synth_ctx
 
 WINDOW, MIN_WEEKS = 12, 6
+
+
+@pytest.fixture(autouse=True, scope="module")
+def memo_compute_team():
+    """compute_team is the slow part; identical (config, data) inputs give identical rows."""
+    import em.compute as compute_mod
+    cache, real = {}, values_mod.compute_team
+    from dataclasses import replace as dc_replace
+    saved = compute_mod.compute_estimation
+
+    def quick_estimation(ctx):  # the bootstrap CI is the slow part; rho (the compared value) ignores it
+        params = ctx.catalogue.params.model_copy(update={"bootstrap_resamples": 10})
+        return saved(dc_replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params})))
+
+    compute_mod.compute_estimation = quick_estimation
+
+    def cached(ctx):
+        key = (ctx.team.model_dump_json(), ctx.now, tuple(w.id for w in ctx.weeks), len(ctx.issues),
+               len(ctx.events), len(ctx.reviews), len(ctx.deploys),
+               tuple((p.id, p.merged_at, tuple(p.linear_keys)) for p in ctx.prs), tuple(sorted(ctx.series_start.items())))
+        if key not in cache:
+            cache[key] = real(ctx)
+        return cache[key]
+
+    values_mod.compute_team = cached
+    yield
+    values_mod.compute_team = real
+    compute_mod.compute_estimation = saved
 
 
 def vals(ctx, cfg=None, confirmed=frozenset(), has_linear=True, headcount=None, shared=(), window=WINDOW):
@@ -84,13 +113,15 @@ def test_no_cycles_excludes_say_do_and_cv():
 def test_github_only_team_only_pr_metrics():
     ctx = synth_ctx(attribution="whole_repo")
     out = vals(ctx, has_linear=False)
-    assert {m for m, v in out.items() if v.eligible} == {"pr.time_to_first_review", "pr.time_to_merge"}
+    assert {m for m, v in out.items() if v.eligible} == {
+        "pr.time_to_first_review", "pr.time_to_merge", "dora.deploy_frequency"}
     assert out["flow.cycle_time"].reason == "Linear not readable"
     # in a shared repo, even those need Linear-key attribution
     shared = vals(ctx, has_linear=False, shared={REPO})
     assert not any(v.eligible for v in shared.values())
     assert "shared repo" in shared["pr.time_to_merge"].reason
     assert "shared repo" in shared["dora.deploy_frequency"].reason
+    assert out["dora.change_failure_rate"].reason == "Linear not readable"
 
 
 def test_incident_label_required_for_cfr_and_recovery():
@@ -112,7 +143,6 @@ def test_deploy_source_must_be_confirmed():
 
 def test_thin_data_not_eligible():
     ctx = synth_ctx()
-    ctx.weeks = ctx.weeks  # full history
     ctx.series_start = {a: "2026-W43" for a in ("flow", "estimation", "velocity", "engineers", "forecast", "pr")}
     ctx.weeks = [w for w in ctx.weeks if w.id >= "2026-W43"]
     out = vals(ctx)
@@ -186,3 +216,87 @@ def test_our_values_uses_real_config():
     out = {v.metric: v for v in our_values(ctx, ctx.team, WINDOW, MIN_WEEKS)}
     assert out["team.throughput_per_engineer"].value is not None
     assert all(isinstance(v, TeamValue) for v in out.values())
+
+
+def test_shared_repo_recovery_not_attributable_but_cfr_stays():
+    ctx = synth_ctx()
+    out = vals(ctx, shared={REPO})
+    assert out["dora.recovery_time"].reason == "shared repo: recovery not attributable"
+    assert not out["dora.recovery_time"].eligible
+    assert out["dora.deploy_frequency"].eligible and out["dora.change_failure_rate"].eligible
+    assert vals(ctx)["dora.recovery_time"].reason != "shared repo: recovery not attributable"
+
+
+def test_inputs_not_mutated():
+    ctx = synth_ctx()
+    ctx.team.estimates.review.status = "needs_review"
+    before = ctx.team.model_dump()
+    vals(ctx, confirmed={"estimates"}, shared={REPO})
+    comparison_headcount(ctx, window_periods(ctx, WINDOW), confirmed={"estimates"}, shared_repos={REPO})
+    our_values(ctx, ctx.team, WINDOW, MIN_WEEKS)
+    assert ctx.team.model_dump() == before
+
+
+def test_early_weeks_smooth_over_fewer_than_four():
+    ctx = synth_ctx()
+    first = ctx.weeks[:2]
+    raw = [float(weekly_headcount(ctx, w)) for w in first]
+    got = comparison_headcount(ctx, first)
+    assert got[0] == pytest.approx(raw[0]) and got[1] == pytest.approx(sum(raw) / 2)
+
+
+def test_zero_headcount_week_gives_none():
+    ctx = synth_ctx()
+    hc = [2.0] * WINDOW
+    hc[3] = 0.0
+    tp = vals(ctx, headcount=hc)["team.throughput_per_engineer"]
+    assert tp.weekly[3] is None and tp.weekly[2] is not None and tp.weeks_with_data == 11
+
+
+def test_repo_scope_dora_rows_ignored(monkeypatch):
+    ctx = synth_ctx()
+    real = values_mod.compute_team
+
+    def with_repo_rows(c):
+        rows = real(c)
+        extra = [r.model_copy(update={"scope": "repo", "value": 999.0})
+                 for r in rows if r.metric_id == "dora.deploy_frequency"]
+        return [*rows, *extra]
+
+    monkeypatch.setattr(values_mod, "compute_team", with_repo_rows)
+    out = vals(ctx)["dora.deploy_frequency"]
+    assert out.value is not None and out.value < 10 and 999.0 not in out.weekly
+
+
+def test_workflow_needs_review_excludes_throughput_and_cycle_time():
+    ctx = synth_ctx()
+    ctx.team.workflow.review.status = "needs_review"
+    out = vals(ctx, headcount=[2.0] * WINDOW)
+    for m in ("team.throughput_per_engineer", "flow.cycle_time"):
+        assert not out[m].eligible and out[m].reason == "workflow needs review"
+
+
+def test_repos_needs_review_excludes_pr_and_dora():
+    ctx = synth_ctx()
+    ctx.team.repos[0].review.status = "needs_review"
+    out = vals(ctx)
+    for m in ("pr.time_to_merge", "pr.time_to_first_review", "dora.deploy_frequency", "dora.change_failure_rate"):
+        assert not out[m].eligible
+    assert out["pr.time_to_merge"].reason == "repos needs review"
+
+
+def test_running_cycle_never_enters_cycle_metrics():
+    from fixtures.synth import at
+    ctx = synth_ctx(now=at(47, 2))  # Wed W47: cycle-13 (W46-W47) is still running
+    rows = compute_team(ctx)
+    running = [r for r in rows if r.period_kind == "cycle" and r.period == "cycle-13"]
+    assert running and all(r.extras.get("open_period") for r in running)
+    out = vals(ctx)
+    closed = {r.period for r in rows if r.metric_id == "commitment.say_do" and r.period_kind == "cycle"
+              and not r.extras.get("open_period") and r.value is not None}
+    assert "cycle-13" not in closed
+    assert len([x for x in out["commitment.say_do"].weekly if x is not None]) <= len(closed)
+    assert out["commitment.say_do"].weekly == [r.value for r in sorted(
+        (r for r in rows if r.metric_id == "commitment.say_do" and r.period_kind == "cycle"
+         and not r.extras.get("open_period") and r.period_start >= window_periods(ctx, WINDOW)[0].start),
+        key=lambda r: r.period_start)]

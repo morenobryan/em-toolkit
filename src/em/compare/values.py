@@ -30,7 +30,7 @@ COMPARED: tuple[str, ...] = (
 REQUIRES: dict[str, set[str]] = {
     "team.throughput_per_engineer": {"linear", "workflow"},
     "flow.cycle_time": {"linear", "workflow"},
-    "dora.deploy_frequency": {"linear", "github", "repos", "deploy_source"},
+    "dora.deploy_frequency": {"github", "repos", "deploy_source"},
     "dora.change_failure_rate": {"linear", "github", "repos", "deploy_source", "incident_label", "incidents"},
     "dora.recovery_time": {"linear", "github", "repos", "deploy_source", "incident_label", "incidents"},
     "commitment.say_do": {"linear", "workflow", "estimates", "cycles"},
@@ -43,6 +43,7 @@ SHARED_ATTRIBUTED = ("pr.", "dora.")  # metrics that read a repo's PRs or deploy
 HEADCOUNT_SMOOTHING = 4
 NOT_ENOUGH_WEEKS = "not enough weeks"
 SHARED_REASON = "shared repo needs Linear-key attribution"
+RECOVERY_SHARED_REASON = "shared repo: recovery not attributable"
 CHECK_ORDER = ("linear", "github", "estimates", "cycles", "incident_label", "deploy_source",
                *SECTIONS)
 
@@ -67,20 +68,41 @@ def window_periods(ctx: ComputeContext, window_weeks: int) -> list[Period]:
     return [w for w in ctx.weeks if w.end <= ctx.now][-window_weeks:]
 
 
+def _headcount_sets(ctx: ComputeContext) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Distinct Linear completers and distinct attributed PR authors per week id (one pass each)."""
+    def week_of(at) -> str | None:
+        return next((w.id for w in ctx.weeks if w.start <= at < w.end), None)
+
+    completers: dict[str, set[str]] = {}
+    for t in ctx.timelines.values():
+        if t.done_at is not None and t.assignee_id and (w := week_of(t.done_at)):
+            completers.setdefault(w, set()).add(t.assignee_id)
+    authors: dict[str, set[str]] = {}
+    for p in team_prs(ctx):
+        if p.merged_at is not None and not is_bot(p.author) and (w := week_of(p.merged_at)):
+            authors.setdefault(w, set()).add(p.author)
+    return completers, authors
+
+
+def _raw_headcounts(ctx: ComputeContext) -> dict[str, float]:
+    completers, authors = _headcount_sets(ctx)
+    return {w.id: float(max(len(completers.get(w.id, ())), len(authors.get(w.id, ())))) for w in ctx.weeks}
+
+
 def weekly_headcount(ctx: ComputeContext, week: Period) -> int:
     """Unsmoothed headcount: the larger of the distinct Linear completers and the distinct authors
     of attributed PRs merged that week. Reviewers are not counted."""
-    completers = {t.assignee_id for t in ctx.timelines.values()
-                  if t.done_at is not None and week.start <= t.done_at < week.end and t.assignee_id}
-    authors = {p.author for p in team_prs(ctx)
-               if p.merged_at is not None and week.start <= p.merged_at < week.end and not is_bot(p.author)}
-    return max(len(completers), len(authors))
+    return int(_raw_headcounts(ctx)[week.id])
 
 
-def comparison_headcount(ctx: ComputeContext, weeks: list[Period]) -> list[float]:
-    """Headcount per week of `weeks`, smoothed with a 4-week trailing mean."""
-    raw = {w.id: float(weekly_headcount(ctx, w)) for w in ctx.weeks}
-    ids = [w.id for w in ctx.weeks]
+def comparison_headcount(ctx: ComputeContext, weeks: list[Period], team_cfg: TeamConfig | None = None,
+                         confirmed: set[str] | frozenset[str] = frozenset(), has_linear: bool = True,
+                         shared_repos: set[str] | frozenset[str] = frozenset()) -> list[float]:
+    """Headcount per week of `weeks`, smoothed with a 4-week trailing mean (fewer weeks at the start of
+    the series). Counted on the same run context as `team_values`, so attribution matches."""
+    run = _run_ctx(ctx, team_cfg or ctx.team, set(confirmed), has_linear, set(shared_repos))
+    raw = _raw_headcounts(run)
+    ids = [w.id for w in run.weeks]
     out = []
     for w in weeks:
         i = ids.index(w.id)
@@ -98,6 +120,8 @@ def _status(cfg: TeamConfig, confirmed: set[str], section: str) -> str:
 
 def _requirement_failure(metric: str, cfg: TeamConfig, confirmed: set[str], has_linear: bool,
                          shared: set[str]) -> str | None:
+    if metric == "dora.recovery_time" and any(r.name in shared for r in cfg.repos):
+        return RECOVERY_SHARED_REASON  # a foreign deploy could end an incident early
     if (not has_linear and metric.startswith(SHARED_ATTRIBUTED)
             and any(r.name in shared for r in cfg.repos)):
         return SHARED_REASON
@@ -142,6 +166,11 @@ def _team_for_compute(cfg: TeamConfig, confirmed: set[str], has_linear: bool, sh
     return team
 
 
+def _run_ctx(ctx: ComputeContext, cfg: TeamConfig, confirmed: set[str], has_linear: bool,
+             shared: set[str]) -> ComputeContext:
+    return replace(ctx, team=_team_for_compute(cfg, confirmed, has_linear, shared))
+
+
 def _closed_rows(rows: list[MetricRow], metric: str, weeks: list[Period]) -> list[MetricRow]:
     """Team-scope rows of closed periods in the window. Weekly and trailing-window rows are matched by
     week id (a trailing window starts before its week); cycle rows by start."""
@@ -184,7 +213,7 @@ def team_values(ctx: ComputeContext, team_cfg: TeamConfig, confirmed: set[str], 
     if headcount is not None and len(headcount) != len(weeks):
         raise ValueError(f"headcount has {len(headcount)} entries for {len(weeks)} window weeks")
     shared = set(shared_repos)
-    run = replace(ctx, team=_team_for_compute(team_cfg, confirmed, has_linear, shared))
+    run = _run_ctx(ctx, team_cfg, confirmed, has_linear, shared)
     rows = compute_team(run) if weeks else []
     out: list[TeamValue] = []
     for metric in COMPARED:
