@@ -16,8 +16,10 @@ import yaml
 from pydantic import TypeAdapter
 
 from em.compute import build_context
+from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.roles import LevelEntry, RoleChange
+from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
 from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
@@ -120,6 +122,46 @@ def _stuck_dict(s: StuckIssue) -> dict:
     return out
 
 
+def _inputs(config: Path, data: Path, team: str | None, person: str | None, now: str | None):
+    """(ctx, store, people config, holidays, time off) for the signal commands; fails on an unknown person."""
+    team_cfg = _team(config, data, team)
+    if person is not None and person not in {p.id for p in team_cfg.people}:
+        _fail(f"unknown person: {person!r}")
+    cfg = _load(config, data)
+    try:
+        _, catalogue, _ = load_config(config, data)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    store = JsonlStore(data)
+    holidays = load_holidays(config, data)
+    ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)), holidays)
+    return ctx, store, cfg, holidays, active_time_off(store)
+
+
+def _slipping_text(s: dict) -> list[str]:
+    if s["status"] not in ("ok", "not_enough_time_off_data", "not_enough_history"):
+        return [f"{s['person']}: {s['status']} (no signal)"]
+    label = "Items" if s["unit"] == "items" else "Points"
+    wm, bm = s["window_median"], s["baseline_median"]
+    facts = (f"{label} done per available week: {'n/a' if wm is None else f'{wm:g}'} over the last "
+             f"{len(s['window'])} weeks vs about {'n/a' if bm is None else f'{bm:g}'} usually "
+             f"({s['baseline_n']}-week baseline).")
+    head = {"ok": "worth asking about: output below the usual" if s["firing"] else "no slipping signal",
+            "not_enough_time_off_data": "not enough time-off data to judge (no signal)",
+            "not_enough_history": "not enough history (no signal)"}[s["status"]]
+    lines = [f"{s['person']}: {head}", f"  {facts}"]
+    if s["rule"]:
+        lines.append(f"  rule: {s['rule']}")
+    for w in s["window"]:
+        value = "excluded" if w["value"] is None else f"{w['value']:.3g}"
+        note = f" ({w['reason']})" if w["reason"] else ""
+        lines.append(f"  {w['week']}: {value}, availability {w['availability']:.2g}{note}")
+    lines += [f"  - {c}" for c in s["context"]]
+    if s["question"]:
+        lines.append(f"  ask: {s['question']}")
+    return lines
+
+
 def register(person_app: typer.Typer) -> None:
     levels_app = typer.Typer(help="Engineer levels by identity (private data store).", no_args_is_help=True)
     peers_app = typer.Typer(help="Peer comparison switch (off until approved).", no_args_is_help=True)
@@ -152,18 +194,7 @@ def register(person_app: typer.Typer) -> None:
                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                      now: NowOpt = None, json_out: JsonOpt = False) -> None:
         """Open issues in progress much longer than usual for their size (private 1:1 prep)."""
-        team_cfg = _team(config, data, team)
-        if person is not None and person not in {p.id for p in team_cfg.people}:
-            _fail(f"unknown person: {person!r}")
-        cfg = _load(config, data)
-        try:
-            _, catalogue, _ = load_config(config, data)
-        except (OSError, ValueError, yaml.YAMLError) as exc:
-            _fail(str(exc))
-        store = JsonlStore(data)
-        holidays = load_holidays(config, data)
-        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)), holidays)
-        time_off = active_time_off(store)
+        ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
         items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person)]
         waiting = [asdict(w) for w in waiting_issues(ctx, store, cfg, holidays, time_off, person)]
         out: dict = {"stuck": items, "waiting": waiting}
@@ -184,6 +215,40 @@ def register(person_app: typer.Typer) -> None:
             for w in waiting:
                 typer.echo(f"  {w['key']}  {w['title']}  [{w['person']}]  {w['state']}, "
                            f"{w['days_in_progress']} working days in progress")
+
+    @person_app.command("slipping")
+    def person_slipping(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                        team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                        now: NowOpt = None, json_out: JsonOpt = False) -> None:
+        """A sustained drop in output against the person's own normal (private 1:1 prep)."""
+        ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
+        out = slipping_dict(slipping(ctx, store, cfg, person, holidays, time_off,
+                                     store.load(TimeOffCoverage), store.load(RoleChange)))
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+            return
+        typer.echo("\n".join(_slipping_text(out)))
+
+    @person_app.command("signals")
+    def person_signals(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                       team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                       now: NowOpt = None, json_out: JsonOpt = False) -> None:
+        """Stuck work, waiting work and slipping output for one person (private 1:1 prep)."""
+        ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
+        out = signals(ctx, store, cfg, person, holidays, time_off,
+                      store.load(TimeOffCoverage), store.load(RoleChange))
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+            return
+        if not out["stuck"]:
+            typer.echo("no stuck work")
+        for s in out["stuck"]:
+            typer.echo("\n".join(_stuck_text(s)))
+        if out["waiting"]:
+            typer.echo("Waiting (context only, no signal):")
+            for w in out["waiting"]:
+                typer.echo(f"  {w['key']}  {w['title']}  {w['state']}, {w['days_in_progress']} working days in progress")
+        typer.echo("\n".join(_slipping_text(out["slipping"])))
 
     @person_app.command("role-change")
     def person_role_change(person: Annotated[str, typer.Argument(help="Person id from the team config.")],
