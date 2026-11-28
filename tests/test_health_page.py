@@ -337,3 +337,40 @@ def test_cli_dashboard_commands_say_no_team_configured(tmp_path):
                 ["dashboard", "health-check", "--file", "x", "--rated-on", "2026-11-20"]):
         r = runner.invoke(app, [*cmd, *base])
         assert r.exit_code == 1 and "no team configured" in r.output, (cmd, r.output)
+
+
+# ------------------------------------------------- learning view (cross-team comparison)
+
+LEARNING = {
+    "status": "ok", "team": "EXA", "window_weeks": 12, "data_as_of": None, "diverging": [],
+    "areas": [{"area": "Delivery", "metrics": [
+        {"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 7.5,
+         "status": "ok", "p25": 3.1, "median": 4.2, "p75": 5.6, "n_teams": 6, "position": "worse",
+         "our_trend": "up", "company_trend": "flat", "text": ""}]}],
+    "gaps": [{"metric": "flow.cycle_time", "ours": 7.5, "range": {"p25": 3.1, "median": 4.2, "p75": 5.6},
+              "top_quarter": 3.1, "why": "WHY-TEXT", "practice": "PRACTICE-TEXT"}],
+}
+
+
+def _html(tmp_path, learning=None):
+    return render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
+                                   learning=learning))
+
+
+def test_dashboard_learning_section_only_when_enabled(tmp_path):
+    html = _html(tmp_path, LEARNING)
+    assert "Learning from other teams" in html and "WHY-TEXT" in html and "PRACTICE-TEXT" in html
+    assert "Teams are not named." in html and "middle half of 6 teams" in html
+    assert html.count("<script") == 1  # still only the stale check
+    base = _html(tmp_path)
+    disabled = {"status": "disabled", "reason": "off", "team": "EXA", "ours": []}
+    assert _html(tmp_path, disabled) == base == _html(tmp_path, None)
+    assert "Learning from other teams" not in base
+
+
+def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
+    html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
+                                   learning=None))
+    assert html == EXPECTED.read_text(encoding="utf-8")
+    model = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
+    assert "learning" not in json.loads(render_json(model))

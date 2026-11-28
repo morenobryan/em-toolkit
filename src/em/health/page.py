@@ -46,10 +46,12 @@ class DashboardModel:
     areas: list[AreaColour]
     timezone: str = "UTC"
     stale_after: datetime | None = None  # Ruling Q7: when the page itself goes stale
+    learning: dict | None = None  # `em compare report` data; shown only when its status is "ok"
+    learning_units: dict[str, str] | None = None  # catalogue units for the learning view; never serialised
 
 
 def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogue: Catalogue,
-                now: datetime, holidays: list[date]) -> DashboardModel:
+                now: datetime, holidays: list[date], learning: dict | None = None) -> DashboardModel:
     units = {m.id: m.unit for m in catalogue.metrics}  # Ruling Q1: unknown ids get ""
     refs = [m for a in cfg.areas for m in a.metrics]
     rows = latest_rows(store, team.key, [m.id for m in refs])
@@ -68,7 +70,9 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
         overall=overall(areas),
         address_first=address_first(areas, cfg),
         areas=areas, timezone=team.timezone,
-        stale_after=stale_after(now, team.timezone, cfg, holidays))
+        stale_after=stale_after(now, team.timezone, cfg, holidays),
+        learning=learning if learning and learning.get("status") == "ok" else None,
+        learning_units=units if learning and learning.get("status") == "ok" else None)
 
 
 # --------------------------------------------------------------------------- json
@@ -87,7 +91,7 @@ def _metric_dict(m: MetricColour) -> dict:
 def model_dict(model: DashboardModel) -> dict:
     colour, reds, yellows = model.overall
     s = model.stale
-    return {
+    out = {
         "team": model.team,
         "timezone": model.timezone,
         "built_at": _iso(model.built_at),
@@ -102,6 +106,9 @@ def model_dict(model: DashboardModel) -> dict:
         "areas": [{"area_id": a.area_id, "name": a.name, "order": a.order, "colour": a.colour,
                    "metrics": [_metric_dict(m) for m in a.metrics]} for a in model.areas],
     }
+    if model.learning:
+        out["learning"] = model.learning
+    return out
 
 
 def render_json(model: DashboardModel) -> str:
@@ -139,6 +146,13 @@ svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
 svg.spark circle{fill:currentColor}
 """.strip()
+
+# Added to the page only when the learning section is shown, so the page without it is unchanged.
+LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
+                ".learning table{border-collapse:collapse;width:100%}"
+                ".learning th,.learning td{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}")
+
+LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
 # Ruling Q7: the page's one inline script (no external scripts, spec §7.6). Constant text: only the
@@ -224,7 +238,55 @@ def _tile(a: AreaColour, rank: int | None) -> str:
             f'<ul class="metrics">{items}</ul></details>')
 
 
+def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
+    """Optional section from `em compare report` data (spec §7.4): our values, rounded company ranges,
+    the biggest gaps with the top-quarter value, diverging trends and fixed template text only.
+    Labels, units and number formats are the VP page's (em.compare.display). Empty when there is
+    nothing to show."""
+    from em.compare import display as d
+
+    rows, n = [], 0
+    for a in learning.get("areas", []):
+        for m in a["metrics"]:
+            if m.get("p25") is None:
+                continue
+            mid, u = m["metric"], units.get(m["metric"], "")
+            n = max(n, m.get("n_teams") or 0)
+            rows.append(f"<tr><td>{_e(d.label(mid))}</td><td>{d.fmt_value(d.ours_value(m['ours']), mid, u)}</td>"
+                        f"<td>{d.fmt_range(m['p25'], m['p75'], mid, u)}</td><td>{_e(m['n_teams'])}</td>"
+                        f"<td>{_e(d.POSITION_WORDS.get(m['position'], ''))}</td></tr>")
+    if not rows:
+        return ""
+    gaps = []
+    for g in learning.get("gaps", []):
+        mid, u = g["metric"], units.get(g["metric"], "")
+        r = g["range"]
+        gaps.append(f'<li><span class="id">{_e(d.label(mid))}</span>: ours '
+                    f'{d.fmt_value(d.ours_value(g["ours"]), mid, u)}; company range '
+                    f'{d.fmt_range(r["p25"], r["p75"], mid, u)}; top-quarter teams: '
+                    f'{d.fmt_value(g["top_quarter"], mid, u, sig=d.COMPANY_SIGNIFICANT)}'
+                    f'<span class="reason">{_e(g["why"])}</span><span class="reason">{_e(g["practice"])}</span></li>')
+    div = [f'<li>{_e(d.label(x["metric"]))}: ours {_e(d.TREND_WORDS[x["our_trend"]])}, company '
+           f'{_e(d.TREND_WORDS[x["company_trend"]])}</li>' for x in learning.get("diverging", [])]
+    meta = [f"Last {_e(learning.get('window_weeks'))} weeks"]
+    if learning.get("company_data_as_of"):
+        meta.append(f"Company data as of {_e(_stamp(datetime.fromisoformat(learning['company_data_as_of']), tz))}")
+    if learning.get("excluded_teams"):
+        meta.append(_e(d.excluded_text(learning["excluded_teams"])))
+    return ('<section class="learning"><h2>Learning from other teams</h2>\n'
+            f'<p class="meta">{" · ".join(meta)}</p>\n'
+            '<div class="tw"><table><thead><tr><th>Metric</th><th>Ours</th><th>Company range</th><th>Teams</th>'
+            f'<th>Position</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>\n'
+            + (f'<h3>Biggest gaps</h3>\n<ul class="metrics">{"".join(gaps)}</ul>\n' if gaps else "")
+            + '<h3>Diverging trends</h3>\n'
+            + (f'<ul class="metrics">{"".join(div)}</ul>\n' if div else '<p class="meta">None in the window.</p>\n')
+            + f'<p class="meta">{_e(LEARNING_FOOTER.format(n=n))}</p></section>\n')
+
+
 def render_html(model: DashboardModel) -> str:
+    learning = (_learning_section(model.learning, model.learning_units or {}, model.timezone)
+                if model.learning else "")
+    css = CSS + ("\n" + LEARNING_CSS if learning else "")
     colour, reds, yellows = model.overall
     ranks = {a.area_id: i for i, a, _ in model.address_first}
     asof = (f"Data as of {_stamp(model.data_as_of, model.timezone)}" if model.data_as_of
@@ -247,12 +309,13 @@ def render_html(model: DashboardModel) -> str:
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<title>Team health</title>"
-        f"<style>{CSS}</style></head><body><main>\n"
+        f"<style>{css}</style></head><body><main>\n"
         f"<h1>{_e(model.team)}</h1>\n"
         f'<p class="meta">{_e(asof)} · Built {_e(_stamp(model.built_at, model.timezone))}</p>\n'
         f"{banner}\n"
         f'<p class="overall">Overall: {_tag(colour)} · {reds} red, {yellows} yellow areas</p>\n'
         f"{ribbon}\n"
         f'<div class="grid">\n{tiles}\n</div>\n'
+        f"{learning}"
         f"</main>{STALE_SCRIPT}</body></html>\n"
     )

@@ -29,6 +29,7 @@ from em.metrics.person import person_facts
 from em.periods import week_id
 from em.people.cli import register as register_people
 from em.plan.capacity_cli import capacity_app
+from em.compare.cli import compare_app
 from em.plan.cli import plan_app
 from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
 from em.query import describe, rows
@@ -62,6 +63,7 @@ app.add_typer(person_app, name="person")
 register_people(person_app)
 app.add_typer(plan_app, name="plan")
 app.add_typer(capacity_app, name="capacity")
+app.add_typer(compare_app, name="compare")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -963,8 +965,16 @@ def dashboard_build(
         health = load_health(Path(config) / "health.yaml", catalogue)
     except (OSError, ValueError) as exc:
         _fail(str(exc))
-    model = build_model(JsonlStore(data), teams[0][1], health, catalogue, _now(now),
-                        load_holidays(config, data))
+    from em.compare.report import learning_report
+    store, holidays = JsonlStore(data), load_holidays(config, data)
+    try:  # None unless cross-team comparison is enabled and approved
+        learning = learning_report(store, data, config, teams[0][1], _now(now), holidays)
+    except Exception as exc:  # noqa: BLE001  any compare failure must not break the dashboard (C13, C-1)
+        # Fixed text only: a config error message can quote a private label (it reaches unattended runs).
+        typer.echo(f"warning: learning view skipped ({type(exc).__name__}); run `em compare status` to check",
+                   err=True)
+        learning = None
+    model = build_model(store, teams[0][1], health, catalogue, _now(now), holidays, learning=learning)
     if json_out:
         typer.echo(render_json(model), nl=False)
         return

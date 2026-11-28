@@ -705,3 +705,106 @@ def test_time_off_import_does_not_depend_on_tracked_projects():
     step2 = t[i2:t.index("   3. Run `uv run em plan build")]
     assert "no project is tracked, skip 5.2 to 5.4" in step2 and "plan snapshot" in step2
     assert "Step 5.1 always runs" in t
+
+
+# ------------------------------------------------------------ Project 6: cross-team comparison
+
+COMPARE_SKILLS = ["em-compare-setup", "em-compare"]
+COMPARE_FILES = [f"skills/{n}/SKILL.md" for n in COMPARE_SKILLS] + ["schedules/sync.md", "docs/setup.md",
+                                                                    "docs/compare.md"]
+
+
+@pytest.mark.parametrize("name", COMPARE_SKILLS)
+def test_compare_skill_frontmatter_rules(name):
+    text = _skill(name)
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text
+    for cmd in re.findall(r"`([^`]*\bem [a-z][^`]*)`", text):
+        assert cmd.startswith("uv run em "), (name, cmd)
+
+
+@pytest.mark.parametrize("rel", COMPARE_FILES)
+def test_compare_commands_resolve_with_their_subcommand(rel):
+    seen = 0
+    for code in re.findall(r"`(uv run em compare [^`]*)`", (ROOT / rel).read_text()):
+        words = [w for w in code.split()[4:] if not w.startswith(("-", "<", "[", "'", '"'))][:1]
+        if not words:
+            continue
+        seen += 1
+        assert _resolves(["compare", *words]), (rel, code)
+    assert seen
+
+
+def test_compare_skill_never_names_teams():
+    t = _skill("em-compare")
+    assert "never name" in t.lower() and "uv run em compare report --json" in t
+    assert "never compute" in t.lower() and "n_teams" in t
+    assert "per-person" in t.lower()
+
+
+def test_compare_schedule_and_answer_skill_never_use_compare_show_config():
+    for rel in ("schedules/sync.md", "skills/em-compare/SKILL.md"):
+        assert "compare show-config" not in (ROOT / rel).read_text(), rel
+    assert "uv run em compare status --json" in _skill("em-compare-setup")
+
+
+def test_setup_requires_approval_before_enable():
+    full = _skill("em-compare-setup")
+    t = full.split("---", 2)[2]  # the body, after the frontmatter
+    hr = t.index("HR and, where one applies, the works council")
+    assert hr < t.index("explicitly confirms") < t.index("`uv run em compare enable --approved-on")
+    assert "HR" in t and "works council" in t.lower()
+    assert t.index("works council") < t.index("`uv run em compare enable --approved-on")
+    assert t.index("`uv run em compare enable --approved-on") < t.index("`uv run em compare add-team")
+    assert "explicitly confirms" in t and "--note" in t
+    assert "refuses before approval" in t
+    # the page is built outside both repos, published private with no capabilities, and shared by Bryan.
+    assert "outside the code repo and the data repo" in t and "no runtime capabilities" in t
+    assert t.index("`uv run em compare build-vp --out") < t.index("`uv run em compare set-url")
+    assert "shares the link with the VP himself" in t
+    assert "never named" in t.lower() and "pseudonymous, not anonymous" in t
+    assert "author" in t and "paths" in t and "unsupported" in t
+    assert "`uv run em compare confirm" in t and "--shared-repo" in t and "`uv run em compare sync`" in t
+    assert t.index("`uv run em compare sync`") < t.index("`uv run em compare build-vp --out")
+    assert 'uv run em data push -m "compare:' in t
+
+
+def test_sync_compare_steps_order_and_limits():
+    t = (ROOT / "schedules/sync.md").read_text()
+    order = [t.index(x) for x in ("`uv run em compare sync`", "`uv run em compare snapshot`",
+                                  "`uv run em compare build-vp --out", "republish the VP page",
+                                  "Always run `uv run em data push")]
+    assert order == sorted(order)
+    # after the person-signal steps, so after planning too
+    assert t.index("`uv run em person evidence find`") < t.index("`uv run em compare sync`")
+    assert "`uv run em compare status --json`" in t and "vp_page.artifact_url" in t
+    s7 = t[t.index("7. Whatever happened before, do the comparison steps"):t.index("8. Always run")]
+    assert "skip 7.2 and 7.3; still do 7.4" in s7 and "7.5" not in s7
+    # each guard separately
+    s72 = s7[s7.index("   2. "):s7.index("   3. ")]
+    s73 = s7[s7.index("   3. "):s7.index("   4. ")]
+    assert "missing or empty" in s72 and "skip 7.3" in s72  # failed or empty build skips the republish
+    assert "If `artifact_url` is null, skip the republish and say \"VP page not set up; run em-compare-setup\"" in s73
+    assert "If `republish` is `manual`, skip the republish (the summary says it is manual)" in s73
+    assert "also runs when comparison is off" in s72 and "ours only" in s72  # disabled still republishes ours-only
+    assert "If the republish is refused, name this step as failed" in s73
+    assert "Delete all temp files" in t
+    assert "never write to Notion or Linear" in t and "Never send messages" in t
+    assert "read-only" in t
+
+
+def test_only_compare_setup_uses_sync_detail():
+    """I-7: raw sync errors can name repos; only em-compare-setup (with Bryan present) uses --detail."""
+    for rel in ("schedules/sync.md", "skills/em-compare/SKILL.md"):
+        assert "--detail" not in (ROOT / rel).read_text(), rel
+    setup = _skill("em-compare-setup")
+    assert "`uv run em compare sync --detail`" in setup and "only" in setup[setup.index("--detail") - 300:]
+
+
+def test_compare_docs_state_github_only_teams_are_deferred():
+    """Ruling C17: add-team needs a readable Linear team."""
+    for rel in ("docs/compare.md", "skills/em-compare-setup/SKILL.md"):
+        t = (ROOT / rel).read_text()
+        assert "GitHub-only comparison teams are not supported yet" in t, rel

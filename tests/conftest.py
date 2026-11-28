@@ -45,3 +45,22 @@ def example_team(cycles_enabled: bool = True):
 
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+
+
+import os  # noqa: E402
+
+import pytest  # noqa: E402
+
+TEST_COMPARE_SECRET = "test-only-compare-secret-0123456789abcdef"
+
+
+def pytest_configure(config):
+    """Tests never read or create the real per-install secret (Ruling C5, revised). Set before any
+    fixture runs: module-scoped fixtures build comparison stores before function fixtures apply."""
+    os.environ["EM_COMPARE_SECRET"] = TEST_COMPARE_SECRET
+
+
+@pytest.fixture(autouse=True)
+def _compare_secret(monkeypatch):
+    """A test that changes or removes the variable gets it back afterwards."""
+    monkeypatch.setenv("EM_COMPARE_SECRET", TEST_COMPARE_SECRET)

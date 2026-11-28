@@ -11,6 +11,11 @@ def _pct(xs: Sequence[float], q: float) -> float | None:
     return float(np.percentile(np.asarray(xs, dtype=float), q, method="linear"))
 
 
+def percentile(xs: Sequence[float], q: float) -> float | None:
+    """The q-th percentile (0-100, linear interpolation); None for an empty sequence."""
+    return _pct(xs, q)
+
+
 def median(xs: Sequence[float]) -> float | None:
     return _pct(xs, 50)
 
