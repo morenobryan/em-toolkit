@@ -77,8 +77,11 @@ def latest_backtests(store: JsonlStore, team: str) -> list[dict]:
             if obj.get("metric_id") != BACKTEST_METRIC or obj.get("team") != team:
                 continue
             unit = (obj.get("extras") or {}).get("unit")
+            seg = str(obj.get("segment") or "")
+            if ":" in seg:  # "items:growth" (Ruling Q18); rows written before it carry the bare segment
+                unit, seg = seg.split(":", 1)
             start = datetime.fromisoformat(str(obj["period_start"]).replace("Z", "+00:00"))
-            by_unit.setdefault(unit, {}).setdefault(start, {})[obj.get("segment")] = obj
+            by_unit.setdefault(unit, {}).setdefault(start, {})[seg] = obj
     out = []
     for unit in sorted(u for u in by_unit if u):
         segs = by_unit[unit][max(by_unit[unit])]

@@ -463,6 +463,7 @@ def backtest_rows(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> list[Me
     latest = closed[-1]
     period = Period(kind="window", id=latest.id, start=latest.start, end=latest.end)
     extras = {"unit": unit, "projects": projects}
+    # Ruling Q18: the segment carries the unit, so items and points rows never share a row key.
     return [make_row(ctx, BACKTEST_METRIC, period, hits[seg] / n if n else None, n, 1.0 if n else None,
-                     segment=seg, extras=extras)
+                     segment=f"{unit}:{seg}", extras=extras)
             for seg in ("growth", "no_growth")]
