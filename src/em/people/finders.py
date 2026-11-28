@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -20,10 +20,22 @@ from em.config import Person
 from em.metrics.rows import ComputeContext
 from em.model import Issue, Project, ProjectMilestone
 from em.people.config import PeopleConfig
-from em.people.evidence import SEARCHED_STATE, EvidenceEntry, entry_id, new_entry, short_title, upsert_suggestions
+from em.people.evidence import (
+    SEARCHED_STATE,
+    EvidenceEntry,
+    entry_id,
+    forgotten_on,
+    new_entry,
+    short_title,
+    upsert_suggestions,
+)
 from em.sources import SourceError
 from em.sources.github import GitHubClient
 from em.store.jsonl import JsonlStore
+
+REVIEW_GRACE_DAYS = 14
+OTHER_REPOS = "other repos"
+
 
 def _today(ctx: ComputeContext, now: datetime) -> date:
     return now.astimezone(ZoneInfo(ctx.team.timezone)).date()
@@ -44,11 +56,14 @@ def _by_linear(ctx: ComputeContext, now: datetime) -> dict[str, Person]:
 
 def find_project_leads(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, now: datetime) -> list[EvidenceEntry]:
     leads = _by_linear(ctx, now)
+    forgotten = forgotten_on(store)
     out = []
     for proj in sorted(store.load(Project), key=lambda p: p.id):
         person = leads.get(proj.lead_id) if proj.lead_id else None
         if person is None:
             continue
+        if proj.start_date is None and person.id in forgotten:
+            continue  # undated, so it may predate the forget: never re-found
         out.append(new_entry(person=person.id, day=proj.start_date or _today(ctx, now), theme="leadership",
                              kind="project_lead", title=short_title(f"Leads project {proj.name}"),
                              link=f"linear:project/{proj.id}", source="linear_project_lead", source_ref=proj.id,
@@ -124,7 +139,16 @@ def last_quarter(day: date) -> tuple[str, date, date]:
     year, q = (day.year - 1, 4) if q == 0 else (day.year, q)
     start = date(year, 3 * q - 2, 1)
     end = date(year + 1, 1, 1) if q == 4 else date(year, 3 * q + 1, 1)
-    return f"{year}-Q{q}", start, date.fromordinal(end.toordinal() - 1)
+    return f"{year}-Q{q}", start, end - timedelta(days=1)
+
+
+def searchable_quarter(day: date) -> tuple[str, date, date]:
+    """The latest quarter that ended at least REVIEW_GRACE_DAYS before `day`, so late reviews of PRs
+    created at the end of the quarter are counted."""
+    label, start, end = last_quarter(day)
+    if day < end + timedelta(days=REVIEW_GRACE_DAYS):
+        return last_quarter(start)
+    return label, start, end
 
 
 def _plural(n: int, word: str) -> str:
@@ -132,40 +156,65 @@ def _plural(n: int, word: str) -> str:
 
 
 def find_cross_team_reviews(client: GitHubClient, ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig,
-                            now: datetime) -> list[EvidenceEntry]:
+                            now: datetime, errors: dict[str, str] | None = None) -> list[EvidenceEntry]:
     """One search per person per quarter for PRs they reviewed outside the team's repos and did not author.
 
-    Only the person's own count per repo and a search link are kept; no other login, PR or title."""
-    quarter, start, end = last_quarter(_today(ctx, now))
+    Only the person's own count per repo and a search link are kept; no other login, PR or title. Repos
+    whose owner is not an owner of the team's repos (a user-owned repo's owner is someone's login) are
+    counted under OTHER_REPOS. Each person's entry is stored before the quarter is marked searched; a
+    GitHub error for one person goes into `errors` and the others carry on. Returns the entries stored."""
+    quarter, start, end = searchable_quarter(_today(ctx, now))
     team_repos = sorted(r.name for r in ctx.team.repos)
     own = {r.lower() for r in team_repos}
+    orgs = {r.split("/", 1)[0].lower() for r in team_repos}
+    forgotten = forgotten_on(store)
     have = {e.id for e in store.load(EvidenceEntry)}
-    searched = store.read_state(SEARCHED_STATE)
     out = []
     for person in _members(ctx, now):
         login = person.github
         if not login:
             continue
+        if person.id in forgotten and end <= forgotten[person.id]:
+            continue
+        searched = store.read_state(SEARCHED_STATE)
         if entry_id("cross_team_reviews", quarter, person.id) in have or quarter in searched.get(person.id, []):
             continue
         q = " ".join([f"is:pr reviewed-by:{login} -author:{login}", *(f"-repo:{r}" for r in team_repos),
                       f"created:{start.isoformat()}..{end.isoformat()}"])
+        try:
+            items, complete = client.search_issues(q)
+        except SourceError as exc:
+            if errors is not None:
+                errors[person.id] = str(exc)
+            continue
+        if not complete:
+            if errors is not None:
+                errors[person.id] = "GitHub search returned incomplete results; will retry"
+            continue  # store nothing and leave the quarter unmarked, so a later run searches again
         counts: Counter[str] = Counter()
-        for item in client.paginate("/search/issues", {"q": q, "per_page": 100}):
+        repos: set[str] = set()
+        for item in items:
             repo = (item.get("repository_url") or "").split("/repos/", 1)[-1].lower()
-            if repo and repo not in own:
-                counts[repo] += 1
+            if not repo or repo in own:
+                continue
+            repos.add(repo)
+            counts[repo if repo.split("/", 1)[0] in orgs else OTHER_REPOS] += 1
+        total = sum(counts.values())
+        if total:
+            title = f"Reviewed {_plural(total, 'PR')} in {_plural(len(repos), 'repo')} outside the team in {quarter}"
+            link = "https://github.com/search?" + urlencode({"q": q, "type": "pullrequests"})
+            entry = new_entry(person=person.id, day=end, theme="collaboration", kind="cross_team_reviews",
+                              title=short_title(title), link=link, source="cross_team_reviews", source_ref=quarter,
+                              now=now, counts=dict(sorted(counts.items())))
+            upsert_suggestions(store, [entry])
+            out.append(entry)
         searched[person.id] = sorted({*searched.get(person.id, []), quarter})
         store.write_state(SEARCHED_STATE, searched)
-        total = sum(counts.values())
-        if total == 0:
-            continue
-        title = f"Reviewed {_plural(total, 'PR')} in {_plural(len(counts), 'repo')} outside the team in {quarter}"
-        link = "https://github.com/search?" + urlencode({"q": q, "type": "pullrequests"})
-        out.append(new_entry(person=person.id, day=end, theme="collaboration", kind="cross_team_reviews",
-                             title=short_title(title), link=link, source="cross_team_reviews", source_ref=quarter,
-                             now=now, counts=dict(sorted(counts.items()))))
     return out
+
+
+def _after_forget(entries: list[EvidenceEntry], forgotten: dict[str, date]) -> list[EvidenceEntry]:
+    return [e for e in entries if e.person not in forgotten or e.date > forgotten[e.person]]
 
 
 LINEAR_FINDERS: dict[str, Callable[..., list[EvidenceEntry]]] = {
@@ -177,22 +226,23 @@ LINEAR_FINDERS: dict[str, Callable[..., list[EvidenceEntry]]] = {
 
 def find_evidence(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, now: datetime,
                   client: GitHubClient | None = None) -> dict:
-    """Run every enabled finder. Returns {"added": {source: new entries}, "skipped": {source: reason}}."""
+    """Run every enabled finder. Returns {"added": {source: new entries}, "skipped": {source: reason},
+    "errors": {person: message}} (errors come from cross-team reviews only). Items dated on or before
+    a person's forget date are never stored."""
     sources = cfg.evidence.sources
+    forgotten = forgotten_on(store)
     added: dict[str, int] = {}
     skipped: dict[str, str] = {}
+    errors: dict[str, str] = {}
     for name, finder in LINEAR_FINDERS.items():
         if sources.get(name) != "on":
             skipped[name] = "off"
             continue
-        added[name] = upsert_suggestions(store, finder(ctx, store, cfg, now))
+        added[name] = upsert_suggestions(store, _after_forget(finder(ctx, store, cfg, now), forgotten))
     if sources.get("cross_team_reviews") != "on":
         skipped["cross_team_reviews"] = "off"
     elif client is None:
         skipped["cross_team_reviews"] = "GITHUB_TOKEN not set"
     else:
-        try:
-            added["cross_team_reviews"] = upsert_suggestions(store, find_cross_team_reviews(client, ctx, store, cfg, now))
-        except SourceError as exc:
-            skipped["cross_team_reviews"] = f"GitHub error: {exc}"
-    return {"added": added, "skipped": dict(sorted(skipped.items()))}
+        added["cross_team_reviews"] = len(find_cross_team_reviews(client, ctx, store, cfg, now, errors=errors))
+    return {"added": added, "skipped": dict(sorted(skipped.items())), "errors": dict(sorted(errors.items()))}

@@ -10,7 +10,8 @@ import os
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Optional, get_args
+from zoneinfo import ZoneInfo
 
 import typer
 import yaml
@@ -19,7 +20,7 @@ from pydantic import TypeAdapter
 from em.compute import build_context
 from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
-from em.people.evidence import EvidenceEntry, add_manual, forget, get, import_entries, set_status
+from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, import_entries, set_status
 from em.people.finders import find_evidence
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
@@ -34,6 +35,7 @@ from em.store.jsonl import JsonlStore
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
+EVIDENCE_STATUSES = get_args(Status)
 
 
 def _fail(msg: str, code: int = 1):
@@ -201,12 +203,16 @@ def register(person_app: typer.Typer) -> None:
             typer.echo(f"{source}: {n} new")
         for source, reason in out["skipped"].items():
             typer.echo(f"{source}: skipped ({reason})")
+        for person, msg in out["errors"].items():
+            typer.echo(f"cross_team_reviews: {person} not searched ({msg}); retried on the next run")
 
     @evidence_app.command("list")
     def evidence_list(person: Annotated[Optional[str], typer.Option("--person", help="Person id.")] = None,
                       status: Annotated[Optional[str], typer.Option("--status", help="suggested, accepted or dismissed.")] = None,
                       data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
         """List evidence entries, by person then date."""
+        if status is not None and status not in EVIDENCE_STATUSES:
+            _fail(f"--status must be one of {', '.join(EVIDENCE_STATUSES)}")
         rows = [e for e in JsonlStore(data).load(EvidenceEntry)
                 if (person is None or e.person == person) and (status is None or e.status == status)]
         rows.sort(key=lambda e: (e.person, e.date, e.id))
@@ -280,20 +286,26 @@ def register(person_app: typer.Typer) -> None:
     @person_app.command("forget")
     def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],
                       yes: Annotated[bool, typer.Option("--yes", help="Confirm the deletion.")] = False,
-                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      now: NowOpt = None) -> None:
         """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
         if not yes:
             _fail("this deletes the person's records; pass --yes to confirm")
-        match = next((p for p in _team(config, data, team).people if p.id == person), None)
+        team_cfg = _team(config, data, team)
+        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+        match = next((p for p in team_cfg.people if p.id == person), None)
         identities = [] if match is None else [
             *([f"github:{match.github}"] if match.github else []),
             *([f"linear:{match.linear_id}"] if match.linear_id else [])]
-        out = forget(JsonlStore(data), person, identities)
+        out = forget(JsonlStore(data), person, identities, today=today)
         typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
                    f"{out['time_off_coverage']} time-off coverage, {out['levels']} levels")
         if match is None:
             typer.echo("note: not in the team config, so levels (kept by identity) were not matched")
         typer.echo(out["warning"])
+        if match is not None and match.team_start <= today and (match.team_end is None or match.team_end >= today):
+            typer.echo(f"{person} is still on the team; evidence after today will be collected again. "
+                       "Turn evidence sources off or remove them from the team config to stop.")
 
     @person_app.command("set")
     def person_set(key: Annotated[str, typer.Argument(help="Dotted key, e.g. slipping.window_weeks.")],

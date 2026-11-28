@@ -15,6 +15,7 @@ from em.people.availability import TimeOffCoverage
 from em.people.config import EvidenceConfig, PeopleConfig, save_people, writable_people_path
 from em.people.evidence import (
     FORGET_WARNING,
+    FORGOTTEN_STATE,
     SEARCHED_STATE,
     EvidenceEntry,
     add_manual,
@@ -23,7 +24,7 @@ from em.people.evidence import (
     set_status,
     upsert_suggestions,
 )
-from em.people.finders import find_cross_team_reviews, find_evidence
+from em.people.finders import find_cross_team_reviews, find_evidence, searchable_quarter
 from em.people.roles import LevelEntry, RoleChange
 from em.sources.github import GitHubClient
 from fixtures.peoplefix import people_ctx
@@ -123,9 +124,11 @@ def test_cross_team_reviews_counts_only():
 
     def handler(request):
         seen.append(request)
-        items = [_search_item("other-org/x", 1, "zed-other"), _search_item("other-org/x", 2, "yan-other"),
-                 _search_item("Other-Org/Y", 7, "zed-other")]
-        return httpx.Response(200, json={"total_count": 3, "incomplete_results": False, "items": items})
+        items = [_search_item("example-org/x", 1, "zed-other"), _search_item("example-org/x", 2, "yan-other"),
+                 _search_item("Example-Org/Y", 7, "zed-other"),
+                 _search_item("example-org/app", 8, "zed-other"),  # a team repo: never counted
+                 _search_item("wil-personal/toy", 9, "wil-personal")]  # user-owned: owner is a login
+        return httpx.Response(200, json={"total_count": 5, "incomplete_results": False, "items": items})
 
     respx.get(f"{API}/search/issues").mock(side_effect=handler)
     client = GitHubClient("tok", sleep=lambda s: None)
@@ -137,15 +140,66 @@ def test_cross_team_reviews_counts_only():
     [e] = out
     assert (e.person, e.theme, e.source, e.source_ref, e.date) == (
         "ada", "collaboration", "cross_team_reviews", "2026-Q3", date(2026, 9, 30))
-    assert e.counts == {"other-org/x": 2, "other-org/y": 1}
-    assert e.title == "Reviewed 3 PRs in 2 repos outside the team in 2026-Q3"
+    assert e.counts == {"example-org/x": 2, "example-org/y": 1, "other repos": 1}
+    assert e.title == "Reviewed 4 PRs in 3 repos outside the team in 2026-Q3"
     assert e.link.startswith("https://github.com/search?") and "reviewed-by%3Aada-synth" in e.link
+    link_q = parse_qs(urlparse(e.link).query)["q"][0]
+    assert link_q == q  # only the person's own login and the team's repos
     raw = e.model_dump_json()
-    assert "zed-other" not in raw and "yan-other" not in raw and "Secret plan" not in raw
+    for other in ("zed-other", "yan-other", "wil-personal", "Secret plan"):
+        assert other not in raw
+    assert [x.id for x in store.load(EvidenceEntry)] == [e.id]  # stored before the quarter is marked
 
-    upsert_suggestions(store, out)
     assert find_cross_team_reviews(client, ctx, store, PeopleConfig(), NOW) == []
     assert len(seen) == 1  # one search per person per quarter
+
+
+@respx.mock
+def test_cross_team_reviews_partial_failure_keeps_earlier_people():
+    ctx, store = people_ctx({"people": [{"id": "ada"}, {"id": "bo"}]}, NOW)
+
+    def handler(request):
+        if "bo-synth" in parse_qs(urlparse(str(request.url)).query)["q"][0]:
+            return httpx.Response(422, json={"message": "Validation Failed"})
+        return httpx.Response(200, json={"total_count": 1, "incomplete_results": False,
+                                         "items": [_search_item("example-org/x", 1, "zed-other")]})
+
+    respx.get(f"{API}/search/issues").mock(side_effect=handler)
+    out = find_evidence(ctx, store, PeopleConfig(), NOW, client=GitHubClient("tok", sleep=lambda s: None))
+    assert out["added"]["cross_team_reviews"] == 1 and list(out["errors"]) == ["bo"]
+    assert [e.person for e in store.load(EvidenceEntry) if e.source == "cross_team_reviews"] == ["ada"]
+    assert store.read_state(SEARCHED_STATE) == {"ada": ["2026-Q3"]}  # bo's quarter is not marked
+
+
+@respx.mock
+def test_cross_team_reviews_incomplete_results_not_marked():
+    ctx, store = people_ctx({"people": [{"id": "ada"}]}, NOW)
+    item = _search_item("example-org/x", 1, "zed-other")
+    route = respx.get(f"{API}/search/issues").mock(side_effect=[
+        httpx.Response(200, json={"total_count": 1, "incomplete_results": True, "items": [item]}),
+        httpx.Response(200, json={"total_count": 2, "incomplete_results": False,
+                                  "items": [item, _search_item("example-org/x", 2, "zed-other")]})])
+    client = GitHubClient("tok", sleep=lambda s: None)
+    errors: dict = {}
+    assert find_cross_team_reviews(client, ctx, store, PeopleConfig(), NOW, errors=errors) == []
+    assert "ada" in errors and store.read_state(SEARCHED_STATE) == {} and store.load(EvidenceEntry) == []
+    [e] = find_cross_team_reviews(client, ctx, store, PeopleConfig(), NOW)
+    assert e.counts == {"example-org/x": 2} and route.call_count == 2
+
+
+@respx.mock
+def test_cross_team_reviews_wait_14_days_after_quarter_end():
+    assert searchable_quarter(date(2026, 10, 13)) == ("2026-Q2", date(2026, 4, 1), date(2026, 6, 30))
+    assert searchable_quarter(date(2026, 10, 14)) == ("2026-Q3", date(2026, 7, 1), date(2026, 9, 30))
+    assert searchable_quarter(date(2027, 1, 5)) == ("2026-Q3", date(2026, 7, 1), date(2026, 9, 30))
+    assert searchable_quarter(date(2027, 1, 14)) == ("2026-Q4", date(2026, 10, 1), date(2026, 12, 31))
+    early = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
+    ctx, store = people_ctx({"people": [{"id": "ada"}]}, early)
+    seen = []
+    respx.get(f"{API}/search/issues").mock(side_effect=lambda r: seen.append(r) or httpx.Response(
+        200, json={"total_count": 0, "incomplete_results": False, "items": []}))
+    find_cross_team_reviews(GitHubClient("tok", sleep=lambda s: None), ctx, store, PeopleConfig(), early)
+    assert parse_qs(urlparse(str(seen[0].url)).query)["q"][0].endswith("created:2026-04-01..2026-06-30")
 
 
 @respx.mock
@@ -225,6 +279,36 @@ def test_forget_removes_person_records_and_warns():
     assert store.read_state(SEARCHED_STATE) == {"bo": ["2026-Q3"]}
 
 
+@respx.mock
+def test_forget_then_find_brings_nothing_old_back(tmp_path):
+    ctx, store = _setup(tmp_path)
+    find_evidence(ctx, store, _cfg(), NOW)
+    ada = _mine(store, "ada")
+    set_status(store, ada[0].id, "dismissed", NOW)
+    set_status(store, ada[1].id, "accepted", NOW)
+    forget(store, "ada", today=date(2026, 11, 27))
+    assert store.read_state(FORGOTTEN_STATE) == {"ada": "2026-11-27"}
+
+    find_evidence(ctx, store, _cfg(), NOW)  # same day: everything is on or before the forget date
+    assert _mine(store, "ada") == []
+    assert [e.source_ref for e in _mine(store, "bo")] == ["inc1"]  # others unaffected
+
+    later = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    new = {"id": "inc4", "key": "EXA-94", "title": "Queue backlog", "assignee": "ada",
+           "started": datetime(2026, 12, 1, 9, tzinfo=UTC), "done": datetime(2026, 12, 1, 15, tzinfo=UTC),
+           "labels": ["incident"]}
+    ctx2, _ = people_ctx({"issues": [*ISSUES, new]}, later, store_root=tmp_path)
+    find_evidence(ctx2, store, _cfg(), later)  # undated project lead and older items stay gone
+    assert [(e.source_ref, e.date) for e in _mine(store, "ada")] == [("inc4", date(2026, 12, 1))]
+
+    # cross-team: quarters ending on or before the forget date are never searched again
+    route = respx.get(f"{API}/search/issues").mock(
+        return_value=httpx.Response(200, json={"total_count": 0, "incomplete_results": False, "items": []}))
+    find_cross_team_reviews(GitHubClient("tok", sleep=lambda s: None), ctx2, store, PeopleConfig(), later)
+    queries = [parse_qs(urlparse(str(c.request.url)).query)["q"][0] for c in route.calls]
+    assert not any("ada-synth" in x for x in queries) and any("bo-synth" in x for x in queries)
+
+
 def test_sources_off_are_skipped():
     ctx, store = _setup()
     out = find_evidence(ctx, store, _cfg(milestones=1, incidents=1), NOW)
@@ -281,4 +365,8 @@ def test_cli_evidence_flow(tmp_path, monkeypatch):
     r = runner.invoke(app, ["person", "forget", "ada", *base, "--yes"])
     assert r.exit_code == 0, r.output
     assert FORGET_WARNING in r.output
+    assert ("ada is still on the team; evidence after today will be collected again. Turn evidence sources "
+            "off or remove them from the team config to stop.") in r.output
+    bad = runner.invoke(app, ["person", "evidence", "list", "--data", str(data), "--status", "bogus"])
+    assert bad.exit_code == 1 and "--status must be one of suggested, accepted, dismissed" in bad.output
     assert {x.person for x in store.load(EvidenceEntry)} == {"bo", "cy"}

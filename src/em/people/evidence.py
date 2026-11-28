@@ -29,6 +29,7 @@ TITLE_MAX = 120
 FORGET_WARNING = ("Old versions remain in the data repo's git history; an admin can purge it "
                   "if retention rules require.")
 
+FORGOTTEN_STATE = "evidence_forgotten"  # {person: "YYYY-MM-DD"}: finders skip items dated on or before it
 SEARCHED_STATE = "evidence_cross_team_searched"  # {person: [quarters searched]}, so each is searched once
 
 IMPORT_KINDS = {"design_docs": "design_doc", "manual": "impact"}
@@ -179,9 +180,15 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     return upsert_suggestions(store, entries)
 
 
-def forget(store: JsonlStore, person: str, identities: Iterable[str] = ()) -> dict:
+def forgotten_on(store: JsonlStore) -> dict[str, date]:
+    """Each forgotten person's forget date."""
+    return {p: date.fromisoformat(d) for p, d in store.read_state(FORGOTTEN_STATE).items()}
+
+
+def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), today: date | None = None) -> dict:
     """Remove a person's evidence, role changes, time-off coverage and levels (by their identities,
-    github:<login> / linear:<id>) from the current data."""
+    github:<login> / linear:<id>) from the current data, and record the forget date so finders never
+    bring back anything dated on or before it."""
     idents = set(identities)
     counts = {}
     for key, cls in (("evidence", EvidenceEntry), ("role_changes", RoleChange),
@@ -192,4 +199,7 @@ def forget(store: JsonlStore, person: str, identities: Iterable[str] = ()) -> di
     if person in searched:
         del searched[person]
         store.write_state(SEARCHED_STATE, searched)
+    marker = store.read_state(FORGOTTEN_STATE)
+    marker[person] = (today or date.today()).isoformat()
+    store.write_state(FORGOTTEN_STATE, dict(sorted(marker.items())))
     return {"person": person, **counts, "warning": FORGET_WARNING}
