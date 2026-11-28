@@ -744,8 +744,17 @@ def test_compare_skill_never_names_teams():
     assert "per-person" in t.lower()
 
 
+def test_compare_schedule_and_answer_skill_never_use_compare_show_config():
+    for rel in ("schedules/sync.md", "skills/em-compare/SKILL.md"):
+        assert "compare show-config" not in (ROOT / rel).read_text(), rel
+    assert "uv run em compare status --json" in _skill("em-compare-setup")
+
+
 def test_setup_requires_approval_before_enable():
-    t = _skill("em-compare-setup")
+    full = _skill("em-compare-setup")
+    t = full.split("---", 2)[2]  # the body, after the frontmatter
+    hr = t.index("HR and, where one applies, the works council")
+    assert hr < t.index("explicitly confirms") < t.index("`uv run em compare enable --approved-on")
     assert "HR" in t and "works council" in t.lower()
     assert t.index("works council") < t.index("`uv run em compare enable --approved-on")
     assert t.index("`uv run em compare enable --approved-on") < t.index("`uv run em compare add-team")
@@ -770,10 +779,17 @@ def test_sync_compare_steps_order_and_limits():
     assert order == sorted(order)
     # after the person-signal steps, so after planning too
     assert t.index("`uv run em person evidence find`") < t.index("`uv run em compare sync`")
-    assert "compare show-config --json" in t and "vp_page.artifact_url" in t
-    assert "dashboard not set up" in t and "VP page not set up; run em-compare-setup" in t
-    assert "manual" in t and "ours only" in t
-    assert "skip 7.2" in t or "skips the republish" in t
+    assert "`uv run em compare status --json`" in t and "vp_page.artifact_url" in t
+    s7 = t[t.index("7. Whatever happened before, do the comparison steps"):t.index("8. Always run")]
+    assert "skip 7.2 and 7.3; still do 7.4" in s7 and "7.5" not in s7
+    # each guard separately
+    s72 = s7[s7.index("   2. "):s7.index("   3. ")]
+    s73 = s7[s7.index("   3. "):s7.index("   4. ")]
+    assert "missing or empty" in s72 and "skip 7.3" in s72  # failed or empty build skips the republish
+    assert "If `artifact_url` is null, skip the republish and say \"VP page not set up; run em-compare-setup\"" in s73
+    assert "If `republish` is `manual`, skip the republish (the summary says it is manual)" in s73
+    assert "also runs when comparison is off" in s72 and "ours only" in s72  # disabled still republishes ours-only
+    assert "If the republish is refused, name this step as failed" in s73
     assert "Delete all temp files" in t
     assert "never write to Notion or Linear" in t and "Never send messages" in t
     assert "read-only" in t

@@ -36,7 +36,7 @@ It is the range of the other teams. Our team is left out of its own range. "Comp
 
 The point is "are we in line?", not a league table. No output shows another team's name, value, minimum or maximum, and a range built from too few teams is not shown at all, because a single team could be read off it.
 
-- Teams are stored under neutral keys (`t1`, `t2`, and so on). An optional `label` for Bryan's own reference lives only in `compare.yaml` and appears only in `em compare show-config`.
+- Teams are stored under neutral keys (`t1`, `t2`, and so on). An optional `label` for Bryan's own reference lives only in `compare.yaml` and appears only in `em compare show-config`. `em compare status --json` is the label-free view the schedule and skills use: it prints only `enabled`, `approved_on`, the VP page URL and republish mode, the team count and whether focus lines are set.
 - The other team's stored config uses the neutral key as its Linear team key too. The real key is looked up at sync time when needed (for shared-repo attribution), used in memory, and rewritten to the neutral key before anything is stored.
 - Only the VP page's own team name is shown, and that is ours.
 
@@ -92,4 +92,4 @@ Comparison reads other teams' Linear and GitHub data, so it stays off until acce
 
 ## Commands
 
-`em compare` has `enable`, `disable`, `add-team`, `confirm`, `remove-team`, `set-focus`, `set-url`, `set-republish`, `show-config`, `sync`, `snapshot`, `report` and `build-vp`. Run them as `uv run em compare <command>`. `uv run em compare report --json` is the report that `em-compare` answers from.
+`em compare` has `enable`, `disable`, `add-team`, `confirm`, `remove-team`, `set-focus`, `set-url`, `set-republish`, `status`, `show-config`, `sync`, `snapshot`, `report` and `build-vp`. Run them as `uv run em compare <command>`. `uv run em compare report --json` is the report that `em-compare` answers from, and `uv run em compare status --json` is the label-free status.

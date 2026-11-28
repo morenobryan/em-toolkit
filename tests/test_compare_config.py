@@ -201,3 +201,25 @@ def test_remove_team_reports_delete_failure(tmp_path, fake_detect, monkeypatch):
     r = _cli(tmp_path, "remove-team", "t1")
     assert r.exit_code == 1 and "denied" in r.output
     assert [t.key for t in _cfg(tmp_path).teams] == ["t1"]
+
+
+def test_status_json_has_exact_keys_and_no_labels_keys_ids_or_repos(tmp_path, fake_detect):
+    assert _add(tmp_path, "--label", LABEL).exit_code == 0
+    _cli(tmp_path, "set-url", "https://x.test/a")
+    _cli(tmp_path, "set-focus", "ship faster")
+    r = _cli(tmp_path, "status", "--json")
+    assert r.exit_code == 0
+    data = json.loads(r.output)
+    assert sorted(data) == ["approved_on", "enabled", "focus_set", "team_count", "vp_page"]
+    assert sorted(data["vp_page"]) == ["artifact_url", "republish"]
+    assert data["enabled"] is True and data["approved_on"] == "2026-11-01" and data["team_count"] == 1
+    assert data["focus_set"] is True and data["vp_page"]["artifact_url"] == "https://x.test/a"
+    assert r.output == json.dumps(data, sort_keys=True) + "\n"
+    for planted in (LABEL, "lin-1", "acme/a", "acme/s", "t1", "ship faster", "VP ok"):
+        assert planted not in r.output
+
+
+def test_status_json_when_unconfigured(tmp_path):
+    data = json.loads(_cli(tmp_path, "status", "--json").output)
+    assert data == {"approved_on": None, "enabled": False, "focus_set": False, "team_count": 0,
+                    "vp_page": {"artifact_url": None, "republish": "auto"}}

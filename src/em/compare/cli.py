@@ -231,6 +231,19 @@ def set_republish(mode: Annotated[str, typer.Argument(help="auto or manual.")],
     typer.echo(f"republish: {mode}")
 
 
+@compare_app.command("status")
+def status(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
+    """Label-free status for schedules and skills: enabled, approval date, VP page settings, team count."""
+    cfg = _load(config, data)
+    out = {"enabled": cfg.enabled, "approved_on": cfg.approved_on.isoformat() if cfg.approved_on else None,
+           "vp_page": {"artifact_url": cfg.vp_page.artifact_url, "republish": cfg.vp_page.republish},
+           "team_count": len(cfg.teams), "focus_set": bool(cfg.vp_page.focus)}
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True))
+    else:
+        typer.echo(yaml.safe_dump(out, sort_keys=True).rstrip())
+
+
 @compare_app.command("show-config")
 def show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
     """Show the comparison config (your own view: the only place labels appear)."""
