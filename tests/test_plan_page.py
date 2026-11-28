@@ -228,3 +228,24 @@ def test_page_shows_unit_reason_and_backtest(tmp_path):
     page = render_planning_html(build_planning_model(store, CONFIG, data, team, NOW))
     assert ("Planning backtest (items, 2 completed projects, 8 windows): the P85 finish held in 88% "
             "with scope growth modelled, 25% without.") in page
+
+
+def test_page_shows_backtests_for_both_units(tmp_path):
+    # Ruling Q18: segments are unit-qualified ("items:growth"), so both units' latest rows show.
+    data, team = _data(tmp_path)
+    store = JsonlStore(data)
+    part = "snapshots/metrics/2026-11.jsonl"
+    rows = store.read_partition(part)
+    start = "2026-11-16T00:00:00+00:00"
+    for unit, g, ng in (("items", 0.875, 0.25), ("points", 0.75, 0.5)):
+        for seg, value in (("growth", g), ("no_growth", ng)):
+            rid = f"bt-{unit}-{seg}"
+            rows[rid] = {"id": rid, "metric_id": "plan.backtest_calibration", "team": "EXA", "scope": "team",
+                         "segment": f"{unit}:{seg}", "period_kind": "window", "period_start": start,
+                         "value": value, "n": 8, "extras": {"unit": unit, "projects": 2}}
+    store.write_partition(part, rows)
+    page = render_planning_html(build_planning_model(store, CONFIG, data, team, NOW))
+    assert ("Planning backtest (items, 2 completed projects, 8 windows): the P85 finish held in 88% "
+            "with scope growth modelled, 25% without.") in page
+    assert ("Planning backtest (points, 2 completed projects, 8 windows): the P85 finish held in 75% "
+            "with scope growth modelled, 50% without.") in page

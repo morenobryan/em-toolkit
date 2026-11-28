@@ -219,6 +219,29 @@ def _base(data, now=NOW):
     return ["--config", str(CATALOGUE.parent), "--data", str(data), "--now", now.isoformat()]
 
 
+def test_snapshot_with_mixed_units_writes_every_row(tmp_path):
+    # Ruling Q18: one project forecast in items and another in points must not collide.
+    data = tmp_path / "data"
+    p2 = _mvp_project()
+    p2 = {**p2, "id": "p2", "name": "Beta", "milestones": [],
+          "issues": [{**i, "id": "b" + i["id"], **({"key": "EXB-" + i["key"]} if "key" in i else {}),
+                      "milestone": None} for i in p2["issues"]]}
+    plan_ctx([_mvp_project(), p2], NOW, store_root=data)
+    (data / "config" / "teams").mkdir(parents=True)
+    team = synth_config().model_copy(update={"people": [p for p in synth_config().people if p.id in VETERANS]})
+    save_team(team, data / "config" / "teams" / "exa.yaml")
+    save_planning(PlanningConfig(projects=[
+        TrackedProject(linear_project_id="p1", kind="fixed_date", unit="items"),
+        TrackedProject(linear_project_id="p2", kind="fixed_scope", unit="points")]), writable_planning_path(data))
+    r = runner.invoke(app, ["plan", "snapshot", *_base(data)])
+    assert r.exit_code == 0, r.output
+    rows = [json.loads(line) for p in sorted((data / "snapshots" / "metrics").glob("*.jsonl"))
+            for line in p.read_text().splitlines()]
+    segs = {row["segment"] for row in rows if row["metric_id"] == "plan.backtest_calibration"}
+    assert segs == {"items:growth", "items:no_growth", "points:growth", "points:no_growth"}
+    assert any(row["metric_id"] == "plan.projects_at_risk" for row in rows)
+
+
 def test_snapshot_idempotent_same_day(tmp_path):
     data, _ = _data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_date")])
     r = runner.invoke(app, ["plan", "snapshot", *_base(data)])

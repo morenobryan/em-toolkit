@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 import em.plan.forecasts as fmod
 from em.cli import app
+from em.compute import write_snapshots
 from em.config import save_team
 from em.model import Issue
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
@@ -236,12 +237,22 @@ def test_backtest_rows_segments():
     ctx, store = plan_ctx([done], NOW)
     rows = backtest_rows(_small(ctx), store, "items")
     by_seg = {r.segment: r for r in rows}
-    assert set(by_seg) == {"growth", "no_growth"}
+    assert set(by_seg) == {"items:growth", "items:no_growth"}
     for r in rows:
         assert r.metric_id == "plan.backtest_calibration" and r.period_kind == "window"
         assert r.n > 0 and 0.0 <= r.value <= 1.0
+        assert r.extras["unit"] == "items"
     # Steady growth: modelling it meets P85; ignoring it is too optimistic.
-    assert by_seg["growth"].value == 1.0 > by_seg["no_growth"].value
+    assert by_seg["items:growth"].value == 1.0 > by_seg["items:no_growth"].value
+
+
+def test_backtest_rows_for_both_units_write_together(tmp_path):
+    # Ruling Q18: items and points rows must not share a row key, or one snapshot write fails.
+    done = _growth_project(pid="c1", done_per_week=3, added_per_week=1, remaining=0, weeks=20, status="completed")
+    ctx, store = plan_ctx([done], NOW, store_root=tmp_path / "d")
+    rows = backtest_rows(_small(ctx), store, "items") + backtest_rows(_small(ctx), store, "points")
+    assert len({r.key() for r in rows}) == 4
+    assert write_snapshots(store, rows) == 4
 
 
 def _cli_data(tmp_path, tps):
