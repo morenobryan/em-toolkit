@@ -10,6 +10,7 @@ from em.compare.config import (
     CompareConfig,
     compare_store,
     load_compare,
+    team_dir,
     team_config_path,
     writable_compare_path,
 )
@@ -31,8 +32,11 @@ def _cfg(tmp_path):
 
 @pytest.fixture
 def fake_detect(monkeypatch):
+    calls = []
+
     def detect(linear, github, team_key, now):
-        cfg = synth_config()
+        cfg = synth_config().model_copy(update={"key": "ZQX", "name": "Zqx Real Team", "linear_team_key": "ZQX"})
+        calls.append(team_key)
         cfg.workflow.review = Review(status="needs_review", note="check states")
         cfg.incidents.review = Review(status="needs_review", note="pick label")
         return cfg, []
@@ -40,10 +44,12 @@ def fake_detect(monkeypatch):
     monkeypatch.setenv("LINEAR_API_KEY", "x")
     monkeypatch.setenv("GITHUB_TOKEN", "y")
     monkeypatch.setattr("em.detect.detect_team", detect)
-    monkeypatch.setattr(compare_cli, "resolve_team_key", lambda linear, tid: "OTH")
+    monkeypatch.setattr(compare_cli, "resolve_team_key", lambda linear, tid: "ZQX")
+    return calls
 
 
 def _add(tmp_path, *extra):
+    assert _cli(tmp_path, "enable", "--approved-on", "2026-11-01", "--note", "VP ok").exit_code == 0
     return _cli(tmp_path, "add-team", "--linear-team", "lin-1", "--repo", "acme/a", "--shared-repo", "acme/s", *extra)
 
 
@@ -85,7 +91,7 @@ def test_add_team_assigns_neutral_key_and_saves_detected_config(tmp_path, fake_d
     r = _add(tmp_path, "--label", LABEL)
     assert r.exit_code == 0, r.output
     assert "added t1" in r.output and "needs_review" in r.output and "workflow" in r.output
-    assert "Example Synthetic Team" not in r.output and LABEL not in r.output
+    assert "Zqx Real Team" not in r.output and LABEL not in r.output
     saved = load_team(team_config_path(tmp_path / "data", "t1"))
     assert saved.people == [] and saved.key == "t1" and saved.name == "t1"
     team = _cfg(tmp_path).teams[0]
@@ -137,3 +143,61 @@ def test_writes_only_to_data_repo(tmp_path, fake_detect):
     assert not (tmp_path / "config").exists()
     assert {p.name for p in tmp_path.iterdir()} == {"data"}
     assert yaml.safe_load((tmp_path / "data" / "config" / "compare.yaml").read_text())["enabled"] is True
+
+
+def test_add_team_stores_neither_real_key_nor_name(tmp_path, fake_detect):
+    assert _add(tmp_path, "--label", LABEL).exit_code == 0
+    files = [p for p in (tmp_path / "data" / "compare").rglob("*") if p.is_file()]
+    files.append(writable_compare_path(tmp_path / "data"))
+    assert len(files) >= 2
+    for p in files:
+        text = p.read_text()
+        assert "ZQX" not in text and "Zqx" not in text, p
+    assert load_team(team_config_path(tmp_path / "data", "t1")).linear_team_key == "t1"
+
+
+def test_add_team_refused_until_approved(tmp_path, fake_detect):
+    r = _cli(tmp_path, "add-team", "--linear-team", "lin-1", "--repo", "acme/a")
+    assert r.exit_code == 1 and "approval" in r.output
+    assert fake_detect == [] and not (tmp_path / "data").exists()
+    _add(tmp_path)
+    assert _cli(tmp_path, "disable").exit_code == 0
+    assert _cli(tmp_path, "add-team", "--linear-team", "lin-1").exit_code == 1
+    assert len(fake_detect) == 1
+
+
+def test_failed_team_save_leaves_no_entry(tmp_path, fake_detect, monkeypatch):
+    assert _cli(tmp_path, "enable", "--approved-on", "2026-11-01", "--note", "ok").exit_code == 0
+
+    def boom(cfg, path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(compare_cli, "save_team", boom)
+    r = _cli(tmp_path, "add-team", "--linear-team", "lin-1")
+    assert r.exit_code == 1 and _cfg(tmp_path).teams == []
+
+
+@pytest.mark.parametrize("bad", ["../x", "t1/..", "t1\n", "t", "T1", ""])
+def test_team_dir_rejects_unsafe_keys(tmp_path, bad):
+    with pytest.raises(ValueError):
+        team_dir(tmp_path, bad)
+
+
+def test_hand_edited_unsafe_team_key_fails_validation(tmp_path):
+    path = writable_compare_path(tmp_path / "data")
+    path.parent.mkdir(parents=True)
+    path.write_text("teams:\n  - key: ../x\n")
+    with pytest.raises(ValueError):
+        _cfg(tmp_path)
+
+
+def test_remove_team_reports_delete_failure(tmp_path, fake_detect, monkeypatch):
+    _add(tmp_path)
+
+    def boom(path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(compare_cli.shutil, "rmtree", boom)
+    r = _cli(tmp_path, "remove-team", "t1")
+    assert r.exit_code == 1 and "denied" in r.output
+    assert [t.key for t in _cfg(tmp_path).teams] == ["t1"]

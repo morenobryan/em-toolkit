@@ -65,7 +65,7 @@ def _save(cfg: CompareConfig, updates: dict, data: Path) -> CompareConfig:
 
 
 def _check_key(key: str) -> str:
-    if not KEY_RE.match(key):
+    if not KEY_RE.fullmatch(key):
         _fail(f"not a comparison team key (t1, t2, ...): {key!r}")
     return key
 
@@ -127,6 +127,8 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     shared = list(shared_repo or [])
     all_repos = repos + [r for r in shared if r not in repos]
     cfg = _load(config, data)
+    if not (cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip()):
+        _fail("cross-team comparison is off until approval is recorded (em compare enable)")
     key = _next_key(cfg)
     linear, github = _tokens({"linear", "github"})
     if linear is None or github is None:
@@ -136,14 +138,16 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     except SourceError as e:
         _fail(str(e))
     # Nothing in the data tree carries the team's real name: only the neutral key.
-    team_cfg = team_cfg.model_copy(update={"key": key, "name": key, "people": []})
+    # Sync must call resolve_team_key(linear_team_id) at runtime whenever it needs the real key
+    # (e.g. Linear-key attribution on shared repos); the real key is never persisted.
+    team_cfg = team_cfg.model_copy(update={"key": key, "name": key, "linear_team_key": key, "people": []})
     todo = review_items(team_cfg)
-    entry = CompareTeam(key=key, label=label, linear_team_id=linear_team, repos=all_repos, shared_repos=shared)
-    _save(cfg, {"teams": [*_team_dicts(cfg), entry.model_dump(mode="json")]}, data)
     try:
         save_team(team_cfg, team_config_path(data, key))
     except OSError as exc:
         _fail(str(exc))
+    entry = CompareTeam(key=key, label=label, linear_team_id=linear_team, repos=all_repos, shared_repos=shared)
+    _save(cfg, {"teams": [*_team_dicts(cfg), entry.model_dump(mode="json")]}, data)
     typer.echo(f"added {key}")
     typer.echo(f"needs_review ({len(todo)}):")
     for t in todo:
@@ -189,8 +193,13 @@ def remove_team(key: Annotated[str, typer.Argument(help="Comparison team key, e.
     cfg = _load(config, data)
     if key not in {t.key for t in cfg.teams}:
         _fail(f"unknown comparison team: {key}")
+    try:
+        shutil.rmtree(team_dir(data, key))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _fail(f"could not delete the stored data for {key}: {exc}")
     _save(cfg, {"teams": [t for t in _team_dicts(cfg) if t["key"] != key]}, data)
-    shutil.rmtree(team_dir(data, key), ignore_errors=True)
     typer.echo(f"removed {key}")
 
 

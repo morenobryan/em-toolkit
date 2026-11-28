@@ -15,7 +15,7 @@ from em.store.jsonl import JsonlStore, atomic_write
 
 DATA_COMPARE = Path("config") / "compare.yaml"
 STORE_DIR = "compare"
-KEY_RE = re.compile(r"^t\d+$")
+KEY_RE = re.compile(r"t[0-9]+")
 MAX_FOCUS_LINE = 200
 
 
@@ -30,7 +30,7 @@ class CompareTeam(ConfigModel):
     @field_validator("key")
     @classmethod
     def _neutral_key(cls, v: str) -> str:
-        if not KEY_RE.match(v):
+        if not KEY_RE.fullmatch(v):
             raise ValueError(f"team key must look like t1, t2, ...: {v!r}")
         return v
 
@@ -102,7 +102,7 @@ def save_compare(cfg: CompareConfig, path: Path) -> None:
 
 
 def team_dir(data_dir: Path, key: str) -> Path:
-    if not KEY_RE.match(key):
+    if not KEY_RE.fullmatch(key):
         raise ValueError(f"team key must look like t1, t2, ...: {key!r}")
     return Path(data_dir) / STORE_DIR / key
 
