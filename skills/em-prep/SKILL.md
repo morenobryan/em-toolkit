@@ -30,6 +30,14 @@ For the person in the event (`person_id` from the classifier):
 4. **How they're doing.** From the last 3 Private Notes for that person, newest first: quote or summarise the observations, each with the note's date. Do not mix in other people's notes.
 5. **Their topics.** From the person's 1:1 page for this meeting: the row in that person's `person_one_on_one_dbs` database whose Calendar event id is this event id. Read the "Your topics" section as the report wrote it. Read only that row, and only after confirming its database is that person's configured `person_one_on_one_dbs` entry and that database's parent is their `person_parent_pages` entry. If there is no such row, write "none".
 
+6. **Worth asking about.** Run `uv run em person signals --person <ID> --json` (add `--team <KEY>` if the person is in several teams). Quote its facts and its suggested questions exactly as given; never add a judgement, a label, a ratio or a ranking, and never reword a question.
+   - For each `stuck` item: its `key` and `title`, `calendar_days_in_progress` against `usual_days` (with `usual_basis`), `quiet_days` when `movement_known` is true (otherwise "last attributable movement unknown"), each line of `context`, and its `question`.
+   - If `slipping.firing` is true: the `slipping.context` lines and the `slipping.question`.
+   - For each `waiting` item, as context only, with no question: "<key> <title>: <state> for <days_in_progress> days" (for example "In review for 6 days").
+   - Omit the whole section, heading included, when there are no stuck items, `slipping.firing` is false and there are no waiting items. If the command reports no status `ok` for the person, show nothing and say nothing about why.
+   - Signals are private to this brief. They are saved to the Briefs database only and never go on a shared page, Slack or email, and are not copied into Private Notes.
+7. **Evidence suggestions.** Run `uv run em person evidence list --person <ID> --status suggested --json`. If it returns entries, add one line "N new evidence suggestions" with N the number of entries, and point to `em-person-evidence`. Do not list them. With none, add nothing.
+
 ## Manager 1:1 brief
 
 1. **Commitments both ways.** Open Action Items with source type manager 1:1: what Bryan owes the manager and what the manager owes Bryan.

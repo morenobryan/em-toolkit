@@ -613,3 +613,78 @@ def test_update_skill_gates_on_update_due():
     assert "uv run em sync --full-history" in _skill("em-plan-setup")
     assert "sync --full-history` once" in _skill("em-plan-setup") and "--team" not in _skill("em-plan-setup").split("em sync --full-history")[1].split("\n")[0]
     assert "--team <KEY>` when several teams are configured" in _skill("em-brief")
+
+
+# ------------------------------------------------------------ Project 5: person signals
+
+PERSON_SKILLS = ["em-person-setup", "em-person-evidence", "em-person-packet"]
+PERSON_FILES = [f"skills/{n}/SKILL.md" for n in PERSON_SKILLS] + [
+    "skills/em-prep/SKILL.md", "skills/em-capture/SKILL.md", "schedules/sync.md", "docs/setup.md"]
+
+
+@pytest.mark.parametrize("name", PERSON_SKILLS)
+def test_person_skill_frontmatter_rules(name):
+    text = _skill(name)
+    fm = yaml.safe_load(text.split("---")[1])
+    assert fm["name"] == name and len(fm["description"]) > 40
+    assert not re.search(r"\b(Bash|Read|Write|Edit|Grep|Glob) tool\b", text)
+    assert "## Privacy rules" in text and "shared page" in text and "claude.ai page" in text
+
+
+@pytest.mark.parametrize("rel", PERSON_FILES)
+def test_person_commands_resolve_with_their_subcommand(rel):
+    seen = 0
+    for code in re.findall(r"`(uv run em person [^`]*)`", (ROOT / rel).read_text()):
+        words = [w for w in code.split()[4:] if not w.startswith(("-", "<", "[", "'", '"'))]
+        words = words[:2] if words and words[0] in ("evidence", "peers", "levels") else words[:1]
+        if not words or words[0] in ("on", "off"):
+            continue
+        seen += 1
+        assert _resolves(["person", *words]), (rel, code)
+    assert seen
+
+
+def test_prep_worth_asking_rules():
+    t = _skill("em-prep")
+    assert "Worth asking about" in t and "Briefs database" in t
+    assert "never" in t and "shared page" in t
+    assert "uv run em person signals --person" in t and "Omit the whole section" in t
+    assert "uv run em person evidence list --person <ID> --status suggested --json" in t
+    assert "new evidence suggestions" in t and "context only" in t
+
+
+def test_packet_skill_rules():
+    t = _skill("em-person-packet")
+    assert "adds no claims" in t and "links" in t and "Kind `calibration`" in t
+    assert "uv run em person packet --person" in t and "Briefs database" in t
+
+
+def test_capture_impact_rules():
+    t = _skill("em-capture")
+    assert "never the quote" in t and "evidence import --source manual" in t
+    assert 'uv run em data push -m "capture: impact' in t and "Private Notes" in t
+
+
+def test_sync_person_steps_and_limits():
+    t = (ROOT / "schedules/sync.md").read_text()
+    assert "8 weeks back" in t
+    order = [t.index(x) for x in ("`uv run em person evidence find`", "docs_locations",
+                                  "`uv run em person evidence import --source design_docs --file",
+                                  "`uv run em person peers sync`", "Always run `uv run em data push")]
+    assert order == sorted(order)
+    assert "peers.enabled" in t and "Delete all temp files" in t and "read-only" in t
+    assert "never write to Notion or Linear" in t and "Never send messages" in t
+
+
+def test_setup_skill_covers_every_setting():
+    t = _skill("em-person-setup")
+    for x in ("levels set", "levels import", "evidence.sources.<source> on", "evidence.docs_locations",
+              "stuck.waiting_states", "peers enable --approved-on", "works council", "person forget"):
+        assert x in t, x
+
+
+def test_person_signals_doc_caveats():
+    t = (ROOT / "docs/person-signals.md").read_text()
+    assert "counts only the person's own activity" in t and "Review requests are not counted" in t
+    assert "no requester" in t and "forget" in t and "Never rank" in t
+    assert "Project 5" in (ROOT / "docs/setup.md").read_text()

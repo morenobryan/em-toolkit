@@ -116,3 +116,14 @@ Do this after the first run works and the team has some weeks of history. Read `
 4. **Enter time off.** The sync imports calendar time off. Anything else you tell Claude in a session ("Ana is off the 22nd to the 31st") is recorded with `uv run em capacity pto add` after you confirm, then pushed. Time off stays in the data repo and never appears on the page or in drafts.
 5. **Ask planning questions.** The `em-plan` skill answers from the `--json` output of `uv run em plan` and never computes anything itself.
 6. **Approve the weekly update.** On the update weekday the 07:00 brief drafts the stakeholder update into the Drafts database. Say "approvals" to edit, approve or skip it in `em-approve`. Nothing is posted until you approve it.
+
+## Project 5: person signals
+
+Do this after Projects 1, 2 and 4 work (it uses ramp-up periods, the Briefs database and time off). Read `docs/person-signals.md` first: it says what each signal means and does not mean. Everything here is private to Bryan.
+
+1. **Update the sync schedule first.** Replace its prompt with the current contents of `schedules/sync.md`. It now also imports calendar time off from 8 weeks back, runs the evidence finders, searches your design-doc locations (read-only, through Notion or Drive) and, when peer ranges are on, syncs the peer data. Add the Google Drive connector (read-only use) if your design docs live there. It still never sends messages and never writes to Notion or Linear.
+2. **Run `em-person-setup`.** It records engineer levels, the evidence sources, the design-doc locations and the waiting states (for example "In Review" and "Blocked"), and pushes the config to the data repo with `uv run em data push -m "person signals: setup"`.
+3. **Peer ranges stay off until approved.** Before turning them on, get written approval from HR and, where one applies, the works council (Betriebsrat). Then `em-person-setup` runs `uv run em person peers enable --approved-on <date> --note "<who approved it and how>"`.
+4. **Prep.** `em-prep` adds a "Worth asking about" section to a report's 1:1 brief when there is something to raise, and a line with the number of new evidence suggestions. Both go to the private Briefs database only.
+5. **Review evidence.** Say "review evidence" to run `em-person-evidence`: accept, dismiss or edit suggestions, or add evidence you state yourself. Capture also suggests entries from "impact" items in 1:1 and retro notes: the quote stays in your private notes, and the log keeps a title, theme and link only.
+6. **Calibration.** Say "calibration packet for <person>" to run `em-person-packet`. It writes a private Briefs page (kind `calibration`) that restates accepted evidence, output and context with their links, and adds no claims of its own.
