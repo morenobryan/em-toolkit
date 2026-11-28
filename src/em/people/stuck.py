@@ -1,12 +1,15 @@
 """Stuck work, for Bryan's private 1:1 prep: open issues in progress much longer than usual for their size.
 
 - `long`: in progress longer than the team's P85 cycle time for the issue's size. Both sides are
-  calendar days, the unit of the cycle-time rows. A size with fewer than `min_size_samples`
+  calendar days, the unit of the cycle-time rows. Time in progress runs from the later of the start
+  and the latest assignment to the person, less the person's full days off. A size with fewer than `min_size_samples`
   completed issues, or no estimate, uses the team's overall P85 ("all sizes").
 - `long_and_quiet`: `long` and no movement by the assignee for `quiet_working_days` full working
   days. Only the assignee's own activity counts. Cycle rollovers, bots and other people's edits
   never do, and days the assignee was off never count as quiet. Quiet days count only up to the
   last Linear/GitHub sync, and data more than one working day old keeps the level at `long`.
+  A quiet day without known time-off data (a coverage range or a manual record in its week)
+  also keeps the level at `long`.
 
 Fairness comes first: when the issue's history predates actor tracking, movement is unknown and
 the level stays `long`. People who are unmapped, off the team or ramping up get no signal.
@@ -27,6 +30,7 @@ from em.metrics.attribution import same_login
 from em.metrics.flow import cycle_days
 from em.metrics.rows import ComputeContext
 from em.model import Issue, IssueComment, PrReview, PullRequest
+from em.people.availability import TimeOffCoverage, week_known
 from em.people.config import PeopleConfig
 from em.people.questions import STUCK_QUESTIONS, pick
 from em.people.roles import ramp_end
@@ -39,6 +43,7 @@ SIZE_METRIC = "estimation.cycle_time_by_size"
 ROW_PERCENTILE = 85  # the size rows carry extras.p85 only
 DAY = 86400.0
 UNKNOWN = "last attributable movement unknown"
+TIME_OFF_UNKNOWN = "time off not known for this period"
 FRESH_SOURCES = ("linear", "github")
 STALE_WORKING_DAYS = 1  # older data than this downgrades long_and_quiet to long (Ruling P11)
 
@@ -52,8 +57,10 @@ class StuckIssue:
     title: str
     person: str  # team-config person id
     level: Literal["long", "long_and_quiet"]
-    days_in_progress: int  # working days from the first active day up to today (today excluded)
-    calendar_days_in_progress: float  # since first active; this is what is compared with usual_days
+    days_in_progress: int  # working days from the start (see below) up to today (today excluded)
+    # Calendar days since the later of the first active day and the latest assignment to this person,
+    # less the person's full days off (Rulings P13, P14); this is what is compared with usual_days.
+    calendar_days_in_progress: float
     usual_days: float  # the P85 cycle time in calendar days
     usual_basis: Literal["size", "all_sizes"]
     last_movement: date | None  # latest day of attributable movement by the assignee
@@ -234,6 +241,15 @@ def _off(day: date, mine: list[TimeOff]) -> float:
     return 0.5 if all(r.half_day for r in covering) else 1.0
 
 
+def _off_known(person_id: str, day: date, coverage: list[TimeOffCoverage], mine: list[TimeOff]) -> bool:
+    """Whether the person's time off is known on `day`: a coverage range covers it, or a manual
+    record touches its week (as for slipping's `week_known`)."""
+    if any(c.person == person_id and c.start <= day <= c.end for c in coverage):
+        return True
+    monday = day - timedelta(days=day.weekday())
+    return week_known(person_id, (monday, monday + timedelta(days=7)), [], mine)
+
+
 def _natural(key: str) -> tuple:
     prefix, _, num = key.rpartition("-")
     return (prefix, 0, int(num), "") if num.isdigit() else (prefix, 1, 0, num)
@@ -278,19 +294,22 @@ def waiting_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, ho
     today = _local(ctx.now, tz)
     out = [WaitingIssue(issue_id=i.id, key=i.key, title=i.title, person=o.id,
                         state=ctx.team.workflow.names.get(i.state_id, i.state_id),
-                        days_in_progress=_working_days(_local(t.first_active_at, tz), today, holidays))
+                        days_in_progress=_working_days(_local(_anchor(i, o, ctx, t.first_active_at), tz), today,
+                                                       holidays))
            for i, t, o, waiting in _candidates(ctx, cfg, person) if waiting]
     return sorted(out, key=lambda w: _natural(w.key))
 
 
 def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holidays: Iterable[date],
-                 time_off: Iterable[TimeOff], person: str | None = None) -> list[StuckIssue]:
+                 time_off: Iterable[TimeOff], person: str | None = None,
+                 coverage: Iterable[TimeOffCoverage] = ()) -> list[StuckIssue]:
     """Long-running open issues of the team's signal-eligible people (or one person), by issue key.
 
     Issues in a waiting state (workflow category or `waiting_states`) get no signal."""
     team, tz = ctx.team, ctx.team.timezone
     holidays = set(holidays)
     time_off = [r for r in time_off if not r.removed]
+    coverage = list(coverage)
     today = _local(ctx.now, tz)
     usual = _usual(ctx, store, cfg)
     ids = {i.id for i in ctx.issues}
@@ -307,29 +326,40 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
         if found is None:
             continue
         usual_days, basis = found
-        elapsed = (ctx.now - timeline.first_active_at).total_seconds() / DAY
+        # Ruling P14: measured from the later of the start and the latest assignment to this person.
+        anchor = _anchor(issue, owner, ctx, timeline.first_active_at)
+        start, began = _local(anchor, tz), _local(timeline.first_active_at, tz)
+        mine = [r for r in time_off if r.person == owner.id]
+        # Ruling P13: the assignee's full days off (calendar days) are not time in progress.
+        days_off = sum(1 for d in _days(start, today + timedelta(days=1)) if _off(d, mine) == 1.0)
+        elapsed = max(0.0, (ctx.now - anchor).total_seconds() / DAY - days_off)
         if elapsed <= usual_days:
             continue
 
-        start = _local(timeline.first_active_at, tz)
-        mine = [r for r in time_off if r.person == owner.id]
         days_in_progress = _working_days(start, today, holidays)
         moved = last_movement(issue, owner, ctx, comments, ctx.prs, ctx.reviews)
-        anchor = _anchor(issue, owner, ctx, timeline.first_active_at)
         known = _movement_known(issue, ctx, comments, anchor)
         quiet = None
+        quiet_days: list[date] = []
         if known:
-            since = max(d for d in (moved, _local(anchor, tz)) if d is not None)
-            quiet = sum(1 for d in _days(since + timedelta(days=1), fresh_day)
-                        if is_working_day(d, holidays) and _off(d, mine) < 1.0)
+            since = max(d for d in (moved, start) if d is not None)
+            quiet_days = [d for d in _days(since + timedelta(days=1), fresh_day)
+                          if is_working_day(d, holidays) and _off(d, mine) < 1.0]
+            quiet = len(quiet_days)
         level = "long_and_quiet" if quiet is not None and quiet >= cfg.stuck.quiet_working_days else "long"
-        if stale:
+        # Ruling P15: a quiet day with no time-off data could be unrecorded leave.
+        unknown_off = level == "long_and_quiet" and not all(_off_known(owner.id, d, coverage, mine) for d in quiet_days)
+        if stale or unknown_off:
             level = "long"
 
         context: list[str] = []
+        if start != began:
+            context.append(f"assigned to them on {start.isoformat()}; in progress since {began.isoformat()}")
         off = sum(_off(d, mine) for d in _days(start, today + timedelta(days=1)) if is_working_day(d, holidays))
         if off:
             context.append(f"{off:g} day{'' if off == 1 else 's'} of time off in this period")
+        if unknown_off:
+            context.append(TIME_OFF_UNKNOWN)
         blockers = sorted((o.key for o in ctx.issues if o.id in open_ids and o.id != issue.id
                            and any(r.type == "blocks" and r.issue_id == issue.id for r in o.relations)),
                           key=_natural)

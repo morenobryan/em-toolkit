@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.config import save_team
 from em.model import IssueComment
+from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, StuckConfig, save_people, writable_people_path
 from em.people.questions import SLIPPING_QUESTIONS, STUCK_QUESTIONS, pick
 from em.people.stuck import last_movement, person_status, stuck_issues, waiting_issues
@@ -30,9 +31,16 @@ def _long(iid="a1", assignee="ada", points=3, **kw) -> dict:
     return {"id": iid, "assignee": assignee, "points": points, "started": at(19, 8), **kw}
 
 
-def _run(specs, cfg=None, person=None, holidays=()):
+def covered(person: str = "ada") -> list[TimeOffCoverage]:
+    """Time off for `person` was read for all of 2026: no record means no time off."""
+    return [TimeOffCoverage(id=f"calendar:{person}:2026", person=person, source="calendar",
+                            start=date(2026, 1, 1), end=date(2026, 12, 31), recorded_at=NOW)]
+
+
+def _run(specs, cfg=None, person=None, holidays=(), coverage=None):
     ctx, store = people_ctx({"history": [SIZE3], **specs}, NOW)
-    return stuck_issues(ctx, store, cfg or PeopleConfig(), list(holidays), active_time_off(store), person=person)
+    return stuck_issues(ctx, store, cfg or PeopleConfig(), list(holidays), active_time_off(store), person=person,
+                        coverage=covered() if coverage is None else coverage)
 
 
 def _one(specs, **kw):
@@ -87,7 +95,8 @@ def test_assignee_prs_reviews_and_events_count_as_movement():
 
 
 def test_time_off_does_not_count_as_quiet_and_shows_as_context():
-    s = _one({"issues": [_long(comments=[{"at": at(23), "by": "ada"}])],
+    # Started Tue 17: 10.2 calendar days, less 2 days off, is still above the usual 7.0.
+    s = _one({"issues": [_long(started=at(17, 8), comments=[{"at": at(23), "by": "ada"}])],
               "time_off": [{"person": "ada", "start": date(2026, 11, 25), "end": date(2026, 11, 26)}]})
     assert (s.level, s.quiet_days) == ("long", 1)
     assert "2 days of time off in this period" in s.context
@@ -105,6 +114,53 @@ def test_stale_sync_is_not_long_and_quiet():
               "data_as_of": {"linear": at(26, 12), "github": at(26, 12)}})
     assert (s.level, s.quiet_days) == ("long_and_quiet", 3)
     assert not any("last synced" in c for c in s.context)
+
+
+def test_full_days_off_not_counted_as_in_progress():
+    # Ruling P13: started Thu 19; off Fri 20 - Thu 26 (5 working days, 7 calendar days). 8.2 calendar
+    # days less 7 days off is 1.2, well inside the usual 7.0.
+    off = [{"person": "ada", "start": date(2026, 11, 20), "end": date(2026, 11, 26)}]
+    assert _run({"issues": [_long(comments=[{"at": at(27, 9), "by": "ada"}])], "time_off": off}) == []
+    # Half days are not subtracted, but still show as context.
+    half = [{"person": "ada", "start": date(2026, 11, 20), "end": date(2026, 11, 20), "half_day": True}]
+    s = _one({"issues": [_long(comments=[{"at": at(26), "by": "ada"}])], "time_off": half})
+    assert (s.level, s.calendar_days_in_progress) == ("long", 8.2)
+    assert "0.5 days of time off in this period" in s.context
+    # Another person's time off changes nothing for Ada.
+    bo_off = [{"person": "bo", "start": date(2026, 11, 20), "end": date(2026, 11, 26)}]
+    assert _one({"issues": [_long()], "time_off": bo_off}).calendar_days_in_progress == 8.2
+
+
+def test_reassigned_measured_from_the_assignment():
+    # Ruling P14: Bo worked it from Thu 19; Bryan reassigned it to Ada on Thu 26.
+    spec = _long(iid="r1", assignee="ada", started_by="bo",
+                 events=[{"at": at(26, 9), "kind": "assignee", "from": "lin-bo", "to": "lin-ada", "by": "lin-bryan"}])
+    assert _run({"issues": [spec]}) == []
+    # Reassigned on Thu 19 after Bo started it on Tue 10: long for Ada, from her assignment.
+    spec = {"id": "r2", "assignee": "ada", "points": 3, "started": at(10, 8), "started_by": "bo",
+            "events": [{"at": at(19, 8), "kind": "assignee", "from": "lin-bo", "to": "lin-ada", "by": "lin-bryan"}]}
+    s = _one({"issues": [spec]})
+    assert (s.days_in_progress, s.calendar_days_in_progress) == (6, 8.2)
+    assert "assigned to them on 2026-11-19; in progress since 2026-11-10" in s.context
+    # Waiting days are counted from the assignment too.
+    spec = {"id": "r3", "assignee": "ada", "points": 3, "started": at(10, 8), "started_by": "bo", "state": "waiting",
+            "events": [{"at": at(26, 9), "kind": "assignee", "from": "lin-bo", "to": "lin-ada", "by": "lin-bryan"}]}
+    ctx, store = people_ctx({"history": [SIZE3], "issues": [spec]}, NOW)
+    assert [w.days_in_progress for w in waiting_issues(ctx, store, PeopleConfig(), [], [])] == [1]
+
+
+def test_unknown_time_off_keeps_level_long():
+    # Ruling P15: Ada may have been on unrecorded leave from Mon 23; no time-off source covers it.
+    spec = _long(iid="v1", comments=[{"at": at(20), "by": "ada"}])
+    s = _one({"issues": [spec]}, coverage=[])
+    assert (s.level, s.quiet_days) == ("long", 4)
+    assert "time off not known for this period" in s.context
+    s = _one({"issues": [spec]})  # time off read for the period, none recorded
+    assert s.level == "long_and_quiet" and "time off not known for this period" not in s.context
+    # Coverage ending before the quiet days doesn't make them known.
+    early = [TimeOffCoverage(id="calendar:ada:x", person="ada", source="calendar", start=date(2026, 1, 1),
+                             end=date(2026, 11, 20), recorded_at=NOW)]
+    assert _one({"issues": [spec]}, coverage=early).level == "long"
 
 
 def test_context_blocked_and_estimate_changed():
@@ -195,10 +251,10 @@ def test_mixed_legacy_history_is_unknown_not_quiet():
     assert (s.level, s.movement_known, s.quiet_days) == ("long", False, None)
     assert "last attributable movement unknown" in s.context
     # actor-less history before the assignment to the person doesn't make it unknown
-    s = _one({"issues": [_long(started_by=None, events=[
-        {"at": at(20), "kind": "project", "from": None, "to": "p1", "by": None},
-        {"at": at(21), "kind": "assignee", "from": None, "to": "lin-ada", "by": "lin-bryan"}])]})
-    assert (s.level, s.movement_known, s.quiet_days) == ("long_and_quiet", True, 4)  # Mon-Thu after Fri 21
+    s = _one({"issues": [_long(started=at(12, 8), started_by=None, events=[
+        {"at": at(16), "kind": "project", "from": None, "to": "p1", "by": None},
+        {"at": at(17), "kind": "assignee", "from": None, "to": "lin-ada", "by": "lin-bryan"}])]})
+    assert (s.level, s.movement_known, s.quiet_days) == ("long_and_quiet", True, 7)  # Wed 18 - Thu 26
 
 
 def test_unmapped_person_not_configured():

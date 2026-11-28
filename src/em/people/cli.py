@@ -395,7 +395,8 @@ def register(person_app: typer.Typer) -> None:
                      now: NowOpt = None, json_out: JsonOpt = False) -> None:
         """Open issues in progress much longer than usual for their size (private 1:1 prep)."""
         ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
-        items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person)]
+        items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person,
+                                                      coverage=store.load(TimeOffCoverage))]
         waiting = [asdict(w) for w in waiting_issues(ctx, store, cfg, holidays, time_off, person)]
         out: dict = {"stuck": items, "waiting": waiting}
         if person is not None:

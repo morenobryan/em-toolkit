@@ -150,7 +150,7 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
              changes: list[RoleChange]) -> Slipping:
     """The slipping signal for one team-config person. Raises KeyError for an unknown person."""
     team, tz, sc = ctx.team, ctx.team.timezone, cfg.slipping
-    holidays = list(holidays)
+    holidays, coverage = list(holidays), list(coverage)
     ser = output_series(ctx, store, cfg, person, holidays, time_off, coverage, changes)
     unit, estimates_ok, time_off, week = ser.unit, ser.estimates_ok, ser.time_off, ser.week
     status = person_status(ctx, person)
@@ -175,7 +175,7 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
     common = dict(person=person, unit=unit, window=[_entry(w, sc.min_availability) for w in window], baseline_n=len(base),
                   baseline_median=_pct(base_vals, 50), baseline_q1=_pct(base_vals, 25),
                   window_median=_pct(win_vals, 50))
-    context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok)
+    context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok, coverage)
 
     if stale:
         context = [f"Linear/GitHub data last synced {synced_on(ctx)}", *context]
@@ -200,7 +200,8 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
 
 
 def _context(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, who, holidays: list[date],
-             time_off: list[TimeOff], window: list[_Week], base: list[_Week], estimates_ok: bool) -> list[str]:
+             time_off: list[TimeOff], window: list[_Week], base: list[_Week], estimates_ok: bool,
+             coverage: list[TimeOffCoverage]) -> list[str]:
     out: list[str] = []
     n = len(window)
     mine = [r for r in time_off if r.person == who.id]
@@ -231,7 +232,7 @@ def _context(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, who, hol
         out.append(f"reviews given: {rate(window):.1f} per week in the window vs "
                    f"{rate(base):.1f} per week in the baseline")
 
-    for s in stuck_issues(ctx, store, cfg, holidays, time_off, who.id):
+    for s in stuck_issues(ctx, store, cfg, holidays, time_off, who.id, coverage=coverage):
         out.append(f"assignee on {s.key}, in progress longer than usual for its size")
     return out
 
@@ -248,11 +249,11 @@ def slipping_dict(s: Slipping) -> dict:
 def signals(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: str, holidays: Iterable[date],
             time_off: Iterable[TimeOff], coverage: Iterable[TimeOffCoverage], changes: list[RoleChange]) -> dict:
     """Stuck work, waiting work and slipping output for one person, for the 1:1 prep (sorted keys)."""
-    holidays, time_off = list(holidays), list(time_off)
+    holidays, time_off, coverage = list(holidays), list(time_off), list(coverage)
     out = {
         "person": person,
         "data_as_of": {s: ctx.data_as_of[s].isoformat() for s in sorted(FRESH_SOURCES) if s in ctx.data_as_of},
-        "stuck": [_plain(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person)],
+        "stuck": [_plain(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person, coverage=coverage)],
         "waiting": [_plain(w) for w in waiting_issues(ctx, store, cfg, holidays, time_off, person)],
         "slipping": slipping_dict(slipping(ctx, store, cfg, person, holidays, time_off, coverage, changes)),
     }
