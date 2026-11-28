@@ -24,7 +24,7 @@ from em.compare.config import (
     writable_compare_path,
 )
 from em.compare.sync import DISABLED_REASON, CompareDisabled, compare_sync, resolve_team_key
-from em.config import SECTIONS, load_team, save_team
+from em.config import SECTIONS, RepoConfig, Review, load_team, save_team
 from em.plan.capacity_cli import NowOpt, _now
 
 compare_app = typer.Typer(help="Cross-team comparison (off until approved; other teams are never named).",
@@ -102,6 +102,31 @@ def disable(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) ->
     typer.echo("compare: disabled")
 
 
+GIVEN_REPO_NOTE = "given with --repo; not detected, check the deploy source"
+
+
+def _given_repos(detected: list[RepoConfig], names: list[str]) -> list[RepoConfig]:
+    """Exactly the repos Bryan gave (I-5): the detected config where the names match, otherwise a
+    default marked needs_review. Detected repos that were not given are dropped."""
+    known = {r.name: r for r in detected}
+    return [known.get(n) or RepoConfig(name=n, deploy_source="deployments",
+                                       review=Review(status="needs_review", note=GIVEN_REPO_NOTE))
+            for n in names]
+
+
+def _our_linear_ids(config: Path, data: Path) -> set[str]:
+    """Linear team ids of our own team configs (read only; none configured is fine)."""
+    from em.pipeline import teams_dir
+    out = set()
+    for p in sorted(teams_dir(config, data).glob("*.yaml")):
+        try:
+            if (t := load_team(p)).linear_team_id:
+                out.add(t.linear_team_id)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            _fail(f"{p}: {exc}")
+    return out
+
+
 @compare_app.command("add-team")
 def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Linear team id.")],
              repo: Annotated[Optional[list[str]], typer.Option("--repo", help="owner/repo (repeatable).")] = None,
@@ -120,6 +145,9 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     cfg = _load(config, data)
     if not is_approved(cfg):
         _fail("cross-team comparison is off until approval is recorded (em compare enable)")
+    ours = _our_linear_ids(config, data)
+    if linear_team in ours:
+        _fail("that is our own team: it is never a comparison team")
     key = _next_key(cfg)
     linear, github = _tokens({"linear", "github"})
     if linear is None or github is None:
@@ -128,16 +156,21 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
         team_cfg, _ = detect_team(linear, github, resolve_team_key(linear, linear_team), _now(now))
     except SourceError as e:
         _fail(str(e))
+    team_id = team_cfg.linear_team_id or linear_team  # M-2: the resolved UUID, not the typed string
+    if team_id in ours:
+        _fail("that is our own team: it is never a comparison team")
     # Nothing in the data tree carries the team's real name: only the neutral key.
     # Sync must call resolve_team_key(linear_team_id) at runtime whenever it needs the real key
     # (e.g. Linear-key attribution on shared repos); the real key is never persisted.
-    team_cfg = team_cfg.model_copy(update={"key": key, "name": key, "linear_team_key": key, "people": []})
+    team_cfg = team_cfg.model_copy(update={"key": key, "name": key, "linear_team_key": key, "people": [],
+                                           "linear_team_id": team_id,
+                                           "repos": _given_repos(team_cfg.repos, all_repos)})
     todo = review_items(team_cfg)
     try:
         save_team(team_cfg, team_config_path(data, key))
     except OSError as exc:
         _fail(str(exc))
-    entry = CompareTeam(key=key, label=label, linear_team_id=linear_team, repos=all_repos, shared_repos=shared)
+    entry = CompareTeam(key=key, label=label, linear_team_id=team_id, repos=all_repos, shared_repos=shared)
     _save(cfg, {"teams": [*_team_dicts(cfg), entry.model_dump(mode="json")]}, data)
     typer.echo(f"added {key}")
     typer.echo(f"needs_review ({len(todo)}):")
@@ -257,26 +290,35 @@ def show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")
 
 @compare_app.command("sync")
 def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None,
-         json_out: JsonOpt = False) -> None:
-    """Sync the comparison teams (read-only) into the separate, minimised comparison stores."""
+         json_out: JsonOpt = False,
+         detail: Annotated[bool, typer.Option(
+             "--detail", help="Also show the raw error text (it can name repos; for em-compare-setup only).")] = False,
+         full_history: Annotated[bool, typer.Option(
+             "--full-history", help="Ignore the stored cursors and refetch the whole backfill window.")] = False) -> None:
+    """Sync the comparison teams (read-only) into the separate, minimised comparison stores.
+    Errors are shown as fixed categories only, unless --detail is given."""
     from em.cli import _tokens
 
     _load(config, data)  # a broken config fails loudly
     linear, github = _tokens({"linear", "github"})
     try:
-        out = compare_sync(config, data, _now(now), linear, github)
+        res = compare_sync(config, data, _now(now), linear, github, full_history=full_history)
     except CompareDisabled:
         typer.echo(json.dumps({"status": "disabled", "reason": DISABLED_REASON}, sort_keys=True)
                    if json_out else DISABLED_REASON)
         return
+    keep = ("ok", "records", "error", "detail") if detail else ("ok", "records", "error")
+    out = {key: {src: {k: r.get(k) for k in keep} for src, r in sources.items()} for key, sources in res.items()}
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True))
         return
     typer.echo(f"compare sync: {len(out)} team(s)")
     for key, sources in out.items():
         for source, r in sources.items():
-            detail = ", ".join(f"{n} {k}" for k, n in r["records"].items()) if r["ok"] else r["error"]
-            typer.echo(f"  {key} {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
+            text = ", ".join(f"{n} {k}" for k, n in r["records"].items()) if r["ok"] else r["error"]
+            if detail and not r["ok"] and r.get("detail"):
+                text += f": {r['detail']}"
+            typer.echo(f"  {key} {source}: {'ok' if r['ok'] else 'failed'} ({text})")
 
 
 def _our_team(config: Path, data: Path, team: str | None):

@@ -171,6 +171,8 @@ def test_compute_team_once_per_team(world):
 
 def test_headcount_and_values_get_the_same_arguments(world):
     hc, tv = world["calls"]["headcount"], world["calls"]["values"]
+    assert [h["team_cfg"] for h in hc].count(world["cfg"]) == 1  # ours (Ruling C16), via our_values
+    hc = [h for h in hc if h["team_cfg"] is not world["cfg"]]
     assert len(hc) == len(tv) == 6
     for h, v in zip(hc, tv):
         for name in ("team_cfg", "confirmed", "has_linear", "shared_repos"):
@@ -370,3 +372,177 @@ def test_cli_dashboard_build_survives_broken_compare_config(world, tmp_path):
     (broken / "config" / "compare.yaml").write_text("enabled: true\n", encoding="utf-8")
     r = runner.invoke(app, [*base, "--out", str(tmp_path / "x.html"), "--data", str(broken)])
     assert r.exit_code == 0 and (tmp_path / "x.html").read_bytes() == outs[0]
+
+
+# ------------------------------------------------------------------ one bad team, headcount, freshness
+
+
+@pytest.fixture(scope="module")
+def six(tmp_path_factory):
+    """Six comparison teams that are identical copies of our own team."""
+    root = tmp_path_factory.mktemp("six")
+    ours, cfg, teams = compare_world(6, NOW, root=root)
+    data = root / "data"
+    shutil.copytree(root / "ours", data, dirs_exist_ok=True)
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    return {"data": data, "ours": ours, "cfg": cfg}
+
+
+def _poison(data: Path, how: str) -> None:
+    from em.compare.config import compare_store, team_config_path
+    from em.model import Issue, IssueEvent
+    if how == "unknown_state":
+        st = compare_store(data, "t3")
+        iss = st.load(Issue)[0]
+        st.upsert([IssueEvent(id="ev-new", issue_id=iss.id, at=iss.created_at + timedelta(hours=1), kind="state",
+                              from_value="st-brand-new", to_value=iss.state_id)])
+    else:
+        team_config_path(data, "t3").write_text("key: [unclosed\n", encoding="utf-8")
+
+
+def _run(data: Path, *args):
+    return runner.invoke(app, [*args, "--config", str(CONFIG), "--data", str(data), "--now", "2026-11-24T12:00:00Z"])
+
+
+def test_identical_teams_are_within_including_throughput_per_engineer(six):
+    rep = build_report(six["ours"], six["data"], CONFIG, six["cfg"], NOW, [])
+    assert rep["excluded_teams"] == 0
+    by = {m["metric"]: m for a in rep["areas"] for m in a["metrics"]}
+    tpe = by["team.throughput_per_engineer"]
+    assert tpe["status"] == "ok" and tpe["position"] == "within", tpe  # Ruling C16
+    assert all(m["position"] == "within" for m in by.values() if m["status"] == "ok"), \
+        {k: m["position"] for k, m in by.items()}
+    assert rep["gaps"] == []
+
+
+def test_our_comparison_throughput_uses_comparison_headcount(six, monkeypatch):
+    calls = []
+    real = report_mod.comparison_headcount
+
+    def spy(ctx, weeks, **kw):
+        calls.append(kw.get("team_cfg"))
+        return real(ctx, weeks, **kw)
+
+    monkeypatch.setattr(report_mod, "comparison_headcount", spy)
+    build_report(six["ours"], six["data"], CONFIG, six["cfg"], NOW, [])
+    assert six["cfg"] in calls  # ours, on our real team config, like the others
+
+
+@pytest.mark.parametrize("how", ["unknown_state", "corrupt_yaml"])
+def test_one_bad_team_never_breaks_report_vp_or_dashboard(six, tmp_path, how):
+    data = tmp_path / "data"
+    shutil.copytree(six["data"], data)
+    _poison(data, how)
+    r = _run(data, "compare", "report", "--json")
+    assert r.exit_code == 0, r.output
+    rep = json.loads(r.output)
+    assert rep["status"] == "ok" and rep["excluded_teams"] == 1
+    assert {m["n_teams"] for a in rep["areas"] for m in a["metrics"]} <= {None, 5}  # dropped from every range
+    assert _run(data, "compare", "snapshot").exit_code == 0
+    vp = tmp_path / "vp.html"
+    r = _run(data, "compare", "build-vp", "--out", str(vp))
+    assert r.exit_code == 0, r.output
+    html = vp.read_text(encoding="utf-8")
+    assert "1 team excluded (data error)" in html
+    assert "st-brand-new" not in html and not re.search(r"\bt[0-9]+\b", re.sub(r"<style>.*?</style>", "", html, flags=re.S))
+    d = tmp_path / "d.html"
+    r = _run(data, "dashboard", "build", "--out", str(d))
+    assert r.exit_code == 0, r.output
+    assert "Learning from other teams" in d.read_text(encoding="utf-8")
+
+
+def test_dashboard_survives_any_learning_error(six, tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise KeyError("state 'st-x' is not in the team workflow config")
+
+    monkeypatch.setattr(report_mod, "build_report", boom)
+    d = tmp_path / "d.html"
+    r = runner.invoke(app, ["dashboard", "build", "--out", str(d), "--config", str(CONFIG), "--data",
+                            str(six["data"]), "--now", "2026-11-24T12:00:00Z"])
+    assert r.exit_code == 0 and d.exists()
+    assert "Learning from other teams" not in d.read_text(encoding="utf-8")
+
+
+def test_company_data_as_of_is_the_oldest_included_team_and_feeds_freshness(six, tmp_path, monkeypatch):
+    from em.compare.config import compare_store
+    from em.compare.sync import LAST_SUCCESS_STATE
+    data = tmp_path / "data"
+    shutil.copytree(six["data"], data)
+    times = {f"t{n}": datetime(2026, 11, 20 + n, 6, tzinfo=UTC) for n in range(1, 7)}
+    for key, at in times.items():
+        compare_store(data, key).write_state(LAST_SUCCESS_STATE, {"linear": at.isoformat(),
+                                                                  "github": (at + timedelta(hours=1)).isoformat()})
+    _poison(data, "corrupt_yaml")  # t3 is excluded, so the oldest included is t1
+    seen = []
+    real = report_mod.build_context
+
+    def spy(store, team, catalogue, now, data_as_of, *a, **k):
+        seen.append((store.root.name, dict(data_as_of)))
+        return real(store, team, catalogue, now, data_as_of, *a, **k)
+
+    monkeypatch.setattr(report_mod, "build_context", spy)
+    rep = build_report(six["ours"], data, CONFIG, six["cfg"], NOW, [])
+    assert rep["company_data_as_of"] == times["t1"].isoformat()
+    fresh = dict(seen)
+    assert fresh["t2"] == {"linear": times["t2"], "github": times["t2"] + timedelta(hours=1)}
+    # with no record, the team counts as fresh now and adds nothing to the company date
+    assert build_report(six["ours"], six["data"], CONFIG, six["cfg"], NOW, [])["company_data_as_of"] is None
+
+
+# ------------------------------------------------------------------ learning view (spec §7.4)
+
+
+def _learning_report():
+    def m(metric, area, ours, p25, med, p75, position, direction="lower_better", **kw):
+        return {"metric": metric, "area": area, "direction": direction, "ours": ours, "status": "ok", "p25": p25,
+                "median": med, "p75": p75, "n_teams": 6, "position": position, "our_trend": None,
+                "company_trend": None, "text": "", **kw}
+    say_do = m("commitment.say_do", "Planning", 0.4567, 0.6, 0.7, 0.8, "worse", "higher_better")
+    cycle = m("flow.cycle_time", "Delivery", 7.891, 3.1, 4.0, 5.2, "worse", our_trend="up", company_trend="flat")
+    merge = m("pr.time_to_merge", "Developer experience", 12.34, 10.0, 12.0, 20.0, "within")
+    nope = {**m("velocity.cv", "Planning", 0.3, None, None, None, None), "status": "not_enough_teams",
+            "n_teams": None, "text": "fewer than 5 teams to compare"}
+    return {"status": "ok", "team": "exa", "data_as_of": None, "company_data_as_of": "2026-11-24T05:00:00+00:00",
+            "excluded_teams": 1, "window_weeks": 12,
+            "areas": [{"area": "Delivery", "metrics": [cycle]}, {"area": "Planning", "metrics": [say_do, nope]},
+                      {"area": "Developer experience", "metrics": [merge]}],
+            "gaps": gaps([MetricComparison(**{k: v for k, v in x.items()}) for x in (cycle, say_do)]),
+            "diverging": [{"metric": "flow.cycle_time", "area": "Delivery", "our_trend": "up",
+                           "company_trend": "flat"}]}
+
+
+def test_learning_view_shows_spec_content(tmp_path):
+    from em.health.page import build_model, render_html
+    from test_health_page import FIXED_NOW, cat, cfg, synth_dashboard_store, team
+    html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
+                                   learning=_learning_report()))
+    sec = html[html.index('<section class="learning">'):html.index("</section>")]
+    # table: VP labels, catalogue units, fractions as %, 3 s.f. for ours, n_teams column, the window
+    assert "<th>Teams</th>" in sec and "Last 12 weeks" in sec
+    assert "Say-do ratio" in sec and "45.7%" in sec and "60–80%" in sec
+    assert "Cycle time" in sec and "7.89 days" in sec and "3.1–5.2 days" in sec
+    assert "Needs attention" in sec and "Within range" in sec
+    assert "commitment.say_do" not in sec and "0.4567" not in sec
+    # gaps: ours, the range, "top-quarter teams: X", why and practice
+    assert sec.count("top-quarter teams: ") == 2
+    assert "top-quarter teams: 80%" in sec and "top-quarter teams: 3.1 days" in sec
+    for metric in ("flow.cycle_time", "commitment.say_do"):
+        why, practice = PRACTICES[metric]
+        assert why in sec and practice in sec
+    # diverging trends
+    assert "Diverging trends" in sec and "Cycle time: ours rising, company flat" in sec
+    assert "1 team excluded (data error)" in sec and "Company data as of 2026-11-24 06:00 CET" in sec
+    assert LEARNING_FOOTER_6 in sec
+
+
+LEARNING_FOOTER_6 = "Company range = middle half of 6 teams measured the same way. Teams are not named."
+
+
+def test_learning_view_without_diverging_says_so(tmp_path):
+    from em.health.page import build_model, render_html
+    from test_health_page import FIXED_NOW, cat, cfg, synth_dashboard_store, team
+    rep = {**_learning_report(), "diverging": [], "excluded_teams": 0, "company_data_as_of": None}
+    html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
+                                   learning=rep))
+    assert "Diverging trends" in html and "None in the window." in html
+    assert "excluded" not in html and "Company data as of" not in html

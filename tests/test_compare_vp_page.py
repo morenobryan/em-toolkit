@@ -35,7 +35,8 @@ LABELS = {"t1": "CANARY-LABEL-ALPHA", "t3": "CANARY-LABEL-GAMMA"}
 OTHER_REPO = "canary-org/secret-service"
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
-KEYS = {"metric", "label", "unit", "ours", "ours_decimals", "status", "range", "n_teams", "position", "text", "trend"}
+KEYS = {"metric", "label", "unit", "ours", "status", "range", "n_teams", "position", "text", "trend",
+        "company_trend"}
 
 
 def metric(mid, area, ours, **kw):
@@ -99,7 +100,8 @@ def test_vp_model_is_an_allowlist(cdata, monkeypatch):
     for bad in ("CANARY", "t3", "1.234567", "1.11111", "9.87654", "1.2345678", "values", "weekly"):
         assert bad not in text, bad
     assert set(model) == {"team", "timezone", "built_at", "data_as_of", "stale", "stale_reason", "stale_after",
-                          "enabled", "window_weeks", "areas", "focus", "footer_n"}
+                          "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of",
+                          "excluded_teams"}
 
 
 def test_vp_model_values_words_and_arrows(cdata, monkeypatch):
@@ -146,7 +148,8 @@ def sample_model(**over):
     m = {"team": "Example Synthetic Team", "timezone": "Europe/Berlin", "built_at": BUILT,
          "data_as_of": datetime(2026, 11, 25, 7, 10, tzinfo=UTC), "stale": False, "stale_reason": "",
          "stale_after": datetime(2026, 11, 26, 10, 0, tzinfo=UTC), "enabled": True, "window_weeks": 12,
-         "areas": [], "focus": [], "footer_n": 7}
+         "areas": [], "focus": [], "footer_n": 7, "company_data_as_of": datetime(2026, 11, 25, 6, 5, tzinfo=UTC),
+         "excluded_teams": 0}
     areas: dict[str, list] = {}
     cc = {"flow.cycle_time": ("days", "Cycle time"), "pr.time_to_merge": ("hours", "PR time to merge"),
           "commitment.say_do": ("fraction", "Say-do ratio"),
@@ -157,10 +160,11 @@ def sample_model(**over):
             unit, label = cc[r["metric"]]
             ok = r["status"] == "ok"
             areas.setdefault(e["area"], []).append({
-                "metric": r["metric"], "label": label, "unit": unit, "ours": vp_page._ours(r["ours"]), "ours_decimals": 0, "status": r["status"],
+                "metric": r["metric"], "label": label, "unit": unit, "ours": vp_page._ours(r["ours"]), "status": r["status"],
                 "range": (r["p25"], r["p75"]) if ok else None, "n_teams": r["n_teams"] if ok else None,
                 "position": POSITION_WORDS.get(r["position"]), "text": r["text"],
-                "trend": {"up": "↑", "down": "↓", "flat": "→"}.get(r["our_trend"])})
+                "trend": {"up": "↑", "down": "↓", "flat": "→"}.get(r["our_trend"]),
+                "company_trend": {"up": "↑", "down": "↓", "flat": "→"}.get(r["company_trend"]) if ok else None})
     m["areas"] = [{"area": a, "metrics": v} for a, v in areas.items()]
     m.update(over)
     return m
@@ -310,23 +314,62 @@ def test_vp_poisoned_text_never_appears(cdata, monkeypatch):
     assert ms["flow.cycle_time"]["text"] == ""
 
 
-def test_vp_ours_at_a_bound_gets_more_digits(cdata, monkeypatch):
-    rep = crafted_report()
-    cyc = rep["areas"][0]["metrics"][0]  # p75 5.2
-    cyc.update(ours=5.2004, position="worse")  # 3 s.f. would read 5.2, the bound
-    sd = next(m for a in rep["areas"] for m in a["metrics"] if m["metric"] == "commitment.say_do")
-    sd.update(ours=0.8004, position="better")  # whole percent would read 80%, the bound
-    model = model_for(cdata, monkeypatch, rep)
+def test_vp_shown_ours_never_equals_a_shown_bound_unless_within():
+    """Ruling C11 (revised): position is judged on round2(ours), and fractions are shown with their
+    significant figures, so a value that reads the same as a bound is always "Within range"."""
+    from em.compare.display import fmt_value
+    from em.compare.ranges import compare_metric
+    from em.compare.values import TeamValue
+    others = lambda vals: [TeamValue("m", v, 12, True) for v in vals]
+    cases = [("flow.cycle_time", "days", [3.1, 4.0, 4.0, 5.2, 5.2, 6.0]),
+             ("commitment.say_do", "fraction", [0.6, 0.7, 0.7, 0.8, 0.8, 0.9]),
+             ("dora.change_failure_rate", "fraction", [0.041, 0.046, 0.046, 0.046, 0.05, 0.06])]
+    for metric, unit, vals in cases:
+        for i in range(-400, 1400):
+            ours = vals[1] * (1 + i / 1000)
+            c = compare_metric("flow.cycle_time", TeamValue("m", ours, 12, True), others(vals), "lower_better", 5,
+                               [], [])
+            shown = fmt_value(vp_page._ours(ours), metric, unit)
+            bounds = {fmt_value(c.p25, metric, unit, sig=2), fmt_value(c.p75, metric, unit, sig=2)}
+            if shown in bounds:
+                assert c.position == "within", (metric, ours, shown, bounds)
+
+
+def test_vp_fractions_show_significant_figures():
+    from em.compare.display import fmt_range, fmt_value
+    assert fmt_value(0.833, "commitment.say_do", "fraction") == "83.3%"
+    assert fmt_value(0.8, "commitment.say_do", "fraction") == "80%"
+    assert fmt_value(1.0, "commitment.say_do", "fraction") == "100%"
+    assert fmt_range(0.046, 0.12, "dora.change_failure_rate", "fraction") == "4.6–12%"
+    assert fmt_value(0.0523, "dora.change_failure_rate", "fraction") == "5.23%"
+    assert fmt_value(4.23, "flow.cycle_time", "days") == "4.23 days"
+    assert fmt_range(3.1, 5.2, "flow.cycle_time", "days") == "3.1–5.2 days"
+    assert fmt_value(3.0, "dora.deploy_frequency", "count") == "3 deploys/week"
+    assert fmt_value(0.42, "velocity.cv", "ratio") == "0.42"
+
+
+def test_vp_company_trend_arrow_next_to_ours(cdata, monkeypatch):
+    model = model_for(cdata, monkeypatch, crafted_report())
     ms = all_metrics(model)
-    assert ms["flow.cycle_time"]["ours"] == 5.2004
-    assert ms["commitment.say_do"]["ours_decimals"] == 2
+    assert ms["flow.cycle_time"]["company_trend"] == "→" and ms["pr.time_to_merge"]["company_trend"] is None
+    assert ms["dora.change_failure_rate"]["company_trend"] is None
     out = render_html(model)
-    assert "5.2004 days" in out and "80.04%" in out
-    # not at a bound, or within: unchanged
-    cyc.update(ours=4.23456, position="within")
-    sd.update(ours=0.8333, position="better")
+    assert 'aria-label="Company trend: flat"' in out and "Arrows = our trend / company trend" in out
+    assert out.count('aria-label="Company trend') == 1
+
+
+def test_vp_company_data_as_of_and_excluded_count(cdata, monkeypatch):
+    rep = crafted_report()
+    rep.update(company_data_as_of="2026-11-24T05:00:00+00:00", excluded_teams=2)
+    model = model_for(cdata, monkeypatch, rep)
+    assert model["excluded_teams"] == 2 and model["company_data_as_of"] == datetime(2026, 11, 24, 5, tzinfo=UTC)
+    out = render_html(model)
+    assert "Company data as of 2026-11-24 06:00 CET" in out and "2 teams excluded (data error)" in out
+    rep.update(company_data_as_of=None, excluded_teams=1)
     out = render_html(model_for(cdata, monkeypatch, rep))
-    assert "4.23 days" in out and "83%" in out
+    assert "Company data as of" not in out and "1 team excluded (data error)" in out
+    rep.update(excluded_teams=0)
+    assert "excluded" not in render_html(model_for(cdata, monkeypatch, rep))
 
 
 def test_vp_blank_focus_lines_are_dropped(cdata, monkeypatch):
@@ -341,18 +384,18 @@ def test_vp_units_labels_and_readability():
     for a in m["areas"]:
         a["metrics"] = [dict(x) for x in a["metrics"]]
     extra = [{"metric": "dora.deploy_frequency", "label": "Deploy frequency", "unit": "count", "ours": 3.0,
-              "ours_decimals": 0, "status": "ok", "range": (2.0, 4.0), "n_teams": 6, "position": "Within range",
-              "text": "", "trend": None},
+              "status": "ok", "range": (2.0, 4.0), "n_teams": 6, "position": "Within range",
+              "text": "", "trend": None, "company_trend": None},
              {"metric": "team.throughput_per_engineer", "label": "Throughput per engineer",
-              "unit": "items_per_engineer", "ours": 1.5, "ours_decimals": 0, "status": "ok", "range": (1.0, 2.0),
-              "n_teams": 6, "position": "Within range", "text": "", "trend": None}]
+              "unit": "items_per_engineer", "ours": 1.5, "status": "ok", "range": (1.0, 2.0),
+              "n_teams": 6, "position": "Within range", "text": "", "trend": None, "company_trend": None}]
     m["areas"].append({"area": "Extra", "metrics": extra})
     out = render_html(m)
     assert "3 deploys/week" in out and "2–4 deploys/week" in out
     assert "1.5 items/engineer/week" in out and "1–2 items/engineer/week" in out
     assert "Velocity variability (stdev ÷ mean)" in out
     assert out.count('<span class="sub">per cycle</span>') == 2  # say-do and velocity
-    assert '<p class="subtitle">Team comparison</p>' in out and "Arrow = our recent trend" in out
+    assert '<p class="subtitle">Team comparison</p>' in out and "Arrows = our trend / company trend" in out
 
 
 def test_vp_reason_cells_are_not_display_block():
@@ -367,20 +410,8 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
                 "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.2}]}
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
     out = render_html(build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []))
-    assert "colspan" not in out and "Arrow = our recent" not in out
+    assert "colspan" not in out and "Arrows = our" not in out
     assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
-
-
-def test_vp_bound_extra_digits_give_up_gracefully(cdata, monkeypatch):
-    rep = crafted_report()
-    rep["areas"][0]["metrics"][0].update(ours=5.2000001, position="worse")
-    sd = next(m for a in rep["areas"] for m in a["metrics"] if m["metric"] == "commitment.say_do")
-    sd.update(ours=0.8000001, position="better")
-    model = model_for(cdata, monkeypatch, rep)
-    out = render_html(model)
-    assert "5.2 days" in out and "5.2000" not in out
-    assert "80%" in out and "80.0" not in out
-    assert all_metrics(model)["commitment.say_do"]["ours_decimals"] == 0
 
 
 def test_vp_tables_scroll_inside_their_own_box():

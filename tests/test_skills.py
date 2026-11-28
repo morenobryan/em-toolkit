@@ -793,3 +793,18 @@ def test_sync_compare_steps_order_and_limits():
     assert "Delete all temp files" in t
     assert "never write to Notion or Linear" in t and "Never send messages" in t
     assert "read-only" in t
+
+
+def test_only_compare_setup_uses_sync_detail():
+    """I-7: raw sync errors can name repos; only em-compare-setup (with Bryan present) uses --detail."""
+    for rel in ("schedules/sync.md", "skills/em-compare/SKILL.md"):
+        assert "--detail" not in (ROOT / rel).read_text(), rel
+    setup = _skill("em-compare-setup")
+    assert "`uv run em compare sync --detail`" in setup and "only" in setup[setup.index("--detail") - 300:]
+
+
+def test_compare_docs_state_github_only_teams_are_deferred():
+    """Ruling C17: add-team needs a readable Linear team."""
+    for rel in ("docs/compare.md", "skills/em-compare-setup/SKILL.md"):
+        t = (ROOT / rel).read_text()
+        assert "GitHub-only comparison teams are not supported yet" in t, rel

@@ -112,9 +112,35 @@ def test_position_uses_displayed_bounds():
     # p75 = 3.16 is shown as 3.2: ours 3.18 is inside what the reader sees
     c = cmp(tv(3.18), others_of(1, 2, 3, 3.16, 3.16))
     assert c.p75 == 3.2 and c.position == "within"
-    # p75 = 3.14 is shown as 3.1: ours 3.12 is above it
+    # Ruling C11 (revised): ours is judged at the same 2 s.f. grain as the bounds.
+    # p75 = 3.14 is shown as 3.1: ours 3.12 also rounds to 3.1, so it is within
     c = cmp(tv(3.12), others_of(1, 2, 3, 3.14, 3.14))
-    assert c.p75 == 3.1 and c.position == "worse" and gap_size(c) > 0
+    assert c.p75 == 3.1 and c.position == "within" and gap_size(c) == 0
+    # ours 3.16 rounds to 3.2, above the shown 3.1
+    c = cmp(tv(3.16), others_of(1, 2, 3, 3.14, 3.14))
+    assert c.position == "worse" and gap_size(c) > 0
+
+
+@pytest.mark.parametrize("value", [2.25, 0.1313, 0.93996, 12345.678, 0.0049951])
+@pytest.mark.parametrize("direction", [LO, HI])
+def test_identical_teams_within_at_values_not_representable_in_2sf(value, direction):
+    c = cmp(tv(value), others_of(*[value] * 6), direction=direction)
+    assert c.status == "ok" and c.position == "within" and gap_size(c) == 0
+    assert c.ours == value  # the unrounded value is kept for display (C14)
+
+
+def test_gap_size_uses_rounded_ours():
+    c = cmp(tv(8.04), others_of(1, 2, 3, 4, 5), direction=LO)  # round2(8.04) = 8.0: 4 over iqr 2
+    assert gap_size(c) == pytest.approx(2.0)
+
+
+def test_min_teams_hard_floor_of_five():
+    # a call with a lower min_teams still needs 5 teams (Ruling C18)
+    c = cmp(tv(3), others_of(1, 2, 3, 4), min_teams=3)
+    assert c.status == "not_enough_teams" and c.text == "fewer than 5 teams to compare"
+    assert c.p25 is None and c.n_teams is None
+    assert cmp(tv(3), others_of(1, 2, 3, 4, 5), min_teams=2).status == "ok"
+    assert company_weekly_median([tv(1, weekly=[1.0] * 8) for _ in range(4)], 3, M) == [None] * 8
 
 
 def test_gap_positive_exactly_when_worse():
@@ -122,7 +148,7 @@ def test_gap_positive_exactly_when_worse():
         for ours in (-5, 0, 1.9, 2, 3, 4, 4.1, 5, 9, 50):
             c = cmp(tv(ours), others_of(1, 2, 3, 4, 5), direction=direction)
             assert (gap_size(c) > 0) == (c.position == "worse"), (direction, ours)
-    for ours in (3.18, 3.12, 3.2, 3.1, 3.14):  # around rounding edges
+    for ours in (3.18, 3.12, 3.2, 3.1, 3.14, 3.15, 3.16, 3.049, 3.051, 0.0, -3.16):  # around rounding edges
         c = cmp(tv(ours), others_of(1, 2, 3, 3.14, 3.14))
         assert (gap_size(c) > 0) == (c.position == "worse")
 
@@ -183,24 +209,26 @@ def test_company_trend_only_when_ok_and_not_for_cycle_metrics():
 
 def test_company_weekly_median_index_wise_with_min_teams():
     others = [tv(1, weekly=[1, 2, None]), tv(1, weekly=[3, 4, 9]), tv(1, weekly=[5, 6, 9]),
-              tv(1, weekly=[7, 8, 9]), tv(1, weekly=[9, 10, 9]),
+              tv(1, weekly=[7, 8, 9]), tv(1, weekly=[9, 10, 9]), tv(1, weekly=[11, 12, 9]),
               tv(1, weekly=[100, 100, 100], eligible=False)]
-    # index 2 has only four non-null values from eligible teams -> None; ineligible team ignored
-    assert company_weekly_median(others, 5, M) == [5, 6, None]
-    assert company_weekly_median(others, 4, M) == [pytest.approx(5), pytest.approx(6), 9]
+    # index 2 has only five non-null values from eligible teams -> None at 6; ineligible team ignored
+    assert company_weekly_median(others, 6, M) == [6, 7, None]
+    assert company_weekly_median(others, 5, M) == [pytest.approx(6), pytest.approx(7), 9]
+    assert company_weekly_median(others, 3, M) == company_weekly_median(others, 5, M)  # floor of 5 (C18)
     assert company_weekly_median([], 5, M) == []
 
 
 def test_company_weekly_median_skips_valueless_others():
-    others = [tv(1, weekly=[1, 1]) for _ in range(4)] + [tv(None, weekly=[9, 9])]
-    assert company_weekly_median(others, 5, M) == [None, None]
-    assert company_weekly_median(others, 4, M) == [1, 1]
+    others = [tv(1, weekly=[1, 1]) for _ in range(5)] + [tv(None, weekly=[9, 9])]
+    assert company_weekly_median(others, 6, M) == [None, None]
+    assert company_weekly_median(others, 5, M) == [1, 1]
 
 
 def test_company_weekly_median_right_aligns_unequal_lengths():
-    others = [tv(1, weekly=[1, 2]), tv(1, weekly=[2]), tv(1, weekly=[3, 4])]
-    assert company_weekly_median(others, 3, M) == [None, 2]
-    assert company_weekly_median(others, 2, M) == [2, 2]
+    others = [tv(1, weekly=[1, 2]), tv(1, weekly=[2]), tv(1, weekly=[3, 4]), tv(1, weekly=[5, 6]),
+              tv(1, weekly=[7, 8]), tv(1, weekly=[9, 10])]
+    assert company_weekly_median(others, 6, M) == [None, 5]
+    assert company_weekly_median(others, 5, M) == [5, 5]
 
 
 def test_company_weekly_median_is_empty_for_cycle_metrics():

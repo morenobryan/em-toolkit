@@ -16,7 +16,8 @@ from em.compare.config import (
 )
 from em.config import load_team
 from em.config import Review
-from fixtures.synth import synth_config
+from em.config import RepoConfig
+from fixtures.synth import TEAM_ID, synth_config
 
 runner = CliRunner()
 LABEL = "Platform Wonders"
@@ -95,7 +96,8 @@ def test_add_team_assigns_neutral_key_and_saves_detected_config(tmp_path, fake_d
     saved = load_team(team_config_path(tmp_path / "data", "t1"))
     assert saved.people == [] and saved.key == "t1" and saved.name == "t1"
     team = _cfg(tmp_path).teams[0]
-    assert (team.key, team.repos, team.shared_repos, team.linear_team_id) == ("t1", ["acme/a", "acme/s"], ["acme/s"], "lin-1")
+    # M-2: the resolved Linear team UUID is stored, not the typed string
+    assert (team.key, team.repos, team.shared_repos, team.linear_team_id) == ("t1", ["acme/a", "acme/s"], ["acme/s"], TEAM_ID)
     assert _add(tmp_path).exit_code == 0
     assert [t.key for t in _cfg(tmp_path).teams] == ["t1", "t2"]
     assert _cli(tmp_path, "confirm", "t1", "workflow").exit_code == 0
@@ -223,3 +225,42 @@ def test_status_json_when_unconfigured(tmp_path):
     data = json.loads(_cli(tmp_path, "status", "--json").output)
     assert data == {"approved_on": None, "enabled": False, "focus_set": False, "team_count": 0,
                     "vp_page": {"artifact_url": None, "republish": "auto"}}
+
+
+def test_min_teams_floor_is_five():
+    for bad in (2, 3, 4):
+        with pytest.raises(ValueError):
+            CompareConfig(min_teams=bad)
+    assert CompareConfig(min_teams=5).min_teams == 5 and CompareConfig(min_teams=7).min_teams == 7
+
+
+def test_add_team_measures_exactly_the_given_repos(tmp_path, fake_detect, monkeypatch):
+    detected = [RepoConfig(name="acme/a", deploy_source="workflow", workflow_file="deploy.yml",
+                           attribution="whole_repo", review=Review(status="detected")),
+                RepoConfig(name="acme/not-given", deploy_source="deployments", review=Review(status="detected"))]
+    import em.detect
+    real = em.detect.detect_team
+
+    def detect(*a):
+        cfg, todo = real(*a)
+        return cfg.model_copy(update={"repos": detected}), todo
+
+    monkeypatch.setattr("em.detect.detect_team", detect)
+    assert _add(tmp_path).exit_code == 0
+    repos = {r.name: r for r in load_team(team_config_path(tmp_path / "data", "t1")).repos}
+    assert set(repos) == {"acme/a", "acme/s"} == set(_cfg(tmp_path).teams[0].repos)  # not-given dropped
+    assert repos["acme/a"] == detected[0]  # detected config reused where the names match
+    assert repos["acme/s"].review.status == "needs_review" and repos["acme/s"].deploy_source == "deployments"
+
+
+def test_add_team_refuses_our_own_team(tmp_path, fake_detect):
+    from em.config import save_team
+    ours = synth_config()  # its linear_team_id is what fake_detect resolves to
+    save_team(ours, tmp_path / "data" / "config" / "teams" / "exa.yaml")
+    r = _add(tmp_path)
+    assert r.exit_code == 1 and "our own team" in r.output
+    assert _cfg(tmp_path).teams == [] and not (tmp_path / "data" / "compare").exists()
+    # typed as our own id: refused before any Linear or GitHub call
+    calls = len(fake_detect)
+    r = _cli(tmp_path, "add-team", "--linear-team", ours.linear_team_id, "--repo", "acme/a")
+    assert r.exit_code == 1 and len(fake_detect) == calls

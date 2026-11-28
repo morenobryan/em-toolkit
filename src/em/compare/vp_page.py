@@ -1,8 +1,9 @@
 """The VP comparison page: our values against the company range, nothing else.
 
 Privacy: the model is built by allowlist from `build_report`. Only our own values (3 significant
-figures), the rounded company P25-P75, the number of teams, a position word, our trend arrow and
-fixed text leave this module. No other-team key, label, repo, value, minimum or maximum, and nothing
+figures), the rounded company P25-P75, the number of teams, a position word, our and the company
+median's trend arrows, the company data date, a count of teams excluded for a data error and fixed
+text leave this module. No other-team key, label, repo, value, minimum or maximum, and nothing
 about people, signals, health checks or after-hours. A range with fewer than `min_teams` teams is
 dropped here even if the report carried it."""
 
@@ -13,36 +14,23 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from em.compare.config import is_approved, load_compare
+from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION_WORDS, excluded_text, fmt_range,
+                                fmt_value, ours_value)
 from em.compare.report import build_report
 from em.config import TeamConfig, load_catalogue
 from em.health.config import load_health
-from em.health.page import CSS, STALE_SCRIPT, _e, _stamp, _value
+from em.health.page import CSS, STALE_SCRIPT, _e, _stamp
 from em.health.stale import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
-POSITION_WORDS = {"within": "Within range", "better": "Better than most", "worse": "Needs attention"}
-ARROWS = {"up": "↑", "down": "↓", "flat": "→"}
-ARROW_WORDS = {"↑": "rising", "↓": "falling", "→": "flat"}
-LABELS = {
-    "team.throughput_per_engineer": "Throughput per engineer", "flow.cycle_time": "Cycle time",
-    "dora.deploy_frequency": "Deploy frequency", "dora.change_failure_rate": "Change failure rate",
-    "dora.recovery_time": "Recovery time", "commitment.say_do": "Say-do ratio",
-    "velocity.cv": "Velocity variability (stdev ÷ mean)",
-    "estimation.signal_strength": "Estimation signal strength (rank correlation, −1 to 1)",
-    "pr.time_to_first_review": "PR time to first review", "pr.time_to_merge": "PR time to merge",
-}
-# Per-metric display units (catalogue units such as "count" or "ratio" are not shown as words).
-METRIC_UNIT_WORDS = {"dora.deploy_frequency": "deploys/week", "team.throughput_per_engineer": "items/engineer/week"}
-PER_CYCLE = frozenset({"commitment.say_do", "velocity.cv"})
 # Fixed text per status: report text is never passed through.
 STATUS_TEXT = {"not_comparable": "not measured the same way", "no_data": "no data in the window"}
 NOT_ENOUGH_TEXT = "fewer than {n} teams to compare"
-MAX_EXTRA_DIGITS = 3
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 NOT_ENABLED = "Company comparison not enabled"
 FOCUS_TITLE = "What we're working on"
-OURS_SIGNIFICANT = 3  # Ruling C14
+LEGEND = "Arrows = our trend / company trend"
 
 VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}"
           ".vp th,.vp td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}"
@@ -54,35 +42,7 @@ VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse
           "@media (max-width:600px){.vp{table-layout:auto;min-width:30rem}}")
 
 
-def _ours(x: float | None) -> float | None:
-    return None if x is None else float(f"{x:.{OURS_SIGNIFICANT}g}")
-
-
-def _ours_at_bound(raw: dict, unit: str) -> tuple[float | None, int | None]:
-    """Our value for display, and the percentage decimals for fractions. 3 significant figures
-    (Ruling C14); when that equals a shown bound while the position is not "within", more digits
-    until the two differ, so the page never says "80% vs 80%, needs attention". If even the extra
-    digits cannot tell them apart, the default precision stays."""
-    x = raw.get("ours")
-    if x is None:
-        return None, None
-    fraction = unit == "fraction"
-    default = (_ours(x), 0)
-    if raw.get("position") in (None, "within"):
-        return default
-    if fraction:  # shown as whole percentages; extra digits are decimals of the percentage
-        bounds = {round(raw["p25"] * 100), round(raw["p75"] * 100)}
-        candidates = [default, *((round(x, d + 2), d) for d in range(1, MAX_EXTRA_DIGITS + 1))]
-        shown = lambda v, d: round(v * 100, d)  # noqa: E731
-    else:
-        bounds = {raw["p25"], raw["p75"]}
-        candidates = [(float(f"{x:.{sig}g}"), None)
-                      for sig in range(OURS_SIGNIFICANT, OURS_SIGNIFICANT + MAX_EXTRA_DIGITS + 1)]
-        shown = lambda v, d: v  # noqa: E731
-    for value, decimals in candidates:
-        if shown(value, decimals or 0) not in bounds:
-            return value, decimals
-    return default[0], default[1] if fraction else None
+_ours = ours_value  # Ruling C14: 3 significant figures
 
 
 def _entry(raw: dict, units: dict[str, str]) -> dict:
@@ -95,12 +55,12 @@ def _entry(raw: dict, units: dict[str, str]) -> dict:
         status = "not_enough_teams"
     text = "" if shown else NOT_ENOUGH_TEXT.format(n=raw["min_teams"]) if status == "not_enough_teams" \
         else STATUS_TEXT.get(status, "")
-    ours, decimals = _ours_at_bound(raw, units.get(mid, "")) if shown else (_ours(raw.get("ours")), 0)
-    return {"metric": mid, "label": LABELS[mid], "unit": units.get(mid, ""), "ours": ours,
-            "ours_decimals": decimals, "status": status, "range": (raw["p25"], raw["p75"]) if shown else None,
+    return {"metric": mid, "label": LABELS[mid], "unit": units.get(mid, ""), "ours": _ours(raw.get("ours")),
+            "status": status, "range": (raw["p25"], raw["p75"]) if shown else None,
             "n_teams": raw["n_teams"] if shown else None,
             "position": POSITION_WORDS[raw["position"]] if shown else None,
-            "text": text, "trend": ARROWS.get(raw.get("our_trend"))}
+            "text": text, "trend": ARROWS.get(raw.get("our_trend")),
+            "company_trend": ARROWS.get(raw.get("company_trend")) if shown else None}
 
 
 def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
@@ -130,44 +90,34 @@ def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
     st = staleness(read_runs(store), now, team.timezone, health, holidays)
     after = stale_after(now, team.timezone, health, holidays)
     sizes = [m["n_teams"] for a in areas for m in a["metrics"] if m["n_teams"]]
+    company_as_of = report.get("company_data_as_of") if enabled else None
     return {"team": team.name, "timezone": team.timezone, "built_at": now,
             "data_as_of": min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
             "stale": st.stale, "stale_reason": st.reason, "stale_after": after, "enabled": enabled,
             "window_weeks": cfg.window_weeks, "areas": areas, "focus": [line.strip() for line in cfg.vp_page.focus if line.strip()],
-            "footer_n": max(sizes) if sizes else None}
+            "footer_n": max(sizes) if sizes else None,
+            "company_data_as_of": datetime.fromisoformat(company_as_of) if company_as_of else None,
+            "excluded_teams": int(report.get("excluded_teams") or 0) if enabled else 0}
 
 
 # --------------------------------------------------------------------------- html
 
 
-def _unit_text(m: dict) -> str:
-    if m["metric"] in METRIC_UNIT_WORDS:
-        return METRIC_UNIT_WORDS[m["metric"]]
-    return m["unit"] if m["unit"] in ("fraction", "days", "hours") else ""
-
-
 def _ours_text(m: dict) -> str:
-    if m["ours"] is None:
-        return "–"
-    u = _unit_text(m)
-    if u == "fraction":
-        return f"{m['ours'] * 100:.{m.get('ours_decimals') or 0}f}%"
-    return _value(m["ours"], u)
+    return fmt_value(m["ours"], m["metric"], m["unit"])
 
 
-def _range(lo: float, hi: float, m: dict) -> str:
-    u = _unit_text(m)
-    if u == "fraction":
-        return f"{_value(lo, u)}–{_value(hi, u)}"
-    return f"{lo:g}–{hi:g}{(' ' + _e(u)) if u else ''}"
+def _arrow(symbol: str | None, whose: str) -> str:
+    if not symbol:
+        return ""
+    return f'<span class="arrow" role="img" aria-label="{whose} trend: {ARROW_WORDS[symbol]}">{_e(symbol)}</span>'
 
 
 def _row(m: dict) -> str:
     ours = _ours_text(m)
-    arrow = ""
-    if m["trend"]:
-        arrow = (f' <span class="arrow" role="img" aria-label="Our trend: {ARROW_WORDS[m["trend"]]}">'
-                 f'{_e(m["trend"])}</span>')
+    arrow = f" {_arrow(m['trend'], 'Our')}" if m["trend"] else ""
+    if m.get("company_trend"):  # spec §7.3: the company median's direction next to ours
+        arrow += f' <span class="sub">/</span> {_arrow(m["company_trend"], "Company")}'
     cycle = ' <span class="sub">per cycle</span>' if m["metric"] in PER_CYCLE else ""
     head = f'<tr><th scope="row">{_e(m["label"])}{cycle}</th><td>{ours}{arrow}</td>'
     if m["status"] == "ours_only":
@@ -175,7 +125,7 @@ def _row(m: dict) -> str:
     if m["range"] is None:
         return head + f'<td colspan="3" class="why">{_e(m["text"])}</td></tr>'
     cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
-    return (head + f'<td>{_range(*m["range"], m)}</td><td>{m["n_teams"]}</td>'
+    return (head + f'<td>{fmt_range(*m["range"], m["metric"], m["unit"])}</td><td>{m["n_teams"]}</td>'
             f'<td{cls}>{_e(m["position"])}</td></tr>')
 
 
@@ -198,7 +148,12 @@ def render_html(model: dict) -> str:
         banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{_e(after)}" '
                   f'data-built="{_e(_stamp(model["built_at"], tz))}"></p>')
     ours_only = not model["enabled"]
-    note = f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only else '<p class="meta">Arrow = our recent trend</p>\n'
+    note = f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only else f'<p class="meta">{_e(LEGEND)}</p>\n'
+    if not ours_only and model.get("excluded_teams"):
+        note += f'<p class="meta">{_e(excluded_text(model["excluded_teams"]))}</p>\n'
+    company = ""
+    if not ours_only and model.get("company_data_as_of"):
+        company = f" · Company data as of {_e(_stamp(model['company_data_as_of'], tz))}"
     focus = ""
     if model["focus"]:
         items = "".join(f"<li>{_e(line)}</li>" for line in model["focus"])
@@ -214,7 +169,7 @@ def render_html(model: dict) -> str:
         f"<style>{CSS}\n{VP_CSS}</style></head><body><main>\n"
         f"<h1>{_e(model['team'])}</h1>\n"
         '<p class="subtitle">Team comparison</p>\n'
-        f'<p class="meta">{_e(asof)} · Last {model["window_weeks"]} weeks · '
+        f'<p class="meta">{_e(asof)}{company} · Last {model["window_weeks"]} weeks · '
         f"Built {_e(_stamp(model['built_at'], tz))}</p>\n"
         f"{banner}\n{note}{focus}{tables}\n{footer}"
         f"</main>{STALE_SCRIPT}</body></html>\n"

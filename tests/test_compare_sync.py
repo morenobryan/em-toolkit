@@ -1,4 +1,7 @@
 import hashlib
+import hmac
+import os
+import stat
 import json
 from datetime import datetime, timezone
 
@@ -7,7 +10,7 @@ import pytest
 import respx
 from typer.testing import CliRunner
 
-from conftest import NOW
+from conftest import NOW, TEST_COMPARE_SECRET
 from em.cli import app
 from em.compare import sync as compare_sync_mod
 from em.compare.config import CompareTeam, compare_store, team_dir
@@ -91,7 +94,8 @@ def test_unsupported_attribution_fails_loudly_but_linear_syncs(tmp_path):
     mock_github(respx)
     res = run_sync(tmp_path)["t1"]
     assert res["linear"]["ok"] and res["github"]["ok"] is False
-    assert "example-org/app" in res["github"]["error"] and "unsupported" in res["github"]["error"]
+    assert res["github"]["error"] == "unsupported_attribution"
+    assert "example-org/app" in res["github"]["detail"] and "unsupported" in res["github"]["detail"]
     assert not any(c.request.url.host == "api.github.com" for c in respx.calls)
     assert compare_store(tmp_path / "data", "t1").load(Issue)
 
@@ -112,7 +116,10 @@ def test_pull_request_minimised():
     assert (out.title, out.body, out.labels, out.files) == ("", "", [], [])
     assert out.head_ref == ""  # no hotfix prefix matched: branch slug dropped (C6)
     assert out.linear_keys == ["t1-12"]  # real prefix rewritten (C4)
-    assert out.author == "gh:" + hashlib.sha256(b"alex-example").hexdigest()[:12]  # C5, case-insensitive
+    # C5 (revised): HMAC-SHA256 with the per-install secret, case-insensitive; never a plain hash
+    want = hmac.new(TEST_COMPARE_SECRET.encode(), b"alex-example", hashlib.sha256).hexdigest()[:12]
+    assert out.author == "gh:" + want
+    assert out.author != "gh:" + hashlib.sha256(b"alex-example").hexdigest()[:12]
     assert (out.merge_commit_sha, out.first_commit_at, out.reverts_shas, out.reverts_pr) == ("m1", T0, ["abc"], 7)
 
 
@@ -229,3 +236,169 @@ def test_second_sync_works_from_neutral_cursor_key(tmp_path):
     again = run_sync(tmp_path)
     assert again["t1"]["linear"]["ok"]
     assert REAL_KEY not in stored_text(tmp_path / "data")
+
+
+# ---------------------------------------------------------------- final review fixes
+
+
+def test_login_ids_use_the_secret(monkeypatch):
+    a = opaque_login("Alex-Example")
+    monkeypatch.setenv("EM_COMPARE_SECRET", "another-secret")
+    assert opaque_login("alex-example") != a and opaque_login("ALEX-example") == opaque_login("alex-example")
+    assert opaque_login("dependabot[bot]") == "dependabot[bot]"
+
+
+def test_secret_file_created_once_with_mode_0600(tmp_path, monkeypatch):
+    from em.compare.sync import compare_secret, secret_path
+    monkeypatch.delenv("EM_COMPARE_SECRET")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = secret_path()
+    assert path == tmp_path / ".config" / "em" / "compare-secret" and not path.exists()
+    first = compare_secret()
+    assert len(first) == 32 and path.read_bytes() == first
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert compare_secret() == first  # reused, never regenerated
+    a = opaque_login("alex-example")
+    path.unlink()
+    assert opaque_login("alex-example") != a  # a lost secret changes the ids (documented)
+
+
+@pytest.mark.parametrize("msg,category", [
+    ("GitHub HTTP 404 for /repos/canary-org/secret-service/pulls", "not_found"),
+    ("Linear team not found: 1234", "not_found"),
+    ("GitHub HTTP 401 for /repos/x/y", "auth"),
+    ("Linear HTTP 401", "auth"),
+    ("Linear GraphQL error: Authentication required, not authenticated", "auth"),
+    ("GitHub HTTP 403 for /repos/x/y", "auth"),
+    ("GitHub rate limit: retries exhausted", "rate_limit"),
+    ("Linear rate limit: retries exhausted", "rate_limit"),
+    ("attribution mode unsupported for comparison teams: a/b (author)", "unsupported_attribution"),
+    ("missing token", "config"),
+    ("t1 team config: bad yaml", "config"),
+    ("t1 has no Linear team id", "config"),
+    ("a/b: deploy_source workflow needs workflow_file", "config"),
+    ("GitHub payload error: KeyError('x')", "payload"),
+    ("Linear returned invalid JSON", "payload"),
+    ("GitHub search returned an unexpected body", "payload"),
+    ("GitHub HTTP 502: retries exhausted", "other"),
+    ("something else entirely", "other"),
+])
+def test_error_categories(msg, category):
+    from em.compare.sync import error_category
+    assert error_category(msg) == category
+
+
+@respx.mock
+def test_cli_sync_output_names_no_repo(tmp_path, monkeypatch):
+    from em.compare.config import load_compare, save_compare, writable_compare_path, team_config_path
+    from em.config import load_team, save_team
+    canary = "canary-org/secret-service"
+    data = tmp_path / "data"
+    write_compare(data)
+    cc = load_compare(tmp_path / "config", data)
+    cc.teams[0].repos = [canary]
+    save_compare(cc, writable_compare_path(data))
+    team = load_team(team_config_path(data, "t1"))
+    team.repos[0].name = canary
+    save_team(team, team_config_path(data, "t1"))
+    monkeypatch.setenv("LINEAR_API_KEY", "key-123")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    mock_linear_pages(respx, P1, P2)
+    respx.get(url__regex=rf"{API}/repos/canary-org/secret-service.*").mock(return_value=httpx.Response(404))
+    base = ["compare", "sync", "--config", str(tmp_path / "config"), "--data", str(data),
+            "--now", "2026-11-24T12:00:00Z"]
+    for extra in ((), ("--json",)):
+        r = runner.invoke(app, [*base, *extra])
+        assert r.exit_code == 0, r.output
+        assert canary not in r.output and "secret-service" not in r.output and "canary" not in r.output
+    out = json.loads(runner.invoke(app, [*base, "--json"]).output)
+    assert out["t1"]["github"] == {"ok": False, "records": {}, "error": "not_found"}
+    assert "t1 github: failed (not_found)" in runner.invoke(app, base).output
+    detail = runner.invoke(app, [*base, "--detail"])
+    assert detail.exit_code == 0 and canary in detail.output  # only em-compare-setup uses --detail
+
+
+def test_backfill_covers_window_plus_trailing_windows():
+    from em.compare.sync import comparison_backfill_months
+    from em.config import CatalogueParams
+    p = CatalogueParams()
+    # 12 + max(26 estimation weeks, 6 cycles x 2 weeks) = 38 weeks -> ceil(38 / 4.3) + 1
+    assert comparison_backfill_months(12, p, 2) == 10
+    assert comparison_backfill_months(12, p.model_copy(update={"velocity_window": 20}), 2) == 14  # 12+40=52
+    assert comparison_backfill_months(12, p.model_copy(update={"estimation_window_weeks": 4}), None) == 5  # 16 wks
+    assert comparison_backfill_months(26, p, 2) == 14  # 52 weeks
+
+
+@respx.mock
+def test_sync_uses_the_computed_backfill(tmp_path, monkeypatch):
+    seen = {}
+    real = compare_sync_mod.sync_linear
+
+    def spy(linear, target, team, cursors, now, **kw):
+        seen["backfill"] = team.backfill_months
+        return real(linear, target, team, cursors, now, **kw)
+
+    monkeypatch.setattr(compare_sync_mod, "sync_linear", spy)
+    write_compare(tmp_path / "data")
+    mock_linear_pages(respx, P1, P2)
+    mock_github(respx)
+    run_sync(tmp_path)
+    from em.compare.config import team_config_path
+    from em.config import load_team
+    cycle = load_team(team_config_path(tmp_path / "data", "t1")).cycles.length_weeks
+    from em.config import CatalogueParams
+    assert seen["backfill"] == compare_sync_mod.comparison_backfill_months(12, CatalogueParams(), cycle)
+
+
+@respx.mock
+def test_sync_records_per_source_last_success(tmp_path):
+    from em.compare.sync import LAST_SUCCESS_STATE
+    from em.compare.config import team_config_path
+    from em.config import load_team, save_team
+    write_compare(tmp_path / "data")
+    mock_linear_pages(respx, P1, P2)
+    mock_github(respx)
+    run_sync(tmp_path)
+    store = compare_store(tmp_path / "data", "t1")
+    assert store.read_state(LAST_SUCCESS_STATE) == {"linear": NOW.isoformat(), "github": NOW.isoformat()}
+    # a later failing github keeps the old github time
+    path = team_config_path(tmp_path / "data", "t1")
+    team = load_team(path)
+    team.repos[0].attribution = "author"
+    save_team(team, path)
+    later = NOW.replace(hour=NOW.hour + 1)
+    respx.calls.clear()
+    mock_linear_pages(respx, P1, P2)
+    compare_sync(tmp_path / "config", tmp_path / "data", later, client(), gh())
+    assert store.read_state(LAST_SUCCESS_STATE) == {"linear": later.isoformat(), "github": NOW.isoformat()}
+    text = (store.root / "state" / f"{LAST_SUCCESS_STATE}.json").read_text()
+    assert REAL_KEY not in text and "example-org" not in text
+
+
+@respx.mock
+def test_full_history_ignores_stored_cursors(tmp_path):
+    write_compare(tmp_path / "data")
+    mock_linear_pages(respx, P1, P2)
+    mock_github(respx)
+    run_sync(tmp_path)
+    seen = []
+    real_l, real_g = compare_sync_mod.sync_linear, compare_sync_mod.sync_github
+
+    def spy_l(linear, target, team, cursors, now, **kw):
+        seen.append(("linear", dict(cursors), kw.get("full_history")))
+        return real_l(linear, target, team, cursors, now, **kw)
+
+    def spy_g(github, target, team, cursors, now, **kw):
+        seen.append(("github", dict(cursors)))
+        return real_g(github, target, team, cursors, now, **kw)
+
+    respx.calls.clear()
+    mock_linear_pages(respx, P1, P2)
+    mp = pytest.MonkeyPatch()
+    mp.setattr(compare_sync_mod, "sync_linear", spy_l)
+    mp.setattr(compare_sync_mod, "sync_github", spy_g)
+    compare_sync(tmp_path / "config", tmp_path / "data", NOW, client(), gh(), full_history=True)
+    mp.undo()
+    assert seen[0] == ("linear", {}, True)
+    assert seen[1][0] == "github" and not any(k.startswith("github") for k in seen[1][1])  # no stored cursor
+    assert "linear:t1" in compare_store(tmp_path / "data", "t1").read_state("cursors")

@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import replace
 from datetime import timedelta
 from statistics import median
@@ -30,10 +31,19 @@ def memo_compute_team():
 
     compute_mod.compute_estimation = quick_estimation
 
+    def digest(records) -> str:
+        """Ids plus updated_at (where a record has one): an edited record changes the key, not only a
+        changed count."""
+        h = hashlib.sha256()
+        for line in sorted(f"{r.id}|{getattr(r, 'updated_at', '')}" for r in records):
+            h.update(line.encode() + b"\n")
+        return h.hexdigest()
+
     def cached(ctx):
-        key = (ctx.team.model_dump_json(), ctx.now, tuple(w.id for w in ctx.weeks), len(ctx.issues),
-               len(ctx.events), len(ctx.reviews), len(ctx.deploys),
-               tuple((p.id, p.merged_at, tuple(p.linear_keys)) for p in ctx.prs), tuple(sorted(ctx.series_start.items())))
+        key = (ctx.team.model_dump_json(), ctx.now, tuple(w.id for w in ctx.weeks), digest(ctx.issues),
+               digest(ctx.events), digest(ctx.reviews), digest(ctx.deploys), digest(ctx.cycles),
+               tuple((p.id, p.updated_at, p.merged_at, tuple(p.linear_keys)) for p in ctx.prs),
+               tuple(sorted(ctx.series_start.items())))
         if key not in cache:
             cache[key] = real(ctx)
         return cache[key]
@@ -300,3 +310,16 @@ def test_running_cycle_never_enters_cycle_metrics():
         (r for r in rows if r.metric_id == "commitment.say_do" and r.period_kind == "cycle"
          and not r.extras.get("open_period") and r.period_start >= window_periods(ctx, WINDOW)[0].start),
         key=lambda r: r.period_start)]
+
+
+def test_memo_key_sees_edited_records():
+    """M-7: the compute_team memo is keyed on ids plus updated_at, so an edited issue (same count) is
+    a cache miss, while the unchanged context still hits."""
+    ctx = synth_ctx()
+    first = values_mod.compute_team(ctx)
+    assert values_mod.compute_team(ctx) is first
+    issue = ctx.issues[0]
+    edited = replace(ctx, issues=[issue.model_copy(update={"updated_at": issue.updated_at + timedelta(seconds=1)}),
+                                  *ctx.issues[1:]])
+    assert len(edited.issues) == len(ctx.issues)
+    assert values_mod.compute_team(edited) is not first

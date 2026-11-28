@@ -1,15 +1,16 @@
 """The comparison report, its daily snapshot and the data for the dashboard's learning view.
 
 Privacy: nothing here may carry a comparison team's key, name, repository, own value or weekly
-series. Only our values, the rounded company P25 / median / P75, the number of teams and fixed words
-leave this module. `company_weekly_median` is used for trends only and is never serialised.
+series. Only our values, the rounded company P25 / median / P75, the number of teams, a count of
+teams excluded for a data error, the oldest included team's last successful sync time and fixed
+words leave this module. `company_weekly_median` is used for trends only and is never serialised.
 
 has_linear for a comparison team: it has a `linear_team_id` and its store holds Issues for that
 team. A team without either is measured as GitHub-only (so shared-repo PR and DORA metrics drop out)."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
@@ -18,7 +19,7 @@ from em.compare.config import CompareConfig, CompareTeam, compare_store, is_appr
 from em.compare.practices import PRACTICES
 from em.compare.ranges import (AREAS, MetricComparison, Trend, company_weekly_median, compare_metric,
                                direction_of, gap_size)
-from em.compare.sync import DISABLED_REASON
+from em.compare.sync import DISABLED_REASON, LAST_SUCCESS_STATE
 from em.compare.values import (COMPARED, TeamValue, comparison_headcount, our_values, team_values,
                                window_periods)
 from em.compute import build_context
@@ -94,41 +95,81 @@ def _our_ctx(store: JsonlStore, data_dir_cfg: Path, team: TeamConfig, catalogue,
                          load_after_hours(data_dir_cfg))
 
 
+def _parse_time(raw) -> datetime | None:
+    try:
+        return datetime.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def team_freshness(store: JsonlStore) -> dict[str, datetime]:
+    """Per-source last successful comparison sync of one team (Ruling M-1); missing sources are left out."""
+    state = store.read_state(LAST_SUCCESS_STATE)
+    return {s: t for s in ("linear", "github") if (t := _parse_time(state.get(s))) is not None}
+
+
 def _team_values_for(entry: CompareTeam, data_dir: Path, catalogue, now: datetime, window: int,
-                     min_weeks: int) -> list[TeamValue] | None:
-    """One comparison team's values, or None when its stored config is unreadable. compute_team runs
-    once, inside team_values."""
+                     min_weeks: int) -> tuple[list[TeamValue], datetime | None] | None:
+    """One comparison team's values and its last-success time (None if never recorded), or None when
+    anything about the team fails (an unreadable config, a state its workflow doesn't know, ...).
+    One other team's data must never break our outputs: the caller drops it from every range.
+    compute_team runs once, inside team_values."""
     try:
         cfg = load_team(team_config_path(data_dir, entry.key))
-    except (OSError, ValueError):
+        store = compare_store(data_dir, entry.key)
+        fresh = team_freshness(store)
+        ctx = build_context(store, cfg, catalogue, now, {"linear": fresh.get("linear", now),
+                                                         "github": fresh.get("github", now)})
+        confirmed = set(entry.confirmed)
+        has_linear = bool(entry.linear_team_id and ctx.issues)
+        shared = set(entry.shared_repos)
+        headcount = comparison_headcount(ctx, window_periods(ctx, window), team_cfg=cfg, confirmed=confirmed,
+                                         has_linear=has_linear, shared_repos=shared)
+        values = team_values(ctx, team_cfg=cfg, confirmed=confirmed, has_linear=has_linear,
+                             window_weeks=window, min_weeks_with_data=min_weeks, headcount=headcount,
+                             shared_repos=shared)
+    except Exception:  # noqa: BLE001  (counted as excluded; never names the team or the error)
         return None
-    store = compare_store(data_dir, entry.key)
-    ctx = build_context(store, cfg, catalogue, now, {"linear": now, "github": now})
-    confirmed = set(entry.confirmed)
-    has_linear = bool(entry.linear_team_id and ctx.issues)
-    shared = set(entry.shared_repos)
-    headcount = comparison_headcount(ctx, window_periods(ctx, window), team_cfg=cfg, confirmed=confirmed,
-                                     has_linear=has_linear, shared_repos=shared)
-    return team_values(ctx, team_cfg=cfg, confirmed=confirmed, has_linear=has_linear, window_weeks=window,
-                       min_weeks_with_data=min_weeks, headcount=headcount, shared_repos=shared)
+    as_of = min(fresh.values()) if len(fresh) == 2 else None
+    return values, as_of
+
+
+def _our_comparison_values(ctx, team: TeamConfig, window: int, min_weeks: int) -> list[TeamValue]:
+    """Our values for the comparison. Ruling C16: throughput per engineer uses the comparison
+    headcount (active contributors, on our real config and context), the same definition as the
+    other teams. The Project 3 dashboard keeps its own value."""
+    headcount = comparison_headcount(ctx, window_periods(ctx, window), team_cfg=team, confirmed=set(),
+                                     has_linear=True, shared_repos=set())
+    return our_values(ctx, team, window, min_weeks, headcount=headcount)
+
+
+@dataclass
+class _Compared:
+    comparisons: list[MetricComparison]
+    data_as_of: datetime | None
+    company_data_as_of: datetime | None
+    excluded_teams: int
 
 
 def _compare(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
-             holidays: list[date], cfg: CompareConfig) -> tuple[list[MetricComparison], datetime | None]:
+             holidays: list[date], cfg: CompareConfig) -> _Compared:
     catalogue = load_catalogue(Path(config_dir) / "metrics.yaml")
     health = load_health(Path(config_dir) / "health.yaml", catalogue)
     window, min_weeks = cfg.window_weeks, cfg.min_weeks_with_data
     ctx = _our_ctx(store, Path(config_dir), team, catalogue, now, holidays)
-    ours = {v.metric: v for v in our_values(ctx, team, window, min_weeks)}
-    others = [v for t in cfg.teams if (v := _team_values_for(t, Path(data_dir), catalogue, now, window,
-                                                              min_weeks)) is not None]
+    ours = {v.metric: v for v in _our_comparison_values(ctx, team, window, min_weeks)}
+    results = [_team_values_for(t, Path(data_dir), catalogue, now, window, min_weeks) for t in cfg.teams]
+    included = [r for r in results if r is not None]
+    others = [vals for vals, _ in included]
+    stamps = [at for _, at in included if at is not None]
     out = []
     for metric in COMPARED:
         peers = [next(v for v in vals if v.metric == metric) for vals in others]
         out.append(compare_metric(metric, ours[metric], peers, direction_of(metric, health), cfg.min_teams,
                                   ours[metric].weekly, company_weekly_median(peers, cfg.min_teams, metric)))
     succ = last_success(store)
-    return out, (min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None)
+    return _Compared(out, min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
+                     min(stamps) if stamps else None, len(results) - len(included))
 
 
 def _ours_only(store: JsonlStore, config_dir: Path, team: TeamConfig, now: datetime, holidays: list[date],
@@ -138,7 +179,7 @@ def _ours_only(store: JsonlStore, config_dir: Path, team: TeamConfig, now: datet
     ctx = _our_ctx(store, Path(config_dir), team, catalogue, now, holidays)
     return [{"metric": v.metric, "area": AREAS[v.metric], "direction": direction_of(v.metric, health),
              "ours": v.value}
-            for v in our_values(ctx, team, cfg.window_weeks, cfg.min_weeks_with_data)]
+            for v in _our_comparison_values(ctx, team, cfg.window_weeks, cfg.min_weeks_with_data)]
 
 
 def _disabled(store, config_dir, team, now, holidays, cfg) -> dict:
@@ -153,13 +194,15 @@ def build_report(store: JsonlStore, data_dir: Path, config_dir: Path, team: Team
     cfg = load_compare(config_dir, data_dir)
     if not is_approved(cfg):
         return _disabled(store, config_dir, team, now, holidays, cfg)
-    comps, as_of = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
+    res = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
+    comps = res.comparisons
     areas: dict[str, list[dict]] = {}
     for c in comps:
         areas.setdefault(c.area, []).append(asdict(c))
     return _sorted({
-        "status": "ok", "team": team.key, "data_as_of": as_of.isoformat() if as_of else None,
-        "window_weeks": cfg.window_weeks,
+        "status": "ok", "team": team.key, "data_as_of": res.data_as_of.isoformat() if res.data_as_of else None,
+        "company_data_as_of": res.company_data_as_of.isoformat() if res.company_data_as_of else None,
+        "excluded_teams": res.excluded_teams, "window_weeks": cfg.window_weeks,
         "areas": [{"area": a, "metrics": m} for a, m in areas.items()],
         "gaps": gaps(comps), "diverging": diverging(comps)})
 
@@ -170,7 +213,7 @@ def write_snapshot(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
     cfg = load_compare(config_dir, data_dir)
     if not is_approved(cfg):
         return {"status": "disabled", "reason": DISABLED_REASON}
-    comps, _ = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
+    comps = _compare(store, data_dir, config_dir, team, now, holidays, cfg).comparisons
     from zoneinfo import ZoneInfo
     day = now.astimezone(ZoneInfo(team.timezone)).date()
     store.upsert([CompareSnapshot(id=f"{team.key}:{day}", team=team.key, day=day,

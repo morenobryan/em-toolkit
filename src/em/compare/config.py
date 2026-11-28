@@ -17,6 +17,7 @@ DATA_COMPARE = Path("config") / "compare.yaml"
 STORE_DIR = "compare"
 KEY_RE = re.compile(r"t[0-9]+")
 MAX_FOCUS_LINE = 200
+MIN_TEAMS_FLOOR = 5  # Ruling C18: below 5 teams, single values can be recovered
 
 
 class CompareTeam(ConfigModel):
@@ -59,7 +60,7 @@ class CompareConfig(ConfigModel):
     enabled: bool = False
     approved_on: date | None = None
     approval_note: str | None = None
-    min_teams: int = Field(5, ge=2)
+    min_teams: int = Field(MIN_TEAMS_FLOOR, ge=MIN_TEAMS_FLOOR)
     window_weeks: int = Field(12, ge=4)
     min_weeks_with_data: int = 6
     teams: list[CompareTeam] = Field(default_factory=list)

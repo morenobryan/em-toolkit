@@ -233,6 +233,7 @@ def team_values(ctx: ComputeContext, team_cfg: TeamConfig, confirmed: set[str], 
 
 
 def our_values(ctx: ComputeContext, team_cfg: TeamConfig, window_weeks: int,
-               min_weeks_with_data: int) -> list[TeamValue]:
-    """Our team's own values: real config, Linear available, no headcount override."""
-    return team_values(ctx, team_cfg, set(), True, window_weeks, min_weeks_with_data)
+               min_weeks_with_data: int, headcount: list[float] | None = None) -> list[TeamValue]:
+    """Our team's own values: real config, Linear available. The comparison passes `headcount`
+    (Ruling C16) so throughput per engineer uses the same definition as the other teams."""
+    return team_values(ctx, team_cfg, set(), True, window_weeks, min_weeks_with_data, headcount)

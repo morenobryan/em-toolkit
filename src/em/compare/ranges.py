@@ -2,8 +2,9 @@
 
 Privacy: only the rounded (2 significant figures) P25, median and P75 of the eligible other teams
 leave this module, never a minimum, a maximum or any single team's value. A trend is only a
-direction word. Position and gap are judged on our unrounded value against the displayed (rounded)
-quartiles, so the word always agrees with what the reader sees."""
+direction word. Position and gap are judged on our value rounded the same way (2 significant figures)
+against the displayed (rounded) quartiles, inclusive (Ruling C11, revised), so identical teams are
+never "worse" at the rounding grain. The unrounded value is kept in `ours` for display."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 from statistics import fmean
 from typing import Literal
 
+from em.compare.config import MIN_TEAMS_FLOOR
 from em.compare.values import TeamValue
 from em.stats.summary import median, percentile
 
@@ -101,6 +103,7 @@ def company_weekly_median(others: list[TeamValue], min_teams: int, metric: str) 
     compare_metric), right-aligned so the newest period lines up. An index with fewer than
     `min_teams` non-null values is None. Week-based metrics only: for the cycle metrics (Ruling C10)
     the lists are per cycle and not aligned, so the result is []."""
+    min_teams = max(min_teams, MIN_TEAMS_FLOOR)
     pool = [o.weekly for o in others if o.eligible and o.value is not None and o.weekly]
     if not pool or metric in CYCLE_METRICS:
         return []
@@ -116,6 +119,7 @@ def company_weekly_median(others: list[TeamValue], min_teams: int, metric: str) 
 def compare_metric(metric: str, ours: TeamValue, others: list[TeamValue], direction: Direction,
                    min_teams: int, our_weekly: list[float | None],
                    company_weekly_median: list[float | None]) -> MetricComparison:
+    min_teams = max(min_teams, MIN_TEAMS_FLOOR)  # Ruling C18: a hard floor, whatever the caller passes
     c = MetricComparison(metric=metric, area=AREAS[metric], direction=direction, ours=ours.value,
                          status="ok", our_trend=_trend(our_weekly))
     if not ours.eligible:
@@ -131,10 +135,11 @@ def compare_metric(metric: str, ours: TeamValue, others: list[TeamValue], direct
     c.p25, c.median, c.p75 = (round2(percentile(values, 25)), round2(median(values)),
                               round2(percentile(values, 75)))
     c.n_teams = len(values)
-    # Ruling C11: judged against the displayed (rounded) bounds, inclusive.
-    if c.p25 <= ours.value <= c.p75:
+    # Ruling C11 (revised): round2(ours) against the displayed (rounded) bounds, inclusive.
+    judged = round2(ours.value)
+    if c.p25 <= judged <= c.p75:
         c.position = "within"
-    elif (ours.value > c.p75) == (direction == "higher_better"):
+    elif (judged > c.p75) == (direction == "higher_better"):
         c.position = "better"
     else:
         c.position = "worse"
@@ -144,9 +149,11 @@ def compare_metric(metric: str, ours: TeamValue, others: list[TeamValue], direct
 
 
 def gap_size(c: MetricComparison) -> float:
-    """Distance outside the displayed range, in units of the range width (floored so it never divides
-    by 0, capped at GAP_CAP: Ruling C12). 0 unless the position is `worse`."""
+    """Distance of round2(ours) outside the displayed range (the same value the position uses, C11),
+    in units of the range width (floored so it never divides by 0, capped at GAP_CAP: Ruling C12).
+    0 unless the position is `worse`."""
     if c.position != "worse" or c.ours is None or c.p25 is None or c.p75 is None or c.median is None:
         return 0.0
-    distance = max(c.p25 - c.ours, c.ours - c.p75, 0.0)
+    judged = round2(c.ours)
+    distance = max(c.p25 - judged, judged - c.p75, 0.0)
     return min(distance / max(c.p75 - c.p25, abs(c.median) * 0.1, 1e-9), GAP_CAP)
