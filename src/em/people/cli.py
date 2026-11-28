@@ -202,13 +202,14 @@ def _disabled(person: str | None, json_out: bool) -> None:
 def _compare_text(out: dict) -> list[str]:
     if out["status"] != "ok":
         return [f"{out['person']}: {out['status']} (no comparison)", out["caveat"]]
-    lines = [f"{out['person']} against engineers at {out['level']}:"]
+    lines = [f"{out['person']} against engineers at {out['level']}, "
+             f"{out['window']['from']} to {out['window']['to']}:"]
     for m, r in out["measures"].items():
         if r["status"] == "ok":
             adj = "" if r["adjusted"] else ", not adjusted for availability"
             lines.append(f"  {m}: {r['position']} the usual range ({r['n_peers']} engineers, {r['weeks']} weeks{adj})")
         elif r["status"] == "not_enough_peers":
-            lines.append(f"  {m}: not enough peers at this level ({r['n_peers']} engineers)")
+            lines.append(f"  {m}: not enough peers at this level ({r['detail']})")
         else:
             lines.append(f"  {m}: not enough data for {out['person']} ({r['n_peers']} engineers, {r['weeks']} weeks)")
     if out.get("note"):

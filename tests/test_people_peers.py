@@ -12,7 +12,8 @@ from em.people.config import PeopleConfig, PeersConfig, save_people, writable_pe
 from em.people.peers import (
     CAVEAT, DISABLED_REASON, MEASURES, PeersDisabled, compare, level_ranges, peer_sync, peers_store,
 )
-from em.people.roles import LevelEntry
+from em.people.availability import TimeOffCoverage
+from em.people.roles import LevelEntry, RoleChange
 from em.store.jsonl import JsonlStore
 from fixtures.peoplefix import PEER_REPO, PEER_TEAM_ID, activity, people_ctx
 from fixtures.synth import CATALOGUE, REPO, TEAM_ID
@@ -21,6 +22,7 @@ runner = CliRunner()
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
 CONFIG_DIR = Path(CATALOGUE).parent
 ON = PeopleConfig(peers=PeersConfig(enabled=True, approved_on=date(2026, 11, 1), approval_note="HR and works council"))
+ON4 = ON.model_copy(update={"peers": ON.peers.model_copy(update={"min_peers": 4})})
 
 
 def level(identity: str, lvl: str) -> LevelEntry:
@@ -35,10 +37,10 @@ def peer(name: str, lvl: str, **spec) -> tuple[list, list[LevelEntry]]:
 
 
 def setup(tmp_path, reports: dict[str, tuple[str, dict]], peers: list[tuple[str, str, dict]],
-          extra_levels: list[LevelEntry] = (), cfg: PeopleConfig = ON):
+          extra_levels: list[LevelEntry] = (), cfg: PeopleConfig = ON, people_extra: dict[str, dict] | None = None):
     """Team store (with the reports' activity) and peer store under tmp_path/data."""
     data = tmp_path / "data"
-    people = [{"id": pid, "level": lvl} for pid, (lvl, _) in reports.items()]
+    people = [{"id": pid, "level": lvl, **(people_extra or {}).get(pid, {})} for pid, (lvl, _) in reports.items()]
     ctx, team_store = people_ctx({"people": people, "snapshots": False}, NOW, store_root=data)
     for pid, (_, spec) in reports.items():
         team_store.upsert(activity({"linear": f"lin-{pid}", "github": f"{pid}-synth", **spec}, NOW,
@@ -100,7 +102,7 @@ def test_range_p25_p75_and_positions(tmp_path):
                                                [level("linear:lin-ada", "L3"), level("github:ada-synth", "L3")])
     pstore.upsert(dup)
 
-    ranges = level_ranges(pstore, tstore, team, ON, tstore.load(LevelEntry), NOW)
+    ranges = level_ranges(pstore, tstore, team, ON4, tstore.load(LevelEntry), NOW)
     items = ranges["L3"]["items_per_available_week"]
     assert (items["p25"], items["p75"], items["n_peers"], items["weeks"]) == (2.5, 3.5, 7, 26)
     # Reports' small items take 2 days; peers' 1..4 days; the weekly 5-point item (10 days) is left out.
@@ -111,7 +113,7 @@ def test_range_p25_p75_and_positions(tmp_path):
     revs = ranges["L3"]["reviews_given_per_week"]  # self-reviews and bots never count
     assert (revs["p25"], revs["p75"], revs["n_peers"]) == (1.0, 1.0, 7)
 
-    got = {p: compare(p, pstore, tstore, team, ON, tstore.load(LevelEntry), NOW) for p in reports}
+    got = {p: compare(p, pstore, tstore, team, ON4, tstore.load(LevelEntry), NOW) for p in reports}
     assert {p: g["measures"]["items_per_available_week"]["position"] for p, g in got.items()} == \
         {"ada": "above", "bo": "below", "cy": "within"}
     ada = got["ada"]
@@ -130,26 +132,31 @@ def test_not_enough_peers_at_four(tmp_path):
     peers = [(f"p{i}", "L4", {"items": 2, "prs": 1, "reviews": 1}) for i in range(3)]
     data, team, tstore, pstore, levels = setup(tmp_path, reports, peers)
     ranges = level_ranges(pstore, tstore, team, ON, levels, NOW)
-    assert ranges["L4"] == {m: {"status": "not_enough_peers", "n_peers": 4} for m in MEASURES}
+    few = {"status": "not_enough_peers", "n_peers": "<5", "detail": "fewer than 5 engineers at this level"}
+    assert ranges["L4"] == {m: few for m in MEASURES}
     out = compare("ada", pstore, tstore, team, ON, levels, NOW)
     assert out["status"] == "ok"
-    assert out["measures"] == {m: {"status": "not_enough_peers", "n_peers": 4} for m in MEASURES}
+    assert out["measures"] == {m: few for m in MEASURES}
+    r = cli(data, "compare", "--person", "ada")
+    assert r.exit_code == 0 and "fewer than 5 engineers at this level" in r.output
+    assert "4 engineers" not in r.output and "3 engineers" not in r.output
+    assert '"n_peers": 4' not in cli(data, "compare", "--person", "ada", "--json").output
 
 
 def test_identity_without_data_excluded(tmp_path):
     reports = {"ada": ("L3", {"items": 3, "prs": 1, "reviews": 1})}
-    peers = [(f"p{i}", "L3", {"items": 2, "prs": 1, "reviews": 1}) for i in range(3)]
+    peers = [(f"p{i}", "L3", {"items": 2, "prs": 1, "reviews": 1}) for i in range(4)]
     peers.append(("short", "L3", {"weeks": 7, "items": 2, "prs": 1, "reviews": 1}))  # 7 active weeks < 8
     ghosts = [level("linear:lin-ghost", "L3"), level("github:ghost-login", "L3")]  # no data at all
     data, team, tstore, pstore, levels = setup(tmp_path, reports, peers, ghosts)
     out = compare("ada", pstore, tstore, team, ON, levels, NOW)
-    assert out["measures"]["items_per_available_week"] == {"status": "not_enough_peers", "n_peers": 4}
+    assert out["measures"]["items_per_available_week"]["status"] == "not_enough_peers"
 
     recs, lv = peer("eight", "L3", weeks=8, items=2, prs=1, reviews=1)  # exactly 8 active weeks counts
     pstore.upsert(recs)
     out = compare("ada", pstore, tstore, team, ON, [*levels, *lv], NOW)
     m = out["measures"]["items_per_available_week"]
-    assert (m["status"], m["n_peers"], m["position"]) == ("ok", 5, "above")
+    assert (m["status"], m["n_peers"], m["position"]) == ("ok", 6, "above")
 
 
 def _numbers(obj) -> list:
@@ -260,3 +267,77 @@ def test_peer_store_separate_root(tmp_path):
     stored = "".join(p.read_text() for p in (data / "peers").rglob("*") if p.is_file())
     for secret in ("Secret", "SecretLabel", "secret-branch", "Zed"):
         assert secret not in stored
+
+
+# ------------------------------------------------------------------ A9 fairness fixes
+
+
+def _five_peers(**spec):
+    return [(f"p{i}", "L3", {"items": 3, "prs": 1, "reviews": 1, **spec}) for i in range(5)]
+
+
+def test_report_position_unadjusted_when_range_has_peers(tmp_path):
+    # Ada works half time with known time off: 3 items a week is 6 per available week. Peers have no
+    # time-off data, so with peers in the range she is placed by her unadjusted 3 a week.
+    reports = {"ada": ("L3", {"items": 3, "prs": 1, "reviews": 1})}
+    data, team, tstore, pstore, levels = setup(tmp_path, reports, _five_peers(),
+                                               people_extra={"ada": {"allocation": 0.5}})
+    tstore.upsert([TimeOffCoverage(id="calendar:ada:x", person="ada", source="calendar", start=date(2026, 1, 1),
+                                   end=date(2026, 12, 31), recorded_at=NOW)])
+    out = compare("ada", pstore, tstore, team, ON, levels, NOW)
+    m = out["measures"]["items_per_available_week"]
+    assert (m["status"], m["position"], m["adjusted"]) == ("ok", "within", False)
+    assert "not adjusted" in out["note"].lower()
+
+
+def test_ineligible_reports_left_out_of_ranges(tmp_path):
+    # ed is ramping and bo left mid-window: neither is in the range or its count.
+    reports = {"ada": ("L3", {"items": 3, "prs": 1, "reviews": 1}),
+               "ed": ("L3", {"items": 40, "prs": 1, "reviews": 1}),
+               "bo": ("L3", {"items": 40, "prs": 1, "reviews": 1})}
+    extra = {"ed": {"team_start": date(2026, 10, 1)}, "bo": {"team_end": date(2026, 11, 1)}}
+    data, team, tstore, pstore, levels = setup(tmp_path, reports, _five_peers(), people_extra=extra)
+    r = level_ranges(pstore, tstore, team, ON, levels, NOW)["L3"]["items_per_available_week"]
+    assert (r["n_peers"], r["p25"], r["p75"]) == (6, 3.0, 3.0)
+    assert compare("ed", pstore, tstore, team, ON, levels, NOW)["status"] == "ramping"
+
+
+def test_small_items_estimated_one_to_three(tmp_path):
+    reports = {"ada": ("L3", {"items": 3, "points": 2, "prs": 1, "reviews": 1})}
+    data, team, tstore, pstore, levels = setup(tmp_path, reports, _five_peers(points=0, cycle_days=9.0))
+    ct = level_ranges(pstore, tstore, team, ON, levels, NOW)["L3"]["cycle_time_small"]
+    assert ct["status"] == "not_enough_peers"  # estimate 0 is not a small item
+    data, team, tstore, pstore, levels = setup(tmp_path / "b", reports, _five_peers(points=1, cycle_days=9.0))
+    ct = level_ranges(pstore, tstore, team, ON, levels, NOW)["L3"]["cycle_time_small"]
+    assert (ct["status"], ct["p25"]) == ("ok", 9.0)
+
+
+def test_window_starts_at_latest_level_change(tmp_path):
+    reports = {"ada": ("L3", {"items": 3, "prs": 1, "reviews": 1})}
+    data, team, tstore, pstore, levels = setup(tmp_path, reports, _five_peers())
+    ten_weeks = date(2026, 9, 14)  # Monday, 10 closed weeks before NOW
+    tstore.upsert([RoleChange(id="ada:l3", person="ada", on=ten_weeks, level="L3", recorded_at=NOW)])
+    out = compare("ada", pstore, tstore, team, ON, levels, NOW)
+    m = out["measures"]["items_per_available_week"]
+    assert (out["status"], m["weeks"]) == ("ok", 10)
+    assert out["window"] == {"from": "2026-09-14", "to": "2026-11-22"}
+    tstore.upsert([RoleChange(id="ada:l3", person="ada", on=date(2026, 10, 19), level="L3", recorded_at=NOW)])
+    out = compare("ada", pstore, tstore, team, ON, levels, NOW)
+    assert (out["status"], out["measures"]) == ("not_enough_history_at_level", {})
+    # A level entry's `since` for the person's identity counts as a level change too.
+    tstore.delete(RoleChange, ["ada:l3"])
+    since = [LevelEntry(id="github:ada-synth", identity="github:ada-synth", level="L3", since=date(2026, 10, 19))]
+    out = compare("ada", pstore, tstore, team, ON, [*levels, *since], NOW)
+    assert out["status"] == "not_enough_history_at_level"
+
+
+def test_only_non_reports_count_toward_min_peers(tmp_path):
+    # Ruling P16: 4 peers and 3 reports is 7 engineers, but only 4 are not Bryan's reports.
+    reports = {p: ("L3", {"items": 3, "prs": 1, "reviews": 1}) for p in ("ada", "bo", "cy")}
+    data, team, tstore, pstore, levels = setup(tmp_path, reports, _five_peers()[:4])
+    r = level_ranges(pstore, tstore, team, ON, levels, NOW)["L3"]["items_per_available_week"]
+    assert r == {"status": "not_enough_peers", "n_peers": "<5", "detail": "fewer than 5 engineers at this level"}
+    recs, lv = peer("p4", "L3", items=3, prs=1, reviews=1)
+    pstore.upsert(recs)
+    r = level_ranges(pstore, tstore, team, ON, [*levels, *lv], NOW)["L3"]["items_per_available_week"]
+    assert (r["status"], r["n_peers"]) == ("ok", 8)  # reports are still in the range values

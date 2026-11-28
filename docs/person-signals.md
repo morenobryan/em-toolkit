@@ -41,7 +41,7 @@ Off by default. Every peer command says "Peer comparison is off until access and
 
 1. Get approval from HR and, where one applies, the works council (Betriebsrat), in writing. Peer data is data about other employees' work.
 2. Record levels with `em-person-setup`, then run `uv run em person peers enable --approved-on <date> --note "<who approved it and how>"`.
-3. The range is the P25 to P75 of engineers at the same level with at least 8 active weeks in a 26-week window. A level with fewer than 5 engineers gives "not enough peers", and engineers without data are not counted.
+3. The range is the P25 to P75 of engineers at the same level with at least 8 active weeks in a 26-week window. Only engineers who are not your reports count toward the minimum of 5; below it the result is "not enough peers" and the count is shown only as "fewer than 5", never exactly. Engineers without data are not counted, and reports who are ramping, unmapped or off the team are left out of the range. For one report, the window starts no earlier than their latest level change; with fewer than 8 weeks at the level the result is `not_enough_history_at_level`. Each comparison is labelled with its own date range. Small items for `cycle_time_small` are those estimated 1 to 3. Peers on other teams have no time-off data, so a range with any peer uses every report's unadjusted rate, and the note says so.
 4. Peer data lives in its own store (`<data>/peers/`) and is used only for these ranges. No output contains a peer's name, identity or individual value. A report is shown as within, above or below the range, never as a place in a list.
 
 ## Retention and forget

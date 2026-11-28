@@ -12,18 +12,25 @@ team store only; their identities are skipped in the peer store.
 Measures, over the last `window_weeks` closed weeks (team timezone):
 
 - `items_per_available_week`: done issues by assignee over available weeks;
-- `cycle_time_small`: median calendar days from start to done for items estimated 3 or less, or all
+- `cycle_time_small`: median calendar days from start to done for items estimated 1 to 3, or all
   items when the team does not estimate;
 - `prs_merged_per_week`: merged PRs by author over available weeks;
 - `reviews_given_per_week`: reviews by reviewer on someone else's PR (no bots) over available weeks.
 
 Available weeks: for a report, the window weeks they were on the team, each weighted by availability
 when the week's time off is known (otherwise 1, not adjusted). For a peer, the weeks from their first
-active week to the window end; peers have no time-off data, so they are never adjusted, and neither
-is any range that includes them. Cycle time is never availability-adjusted.
+active week to the window end; peers have no time-off data, so they are never adjusted. A range that
+includes any peer uses every report's unadjusted rate too, in the range and for the report's own
+position, so like is compared with like. Cycle time is never availability-adjusted.
 
 Only engineers with at least `min_active_weeks` active weeks (a week with any activity of that
-measure's kind) count. A level with fewer than `min_peers` such engineers gives `not_enough_peers`.
+measure's kind) count, and only reports who could get a signal today (`person_status` "ok": not
+ramping, mapped, on the team). A level with fewer than `min_peers` such engineers who are not
+Bryan's reports gives `not_enough_peers` (Ruling P16), with the count given only as "fewer than N".
+
+For one report, the window starts no earlier than their latest level change (a role change with a
+level, or a level entry's `since`); fewer than `min_active_weeks` weeks left gives
+`not_enough_history_at_level`.
 """
 
 from __future__ import annotations
@@ -56,7 +63,7 @@ CAVEAT = "Output depends on the kind of work. Compare within the same kind of ro
 NOT_ADJUSTED = ("Not adjusted for availability: peers on other teams have no time-off data, and cycle time "
                 "is in calendar days.")
 PEERS_ROOT = "peers"
-SMALL_MAX = 3  # "small" items: estimate 3 or less
+SMALL_MIN, SMALL_MAX = 1, 3  # "small" items: estimate 1 to 3
 
 PeerMeasure = Literal["items_per_available_week", "cycle_time_small", "prs_merged_per_week",
                       "reviews_given_per_week"]
@@ -123,6 +130,7 @@ class _Sample:
     active_weeks: int
     value: float | None
     adjusted: bool
+    raw: float | None  # the unadjusted rate (every on-team week counts 1); equals value for peers
 
 
 def _window(team: TeamConfig, now: datetime, n: int) -> list[Period]:
@@ -180,23 +188,28 @@ def _github_activity(login: str, prs: list[PullRequest], reviews: list[PrReview]
 
 
 def _samples(act: _Activity, kind: str, identity: str, lvl: str, report: str | None,
-             available: list[float] | None, adjusted: bool) -> dict[PeerMeasure, _Sample]:
-    """Samples for the measures of `kind`. `available` gives per-week availability (reports);
-    None means a peer: weeks from the first active week count as 1 each."""
+             available: list[float] | None, adjusted: bool, on_team: list[bool] | None = None
+             ) -> dict[PeerMeasure, _Sample]:
+    """Samples for the measures of `kind`. `available` gives per-week availability and `on_team`
+    the weeks on the team (reports); None means a peer: weeks from the first active week count as 1 each."""
     active = act.active()
     if available is None:
         weeks = len(next(iter(act.counts.values())))
         available = [1.0 if active and i >= active[0] else 0.0 for i in range(weeks)]
-    denom = sum(available)
+        on_team = [a > 0 for a in available]
+    denom, raw_denom = sum(available), sum(1 for w in on_team or [] if w)
     out: dict[PeerMeasure, _Sample] = {}
     for m in MEASURES:
         if KIND[m] != kind:
             continue
         if m == "cycle_time_small":
-            value, adj = _pct(act.cycle_days, 50), False
+            value = raw = _pct(act.cycle_days, 50)
+            adj = False
         else:
-            value, adj = (sum(act.counts[m]) / denom if denom > 0 else None), adjusted
-        out[m] = _Sample(identity, lvl, report, len(active), value, adj)
+            value = sum(act.counts[m]) / denom if denom > 0 else None
+            raw = sum(act.counts[m]) / raw_denom if raw_denom > 0 else None
+            adj = adjusted
+        out[m] = _Sample(identity, lvl, report, len(active), value, adj, raw)
     return out
 
 
@@ -205,27 +218,33 @@ def _uses_estimates(team: TeamConfig) -> bool:
 
 
 def _report_availability(team: TeamConfig, person: Person, window: list[Period], holidays: list[date],
-                         time_off, coverage, changes) -> tuple[list[float], bool]:
-    """Per-week availability while on the team, and whether every counted week's time off is known."""
-    out, known_all = [], True
+                         time_off, coverage, changes) -> tuple[list[float], list[bool], bool]:
+    """Per-week availability while on the team, the weeks on the team, and whether every counted
+    week's time off is known."""
+    out, on_team, known_all = [], [], True
     for w in window:
         days = local_dates(w, team.timezone)
         if person.team_start >= days[1] or (person.team_end is not None and person.team_end < days[0]):
             out.append(0.0)
+            on_team.append(False)
             continue
+        on_team.append(True)
         if week_known(person.id, days, coverage, time_off):
             out.append(week_availability(team, person.id, days, holidays, time_off, changes))
         else:
             known_all = False
             out.append(1.0)
-    return out, known_all
+    return out, on_team, known_all
 
 
 def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfig, cfg: PeopleConfig,
-                 levels: Iterable[LevelEntry], now: datetime, holidays: Iterable[date]
+                 levels: Iterable[LevelEntry], now: datetime, holidays: Iterable[date], since: date | None = None
                  ) -> tuple[list[Period], dict[PeerMeasure, list[_Sample]]]:
+    """Every engineer's samples over the window; `since` drops the weeks that start before it."""
     pc = cfg.peers
     window = _window(team, now, pc.window_weeks)
+    if since is not None:
+        window = [w for w in window if local_dates(w, team.timezone)[0] >= since]
     today = now.astimezone(ZoneInfo(team.timezone)).date()
     holidays = list(holidays)
     in_force = {e.identity.lower() if e.identity.startswith("github:") else e.identity: e.level
@@ -247,7 +266,7 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
         if not est:
             return True
         p = points(i.estimate, team.estimates)
-        return p is not None and p <= SMALL_MAX
+        return p is not None and SMALL_MIN <= p <= SMALL_MAX
 
     first, last = local_dates(window[0], team.timezone)[0] if window else today, today
     for person in team.people:
@@ -256,16 +275,18 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
         lin = f"linear:{person.linear_id}" if person.linear_id else None
         gh = f"github:{person.github.lower()}" if person.github else None
         reported |= {x for x in (lin, gh) if x}
+        if person_status(SimpleNamespace(team=team, now=now), person.id) != "ok":  # type: ignore[arg-type]
+            continue  # ramping, unmapped or off the team: not in any range
         lvl = level_on(team, person.id, today, changes) or in_force.get(lin or "") or in_force.get(gh or "")
         if lvl is None:
             continue
-        avail, known = _report_availability(team, person, window, holidays, time_off, coverage, changes)
+        avail, on_team, known = _report_availability(team, person, window, holidays, time_off, coverage, changes)
         if lin:
             act = _linear_activity((i for i in t_issues if i.assignee_id == person.linear_id), window, small_report)
-            add(_samples(act, "linear", lin, lvl, person.id, avail, known))
+            add(_samples(act, "linear", lin, lvl, person.id, avail, known, on_team))
         if gh:
             add(_samples(_github_activity(person.github, t_prs, t_reviews, window), "github", gh, lvl,
-                         person.id, avail, known))
+                         person.id, avail, known, on_team))
 
     # Peers, from the peer store; a report's identity there is skipped (counted once, above).
     p_issues, p_prs, p_reviews = peer_store.load(Issue), peer_store.load(PullRequest), peer_store.load(PrReview)
@@ -276,7 +297,7 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
             by_assignee.setdefault(i.assignee_id, []).append(i)
 
     def small_peer(i: Issue) -> bool:
-        return i.team_id in no_estimates or (i.estimate is not None and i.estimate <= SMALL_MAX)
+        return i.team_id in no_estimates or (i.estimate is not None and SMALL_MIN <= i.estimate <= SMALL_MAX)
 
     for identity, lvl in sorted(in_force.items()):
         if identity in reported:
@@ -292,13 +313,31 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
 
 
 def _counted(samples: list[_Sample], lvl: str, min_active: int) -> list[_Sample]:
-    return [s for s in samples if s.level == lvl and s.value is not None and s.active_weeks >= min_active]
+    return [s for s in samples if s.level == lvl and s.value is not None and s.raw is not None
+            and s.active_weeks >= min_active]
+
+
+def _unadjusted(counted: list[_Sample]) -> bool:
+    """A range with any peer compares unadjusted rates only (peers have no time-off data)."""
+    return any(s.report is None for s in counted)
+
+
+def _val(s: _Sample, unadjusted: bool) -> float:
+    return s.raw if unadjusted else s.value  # type: ignore[return-value]
+
+
+def _few(cfg: PeopleConfig) -> dict:
+    n = cfg.peers.min_peers
+    return {"status": "not_enough_peers", "n_peers": f"<{n}", "detail": f"fewer than {n} engineers at this level"}
 
 
 def _range(counted: list[_Sample], cfg: PeopleConfig, weeks: int) -> dict:
-    if len(counted) < cfg.peers.min_peers:
-        return {"status": "not_enough_peers", "n_peers": len(counted)}
-    values = [s.value for s in counted]
+    # Ruling P16: only engineers who are not Bryan's reports count toward the minimum, and the
+    # exact count is never shown below it.
+    if sum(1 for s in counted if s.report is None) < cfg.peers.min_peers:
+        return _few(cfg)
+    unadj = _unadjusted(counted)
+    values = [_val(s, unadj) for s in counted]
     return {"status": "ok", "p25": _pct(values, 25), "p75": _pct(values, 75), "n_peers": len(counted),
             "weeks": weeks}
 
@@ -307,12 +346,23 @@ def level_ranges(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
                  levels: Iterable[LevelEntry], now: datetime, holidays: Iterable[date] = ()
                  ) -> dict[str, dict[PeerMeasure, dict]]:
     """For each level: per measure {status: ok, p25, p75, n_peers, weeks} or {status: not_enough_peers,
-    n_peers}. Raises PeersDisabled when peer comparison is off."""
+    n_peers: "<N", detail}. Raises PeersDisabled when peer comparison is off."""
     _require_enabled(cfg)
     window, samples = _all_samples(peer_store, team_store, team, cfg, levels, now, holidays)
     names = sorted({s.level for ss in samples.values() for s in ss})
     return {lvl: {m: _range(_counted(samples[m], lvl, cfg.peers.min_active_weeks), cfg, len(window))
                   for m in MEASURES} for lvl in names}
+
+
+def _level_since(person: Person, team_store: JsonlStore, levels: Iterable[LevelEntry], today: date) -> date | None:
+    """The person's latest level change on or before today: a role change with a level, or a level
+    entry's `since` for one of their identities."""
+    idents = {f"linear:{person.linear_id}" if person.linear_id else None,
+              f"github:{person.github.lower()}" if person.github else None} - {None}
+    days = [c.on for c in team_store.load(RoleChange) if c.person == person.id and c.level is not None and c.on <= today]
+    days += [e.since for e in levels if e.since is not None and e.since <= today
+             and (e.identity.lower() if e.identity.startswith("github:") else e.identity) in idents]
+    return max(days, default=None)
 
 
 def compare(person: str, peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfig, cfg: PeopleConfig,
@@ -325,7 +375,16 @@ def compare(person: str, peer_store: JsonlStore, team_store: JsonlStore, team: T
     status = person_status(SimpleNamespace(team=team, now=now), person)  # type: ignore[arg-type]
     if status != "ok":
         return {**out, "status": status}
-    window, samples = _all_samples(peer_store, team_store, team, cfg, levels, now, holidays)
+    levels = list(levels)
+    who = next(p for p in team.people if p.id == person)
+    today = now.astimezone(ZoneInfo(team.timezone)).date()
+    since = _level_since(who, team_store, levels, today)
+    window, samples = _all_samples(peer_store, team_store, team, cfg, levels, now, holidays, since)
+    if window:
+        out["window"] = {"from": local_dates(window[0], team.timezone)[0].isoformat(),
+                         "to": (local_dates(window[-1], team.timezone)[1] - timedelta(days=1)).isoformat()}
+    if len(window) < cfg.peers.min_active_weeks:
+        return {**out, "status": "not_enough_history_at_level"}
     mine = {m: next((s for s in ss if s.report == person), None) for m, ss in samples.items()}
     lvl = next((s.level for s in mine.values() if s is not None), None)
     if lvl is None:
@@ -340,8 +399,10 @@ def compare(person: str, peer_store: JsonlStore, team_store: JsonlStore, team: T
         elif own is None or own not in counted:
             measures[m] = {"status": "not_enough_data", "n_peers": rng["n_peers"], "weeks": rng["weeks"]}
         else:
-            pos = "below" if own.value < rng["p25"] else "above" if own.value > rng["p75"] else "within"
+            unadj = _unadjusted(counted)
+            value = _val(own, unadj)
+            pos = "below" if value < rng["p25"] else "above" if value > rng["p75"] else "within"
             measures[m] = {"status": "ok", "position": pos, "n_peers": rng["n_peers"], "weeks": rng["weeks"],
-                           "adjusted": m in RATES and all(s.adjusted for s in counted)}
+                           "adjusted": m in RATES and not unadj and all(s.adjusted for s in counted)}
     note = NOT_ADJUSTED if any(v.get("adjusted") is False for v in measures.values()) else None
     return {**out, "level": lvl, "status": "ok", "measures": measures, "note": note}
