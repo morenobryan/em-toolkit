@@ -73,6 +73,20 @@ class IssueEvent(Record):
     kind: Literal["state", "estimate", "cycle", "assignee", "project"]
     from_value: str | float | None = None
     to_value: str | float | None = None
+    actor_id: str | None = None
+
+
+class IssueComment(Record):
+    """Comment metadata only; the body is never fetched or stored."""
+
+    SOURCE: ClassVar[str] = "linear"
+    ENTITY: ClassVar[str] = "issue_comments"
+    PARTITION_FIELD: ClassVar[str | None] = "created_at"
+
+    id: str
+    issue_id: str
+    author_id: str | None = None
+    created_at: UtcDatetime
 
 
 class Cycle(Record):
@@ -96,6 +110,7 @@ class Project(Record):
     status: str
     target_date: date | None = None
     start_date: date | None = None
+    lead_id: str | None = None
 
 
 class ProjectMilestone(Record):

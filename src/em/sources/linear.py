@@ -10,7 +10,7 @@ import httpx
 
 from em.config import TeamConfig
 from em.model import (
-    Cycle, Issue, IssueEvent, Label, LinearUser, Project, ProjectMilestone, Relation, State, TeamSettings,
+    Cycle, Issue, IssueComment, IssueEvent, Label, LinearUser, Project, ProjectMilestone, Relation, State, TeamSettings,
 )
 from em.sources import SourceError, SyncResult, backfill_since
 from em.store.jsonl import JsonlStore
@@ -24,6 +24,7 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
       id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
       labels { nodes { name } }
+      comments(first: 50) { nodes { id createdAt user { id } } }
       relations { nodes { type relatedIssue { id } } }
       attachments { nodes { url sourceType } }
       history(first: 100) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
@@ -34,7 +35,7 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
 """
 
 HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
-                  "fromAssigneeId toAssigneeId fromProjectId toProjectId")
+                  "fromAssigneeId toAssigneeId fromProjectId toProjectId actor { id }")
 ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS}
 
 HISTORY_QUERY = """
@@ -52,7 +53,7 @@ TEAM_CONNECTIONS = {
     "labels": "id name",
     "members": "id name email",
     "cycles": "id number startsAt endsAt",
-    "projects": "id name state targetDate startDate "
+    "projects": "id name state targetDate startDate lead { id } "
                 "projectMilestones { nodes { id name targetDate sortOrder } }",
 }
 
@@ -144,7 +145,8 @@ def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project], list[P
     projects = [
         Project(id=p["id"], name=p["name"], status=p["state"],
                 target_date=date.fromisoformat(p["targetDate"]) if p.get("targetDate") else None,
-                start_date=date.fromisoformat(p["startDate"]) if p.get("startDate") else None)
+                start_date=date.fromisoformat(p["startDate"]) if p.get("startDate") else None,
+                lead_id=_id(p.get("lead")))
         for p in team["projects"]["nodes"]
     ]
     milestones = [
@@ -217,7 +219,8 @@ def _events(issue_id: str, history: list[dict]) -> list[IssueEvent]:
             if h.get(f) is None and h.get(t) is None:
                 continue
             out.append(IssueEvent(id=f"{h['id']}:{kind}", issue_id=issue_id, at=_ts(h["createdAt"]),
-                                  kind=kind, from_value=h.get(f), to_value=h.get(t)))
+                                  kind=kind, from_value=h.get(f), to_value=h.get(t),
+                                  actor_id=_id(h.get("actor"))))
     return out
 
 
@@ -239,6 +242,11 @@ def _issue(n: dict) -> Issue:
     )
 
 
+def _comments(issue_id: str, conn: dict | None) -> list[IssueComment]:
+    return [IssueComment(id=c["id"], issue_id=issue_id, author_id=_id(c.get("user")), created_at=_ts(c["createdAt"]))
+            for c in ((conn or {}).get("nodes") or [])]
+
+
 def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
     """An issue's full history: the inline first page plus follow-up pages (final finding 9)."""
     nodes = list(conn["nodes"])
@@ -253,10 +261,12 @@ def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
     return nodes
 
 
-def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[Issue], list[IssueEvent]]:
+def fetch_issues(client: LinearClient, team_id: str, since: str
+                 ) -> tuple[list[Issue], list[IssueEvent], list[IssueComment]]:
     """All issues updated after `since` (with their history events); errors propagate."""
     issues: list[Issue] = []
     events: list[IssueEvent] = []
+    comments: list[IssueComment] = []
     after = None
     while True:
         data = client.query(ISSUES_QUERY, {"teamId": team_id, "since": since, "cursor": after})
@@ -264,10 +274,11 @@ def fetch_issues(client: LinearClient, team_id: str, since: str) -> tuple[list[I
         for n in conn["nodes"]:
             issues.append(_issue(n))
             events.extend(_events(n["id"], _history(client, n["id"], n["history"])))
+            comments.extend(_comments(n["id"], n.get("comments")))
         if not conn["pageInfo"]["hasNextPage"]:
             break
         after = conn["pageInfo"]["endCursor"]
-    return issues, events
+    return issues, events, comments
 
 
 def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
@@ -279,20 +290,20 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
     else:
         since = backfill_since(now, team.backfill_months)
     try:
-        issues, events = fetch_issues(client, team.linear_team_id, since)
+        issues, events, comments = fetch_issues(client, team.linear_team_id, since)
         team_node = _fetch_team(client, team.linear_team_id)
         settings, states, labels, users = _parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
 
-    store.upsert([*issues, *events, *cycles, *projects, *milestones, settings, *states, *labels, *users])
+    store.upsert([*issues, *events, *comments, *cycles, *projects, *milestones, settings, *states, *labels, *users])
     new_cursor = _iso(max((i.updated_at for i in issues), default=None)) if issues else old
     if new_cursor is None:
         new_cursor = since if old else None
     return SyncResult(
         "linear", True,
-        {"issues": len(issues), "issue_events": len(events), "cycles": len(cycles), "projects": len(projects), "project_milestones": len(milestones),
+        {"issues": len(issues), "issue_events": len(events), "issue_comments": len(comments), "cycles": len(cycles), "projects": len(projects), "project_milestones": len(milestones),
          "states": len(states), "labels": len(labels), "users": len(users)},
         new_cursor, None,
     )
