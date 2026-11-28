@@ -688,3 +688,15 @@ def test_person_signals_doc_caveats():
     assert "counts only the person's own activity" in t and "Review requests are not counted" in t
     assert "no requester" in t and "forget" in t and "Never rank" in t
     assert "Project 5" in (ROOT / "docs/setup.md").read_text()
+
+
+def test_time_off_import_does_not_depend_on_tracked_projects():
+    t = (ROOT / "schedules/sync.md").read_text()
+    i1 = t.index("   1. Time-off import (read-only).")
+    i2 = t.index("   2. Run `uv run em plan show-config --json`")
+    step1 = t[i1:i2]
+    assert "uv run em capacity pto import" in step1 and "--people" in step1 and "8 weeks back" in step1
+    assert "no project is tracked" not in step1 and "plan show-config" not in step1
+    step2 = t[i2:t.index("   3. Run `uv run em plan build")]
+    assert "no project is tracked, skip 5.2 to 5.4" in step2 and "plan snapshot" in step2
+    assert "Step 5.1 always runs" in t
