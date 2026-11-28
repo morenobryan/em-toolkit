@@ -215,3 +215,19 @@ def test_signals_combined_json(tmp_path):
     r = runner.invoke(app, ["person", "signals", *args, "--person", "ada"])
     assert r.exit_code == 0 and "no stuck work" in r.output and "Items done per available week" in r.output
     assert runner.invoke(app, ["person", "slipping", *args, "--person", "nobody"]).exit_code == 1
+
+
+def test_vacation_then_one_bad_week_does_not_fire():
+    # Ruling P10: 3 weeks of recorded leave, then a 0 week on return. Only 1 window week is both
+    # included and known, so there is nothing to judge.
+    off = [{"person": "ada", "start": monday(12, 16), "end": monday(14, 16) + timedelta(days=4)}]
+    s = run([3] * 12 + [0, 0, 0, 0], specs={"time_off": off})
+    assert (s.status, s.firing, s.rule, s.question) == ("not_enough_available_weeks", False, None, None)
+    assert s.reason == "not enough available weeks in the window to judge"
+
+
+def test_two_weeks_off_and_one_bad_week_does_not_fire():
+    off = [{"person": "ada", "start": monday(14, 16), "end": monday(15, 16) + timedelta(days=4)}]
+    s = run([3] * 12 + [3, 0, 0, 0], specs={"time_off": off})
+    assert (s.status, s.firing, s.rule) == ("not_enough_available_weeks", False, None)
+    assert s.reason == "not enough available weeks in the window to judge"
