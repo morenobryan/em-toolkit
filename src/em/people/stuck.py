@@ -19,8 +19,6 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-import numpy as np
-
 from em.ceremonies.workdays import is_working_day
 from em.compute import SNAPSHOT_DIR
 from em.config import Person
@@ -32,6 +30,7 @@ from em.people.config import PeopleConfig
 from em.people.questions import STUCK_QUESTIONS, pick
 from em.people.roles import ramp_end
 from em.plan.timeoff import TimeOff
+from em.stats.summary import _pct
 from em.store.jsonl import JsonlStore
 from em.team import members_on
 
@@ -51,6 +50,7 @@ class StuckIssue:
     person: str  # team-config person id
     level: Literal["long", "long_and_quiet"]
     days_in_progress: int  # working days from the first active day up to today (today excluded)
+    calendar_days_in_progress: float  # since first active; this is what is compared with usual_days
     usual_days: float  # the P85 cycle time in calendar days
     usual_basis: Literal["size", "all_sizes"]
     last_movement: date | None  # latest day of attributable movement by the assignee
@@ -58,6 +58,18 @@ class StuckIssue:
     movement_known: bool
     context: list[str]
     question: str
+
+
+@dataclass(frozen=True)
+class WaitingIssue:
+    """An open issue in a configured waiting state: context only, never a signal."""
+
+    issue_id: str
+    key: str
+    title: str
+    person: str
+    state: str  # the workflow state name
+    days_in_progress: int
 
 
 def _find(ctx: ComputeContext, person_id: str) -> Person:
@@ -115,22 +127,25 @@ def last_movement(issue: Issue, person: Person, ctx: ComputeContext, comments: I
                 stamps.append(p.created_at)
                 stamps += [t for t in (p.first_commit_at, p.updated_at) if t is not None and t >= p.created_at]
         ids = {p.id for p in linked}
+        # Ruling P6: review requests would count, but the store has no requester, so they can't.
         stamps += [r.submitted_at for r in reviews if r.pr_id in ids and same_login(r.author, person.github)]
     stamps = [t for t in stamps if t <= ctx.now]
     return _local(max(stamps), ctx.team.timezone) if stamps else None
 
 
-def _movement_known(issue: Issue, ctx: ComputeContext, comments: list[IssueComment]) -> bool:
-    """History synced before actors existed has no actor anywhere and no comment records."""
-    return (any(e.actor_id is not None for e in ctx.events if e.issue_id == issue.id)
-            or any(c.issue_id == issue.id for c in comments))
+def _movement_known(issue: Issue, ctx: ComputeContext, comments: list[IssueComment], anchor: datetime) -> bool:
+    """False when the history can't tell whether the assignee moved the issue (Ruling P4):
+
+    - history synced before actors existed: no actor anywhere and no comment records;
+    - any non-cycle history entry with no actor after the quiet anchor (cycle rollovers have
+      no actor by design, so they are left out)."""
+    evs = [e for e in ctx.events if e.issue_id == issue.id]
+    if not any(e.actor_id is not None for e in evs) and not any(c.issue_id == issue.id for c in comments):
+        return False
+    return not any(e.actor_id is None and e.kind != "cycle" and anchor < e.at <= ctx.now for e in evs)
 
 
 # --------------------------------------------------------------- usual time
-
-
-def _pct(xs: list[float], q: int) -> float:
-    return float(np.percentile(np.asarray(xs, dtype=float), q, method="linear"))
 
 
 def _size_rows(store: JsonlStore, team_key: str) -> list[dict]:
@@ -209,11 +224,45 @@ def _natural(key: str) -> tuple:
     return (prefix, 0, int(num), "") if num.isdigit() else (prefix, 1, 0, num)
 
 
-def _assigned_on(issue: Issue, person: Person, ctx: ComputeContext) -> date | None:
-    """The latest day the issue was assigned to the person; quiet time starts no earlier."""
-    days = [e.at for e in ctx.events if e.issue_id == issue.id and e.kind == "assignee"
-            and e.to_value == person.linear_id and e.at <= ctx.now]
-    return _local(max(days), ctx.team.timezone) if days else None
+def _anchor(issue: Issue, person: Person, ctx: ComputeContext, first_active: datetime) -> datetime:
+    """Quiet time starts no earlier than the start or the latest assignment to the person."""
+    assigned = [e.at for e in ctx.events if e.issue_id == issue.id and e.kind == "assignee"
+                and e.to_value == person.linear_id and e.at <= ctx.now]
+    return max([first_active, *assigned])
+
+
+def _candidates(ctx: ComputeContext, cfg: PeopleConfig, person: str | None):
+    """(issue, timeline, owner, waiting) for started open issues of signal-eligible people."""
+    team = ctx.team
+    waiting = {s.strip().lower() for s in cfg.stuck.waiting_states}
+    by_linear = {p.linear_id: p for p in team.people if p.linear_id}
+    for issue in ctx.issues:
+        timeline = ctx.timelines[issue.id]
+        if team.workflow.states.get(issue.state_id) not in ("active", "waiting") or timeline.first_active_at is None:
+            continue
+        owner = by_linear.get(issue.assignee_id)
+        if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
+            continue
+        is_waiting = bool({team.workflow.names.get(issue.state_id, "").lower(), issue.state_id.lower()} & waiting)
+        yield issue, timeline, owner, is_waiting
+
+
+def _working_days(lo: date, hi: date, holidays: set[date]) -> int:
+    return sum(1 for d in _days(lo, hi) if is_working_day(d, holidays))
+
+
+def waiting_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holidays: Iterable[date],
+                   time_off: Iterable[TimeOff], person: str | None = None) -> list[WaitingIssue]:
+    """Open issues of eligible people in a configured waiting state, by issue key (Ruling P5).
+    `store` and `time_off` are accepted for symmetry with `stuck_issues`."""
+    holidays = set(holidays)
+    tz = ctx.team.timezone
+    today = _local(ctx.now, tz)
+    out = [WaitingIssue(issue_id=i.id, key=i.key, title=i.title, person=o.id,
+                        state=ctx.team.workflow.names.get(i.state_id, i.state_id),
+                        days_in_progress=_working_days(_local(t.first_active_at, tz), today, holidays))
+           for i, t, o, waiting in _candidates(ctx, cfg, person) if waiting]
+    return sorted(out, key=lambda w: _natural(w.key))
 
 
 def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holidays: Iterable[date],
@@ -228,34 +277,28 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
     usual = _usual(ctx, store, cfg)
     ids = {i.id for i in ctx.issues}
     comments = [c for c in store.load(IssueComment) if c.issue_id in ids]
-    waiting = {s.strip().lower() for s in cfg.stuck.waiting_states}
-    by_linear = {p.linear_id: p for p in team.people if p.linear_id}
     open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")}
     out: list[StuckIssue] = []
-    for issue in ctx.issues:
-        timeline = ctx.timelines[issue.id]
-        if team.workflow.states.get(issue.state_id) not in ("active", "waiting") or timeline.first_active_at is None:
-            continue
-        owner = by_linear.get(issue.assignee_id)
-        if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
-            continue
-        if {team.workflow.names.get(issue.state_id, "").lower(), issue.state_id.lower()} & waiting:
+    for issue, timeline, owner, is_waiting in _candidates(ctx, cfg, person):
+        if is_waiting:
             continue
         found = _usual_for(timeline.points, usual, cfg.stuck.min_size_samples)
         if found is None:
             continue
         usual_days, basis = found
-        if (ctx.now - timeline.first_active_at).total_seconds() / DAY <= usual_days:
+        elapsed = (ctx.now - timeline.first_active_at).total_seconds() / DAY
+        if elapsed <= usual_days:
             continue
 
         start = _local(timeline.first_active_at, tz)
         mine = [r for r in time_off if r.person == owner.id]
-        days_in_progress = sum(1 for d in _days(start, today) if is_working_day(d, holidays))
+        days_in_progress = _working_days(start, today, holidays)
         moved = last_movement(issue, owner, ctx, comments, ctx.prs, ctx.reviews)
-        known = _movement_known(issue, ctx, comments)
+        anchor = _anchor(issue, owner, ctx, timeline.first_active_at)
+        known = _movement_known(issue, ctx, comments, anchor)
         quiet = None
         if known:
-            since = max(d for d in (moved, start, _assigned_on(issue, owner, ctx)) if d is not None)
+            since = max(d for d in (moved, _local(anchor, tz)) if d is not None)
             quiet = sum(1 for d in _days(since + timedelta(days=1), today)
                         if is_working_day(d, holidays) and _off(d, mine) < 1.0)
         level = "long_and_quiet" if quiet is not None and quiet >= cfg.stuck.quiet_working_days else "long"
@@ -275,7 +318,7 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
 
         out.append(StuckIssue(
             issue_id=issue.id, key=issue.key, title=issue.title, person=owner.id, level=level,
-            days_in_progress=days_in_progress, usual_days=usual_days, usual_basis=basis,
+            days_in_progress=days_in_progress, calendar_days_in_progress=round(elapsed, 1), usual_days=usual_days, usual_basis=basis,
             last_movement=moved, quiet_days=quiet, movement_known=known, context=context,
             question=pick(STUCK_QUESTIONS, issue.key),
         ))

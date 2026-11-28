@@ -18,7 +18,7 @@ from pydantic import TypeAdapter
 from em.compute import build_context
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.roles import LevelEntry, RoleChange
-from em.people.stuck import StuckIssue, person_status, stuck_issues
+from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
 from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
 from em.plan.timeoff import active_time_off
@@ -106,8 +106,8 @@ def _stuck_text(s: dict) -> list[str]:
     else:
         moved = f"last movement {s['last_movement']} ({s['quiet_days']} quiet working days)"
     lines = [f"{s['key']}  {s['title']}  [{s['person']}]  {s['level']}",
-             f"  in progress {s['days_in_progress']} working days; usual {s['usual_days']:.1f} calendar days "
-             f"(P85, {basis})",
+             f"  in progress {s['calendar_days_in_progress']:.1f} calendar days vs usual {s['usual_days']:.1f} "
+             f"calendar days (P85, {basis}); {s['days_in_progress']} working days so far",
              f"  {moved}"]
     lines += [f"  - {c}" for c in s["context"] if c != "last attributable movement unknown"]
     lines.append(f"  ask: {s['question']}")
@@ -163,8 +163,10 @@ def register(person_app: typer.Typer) -> None:
         store = JsonlStore(data)
         holidays = load_holidays(config, data)
         ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)), holidays)
-        items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, active_time_off(store), person)]
-        out: dict = {"issues": items}
+        time_off = active_time_off(store)
+        items = [_stuck_dict(s) for s in stuck_issues(ctx, store, cfg, holidays, time_off, person)]
+        waiting = [asdict(w) for w in waiting_issues(ctx, store, cfg, holidays, time_off, person)]
+        out: dict = {"stuck": items, "waiting": waiting}
         if person is not None:
             out = {"person": person, "status": person_status(ctx, person), **out}
         if json_out:
@@ -177,6 +179,11 @@ def register(person_app: typer.Typer) -> None:
             typer.echo("no stuck work")
         for s in items:
             typer.echo("\n".join(_stuck_text(s)))
+        if waiting:
+            typer.echo("Waiting (context only, no signal):")
+            for w in waiting:
+                typer.echo(f"  {w['key']}  {w['title']}  [{w['person']}]  {w['state']}, "
+                           f"{w['days_in_progress']} working days in progress")
 
     @person_app.command("role-change")
     def person_role_change(person: Annotated[str, typer.Argument(help="Person id from the team config.")],

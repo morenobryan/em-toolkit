@@ -7,9 +7,9 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.config import save_team
 from em.model import IssueComment
-from em.people.config import PeopleConfig, StuckConfig
+from em.people.config import PeopleConfig, StuckConfig, save_people, writable_people_path
 from em.people.questions import SLIPPING_QUESTIONS, STUCK_QUESTIONS, pick
-from em.people.stuck import last_movement, person_status, stuck_issues
+from em.people.stuck import last_movement, person_status, stuck_issues, waiting_issues
 from em.plan.timeoff import active_time_off
 from fixtures.peoplefix import people_ctx
 from fixtures.synth import CATALOGUE
@@ -136,10 +136,40 @@ def test_no_signal_in_ramp_or_waiting_state():
     assert _run(specs, cfg=cfg) == []
 
 
+def test_waiting_issues_shown_as_context_only():
+    specs = {"history": [SIZE3], "issues": [
+        _long("a1", state="waiting"), _long("a2"), _long("e1", assignee="ed", state="waiting"),
+        _long("b1", assignee="bo", state="waiting")]}
+    ctx, store = people_ctx(specs, NOW)
+    cfg = PeopleConfig(stuck=StuckConfig(waiting_states=["In Review"]))
+    args = (ctx, store, cfg, [], active_time_off(store))
+    waiting = waiting_issues(*args)
+    assert [(w.key, w.person, w.state, w.days_in_progress) for w in waiting] == [
+        ("EXA-a1", "ada", "In Review", 6), ("EXA-b1", "bo", "In Review", 6)]  # ed is ramping
+    assert [w.key for w in waiting_issues(*args, person="ada")] == ["EXA-a1"]
+    assert [s.key for s in stuck_issues(*args)] == ["EXA-a2"]
+    assert waiting_issues(ctx, store, PeopleConfig(), [], []) == []  # nothing configured as waiting
+
+
 def test_old_events_without_actor_movement_unknown():
     s = _one({"issues": [_long(legacy=True)]})
     assert (s.level, s.movement_known, s.quiet_days) == ("long", False, None)
     assert "last attributable movement unknown" in s.context
+
+
+def test_mixed_legacy_history_is_unknown_not_quiet():
+    # Ruling P4: started before actors were synced, an actor-less edit on the 25th, then
+    # someone else's attributed edit on the 26th. The 25th edit may be the assignee's.
+    s = _one({"issues": [_long(started_by=None, events=[
+        {"at": at(25), "kind": "project", "from": None, "to": "p1", "by": None},
+        {"at": at(26), "kind": "project", "from": "p1", "to": "p2", "by": "lin-bryan"}])]})
+    assert (s.level, s.movement_known, s.quiet_days) == ("long", False, None)
+    assert "last attributable movement unknown" in s.context
+    # actor-less history before the assignment to the person doesn't make it unknown
+    s = _one({"issues": [_long(started_by=None, events=[
+        {"at": at(20), "kind": "project", "from": None, "to": "p1", "by": None},
+        {"at": at(21), "kind": "assignee", "from": None, "to": "lin-ada", "by": "lin-bryan"}])]})
+    assert (s.level, s.movement_known, s.quiet_days) == ("long_and_quiet", True, 4)  # Mon-Thu after Fri 21
 
 
 def test_unmapped_person_not_configured():
@@ -166,19 +196,28 @@ def test_question_from_template_set():
 def test_stuck_json_no_other_people(tmp_path):
     data = tmp_path / "data"
     ctx, _ = people_ctx({"history": [SIZE3], "issues": [
-        _long("a1"), {**_long("b1", assignee="bo"), "key": "EXA-77", "title": "Other person's work"}]},
+        _long("a1"), _long("a3", state="waiting"),
+        {**_long("b1", assignee="bo"), "key": "EXA-77", "title": "Other person's work"},
+        {**_long("b2", assignee="bo", state="waiting"), "key": "EXA-78"}]},
         NOW, store_root=data)
     (data / "config" / "teams").mkdir(parents=True)
     save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
+    save_people(PeopleConfig(stuck=StuckConfig(waiting_states=["In Review"])), writable_people_path(data))
     args = ["person", "stuck", "--config", str(CONFIG_DIR), "--data", str(data), "--now", NOW.isoformat()]
     r = runner.invoke(app, [*args, "--person", "ada", "--json"])
     assert r.exit_code == 0, r.output
     out = json.loads(r.output)
-    assert out["status"] == "ok" and [i["key"] for i in out["issues"]] == ["EXA-a1"]
-    for other in ("EXA-77", "Other person", "lin-bo", "bo-synth", "Bo Synth", '"bo"'):
+    assert out["status"] == "ok" and [i["key"] for i in out["stuck"]] == ["EXA-a1"]
+    assert [w["key"] for w in out["waiting"]] == ["EXA-a3"]
+    for other in ("EXA-77", "EXA-78", "Other person", "lin-bo", "bo-synth", "Bo Synth", '"bo"'):
         assert other not in r.output
     r = runner.invoke(app, [*args, "--person", "ada"])
-    assert r.exit_code == 0 and "EXA-a1" in r.output and "EXA-77" not in r.output
+    assert r.exit_code == 0 and "EXA-a1" in r.output and "EXA-77" not in r.output and "EXA-78" not in r.output
+    # one unit for the comparison: 8.2 calendar days vs usual 7.0 calendar days
+    assert "in progress 8.2 calendar days vs usual 7.0 calendar days" in r.output
+    assert "Waiting" in r.output and "EXA-a3" in r.output
     r = runner.invoke(app, [*args, "--json"])
-    assert {i["key"] for i in json.loads(r.output)["issues"]} == {"EXA-a1", "EXA-77"}
+    out = json.loads(r.output)
+    assert {i["key"] for i in out["stuck"]} == {"EXA-a1", "EXA-77"}
+    assert {w["key"] for w in out["waiting"]} == {"EXA-a3", "EXA-78"}
     assert runner.invoke(app, [*args, "--person", "nobody"]).exit_code == 1
