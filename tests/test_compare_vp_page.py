@@ -35,7 +35,7 @@ LABELS = {"t1": "CANARY-LABEL-ALPHA", "t3": "CANARY-LABEL-GAMMA"}
 OTHER_REPO = "canary-org/secret-service"
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
-KEYS = {"metric", "label", "unit", "ours", "status", "range", "n_teams", "position", "text", "trend"}
+KEYS = {"metric", "label", "unit", "ours", "ours_decimals", "status", "range", "n_teams", "position", "text", "trend"}
 
 
 def metric(mid, area, ours, **kw):
@@ -151,13 +151,13 @@ def sample_model(**over):
     cc = {"flow.cycle_time": ("days", "Cycle time"), "pr.time_to_merge": ("hours", "PR time to merge"),
           "commitment.say_do": ("fraction", "Say-do ratio"),
           "dora.change_failure_rate": ("fraction", "Change failure rate"),
-          "dora.recovery_time": ("hours", "Recovery time"), "velocity.cv": ("ratio", "Velocity variability")}
+          "dora.recovery_time": ("hours", "Recovery time"), "velocity.cv": ("ratio", "Velocity variability (stdev ÷ mean)")}
     for e in crafted_report()["areas"]:
         for r in e["metrics"]:
             unit, label = cc[r["metric"]]
             ok = r["status"] == "ok"
             areas.setdefault(e["area"], []).append({
-                "metric": r["metric"], "label": label, "unit": unit, "ours": vp_page._ours(r["ours"]), "status": r["status"],
+                "metric": r["metric"], "label": label, "unit": unit, "ours": vp_page._ours(r["ours"]), "ours_decimals": 0, "status": r["status"],
                 "range": (r["p25"], r["p75"]) if ok else None, "n_teams": r["n_teams"] if ok else None,
                 "position": POSITION_WORDS.get(r["position"]), "text": r["text"],
                 "trend": {"up": "↑", "down": "↓", "flat": "→"}.get(r["our_trend"])})
@@ -291,3 +291,81 @@ def test_cli_build_vp(world, tmp_path):
     assert j.exit_code == 0, j.output
     assert json.loads(j.output)["areas"] and j.output == json.dumps(json.loads(j.output), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     assert runner.invoke(app, ["compare", "build-vp", *args]).exit_code != 0  # needs --out or --json
+
+
+# ------------------------------------------------------------------ fix round 1
+
+
+def test_vp_poisoned_text_never_appears(cdata, monkeypatch):
+    rep = crafted_report()
+    for a in rep["areas"]:
+        for m in a["metrics"]:
+            m["text"] = "POISON-TEXT t3 CANARY-LABEL-GAMMA"
+    model = model_for(cdata, monkeypatch, rep)
+    assert "POISON" not in json.dumps(model, default=str) and "POISON" not in render_html(model)
+    ms = all_metrics(model)
+    assert ms["dora.change_failure_rate"]["text"] == "fewer than 5 teams to compare"
+    assert ms["dora.recovery_time"]["text"] == "not measured the same way"
+    assert ms["velocity.cv"]["text"] == "no data in the window"
+    assert ms["flow.cycle_time"]["text"] == ""
+
+
+def test_vp_ours_at_a_bound_gets_more_digits(cdata, monkeypatch):
+    rep = crafted_report()
+    cyc = rep["areas"][0]["metrics"][0]  # p75 5.2
+    cyc.update(ours=5.2004, position="worse")  # 3 s.f. would read 5.2, the bound
+    sd = next(m for a in rep["areas"] for m in a["metrics"] if m["metric"] == "commitment.say_do")
+    sd.update(ours=0.8004, position="better")  # whole percent would read 80%, the bound
+    model = model_for(cdata, monkeypatch, rep)
+    ms = all_metrics(model)
+    assert ms["flow.cycle_time"]["ours"] == 5.2004
+    assert ms["commitment.say_do"]["ours_decimals"] == 2
+    out = render_html(model)
+    assert "5.2004 days" in out and "80.04%" in out
+    # not at a bound, or within: unchanged
+    cyc.update(ours=4.23456, position="within")
+    sd.update(ours=0.8333, position="better")
+    out = render_html(model_for(cdata, monkeypatch, rep))
+    assert "4.23 days" in out and "83%" in out
+
+
+def test_vp_blank_focus_lines_are_dropped(cdata, monkeypatch):
+    model = model_for(cdata, monkeypatch, crafted_report(), focus=["  ", "Keep this", ""])
+    assert model["focus"] == ["Keep this"]
+    model = model_for(cdata, monkeypatch, crafted_report(), focus=["", "   "])
+    assert model["focus"] == [] and "What we" not in render_html(model)
+
+
+def test_vp_units_labels_and_readability():
+    m = sample_model()
+    for a in m["areas"]:
+        a["metrics"] = [dict(x) for x in a["metrics"]]
+    extra = [{"metric": "dora.deploy_frequency", "label": "Deploy frequency", "unit": "count", "ours": 3.0,
+              "ours_decimals": 0, "status": "ok", "range": (2.0, 4.0), "n_teams": 6, "position": "Within range",
+              "text": "", "trend": None},
+             {"metric": "team.throughput_per_engineer", "label": "Throughput per engineer",
+              "unit": "items_per_engineer", "ours": 1.5, "ours_decimals": 0, "status": "ok", "range": (1.0, 2.0),
+              "n_teams": 6, "position": "Within range", "text": "", "trend": None}]
+    m["areas"].append({"area": "Extra", "metrics": extra})
+    out = render_html(m)
+    assert "3 deploys/week" in out and "2–4 deploys/week" in out
+    assert "1.5 items/engineer/week" in out and "1–2 items/engineer/week" in out
+    assert "Velocity variability (stdev ÷ mean)" in out
+    assert out.count('<span class="sub">per cycle</span>') == 2  # say-do and velocity
+    assert '<p class="subtitle">Team comparison</p>' in out and "Arrow = our recent trend" in out
+
+
+def test_vp_reason_cells_are_not_display_block():
+    out = render_html(sample_model())
+    assert 'colspan="3" class="why"' in out and 'class="reason"' not in out
+
+
+def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
+    cc = load_compare(CONFIG, cdata)
+    save_compare(cc.model_copy(update={"enabled": False}), writable_compare_path(cdata))
+    disabled = {"status": "disabled", "reason": DISABLED_REASON, "team": "EXA",
+                "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.2}]}
+    monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
+    out = render_html(build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []))
+    assert "colspan" not in out and "Arrow = our recent" not in out
+    assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
