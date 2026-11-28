@@ -22,6 +22,7 @@ from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, import_entries, set_status
 from em.people.finders import find_evidence
+from em.people.packet import packet
 from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, peers_store
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
@@ -209,6 +210,26 @@ def _compare_text(out: dict) -> list[str]:
     if out.get("note"):
         lines.append(out["note"])
     lines.append(out["caveat"])
+    return lines
+
+
+def _packet_text(p: dict) -> list[str]:
+    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']}", "Evidence (accepted):"]
+    for theme, items in p["evidence"].items():
+        lines.append(f"  {theme}: {len(items)}")
+        lines += [f"    {e['date']}  {e['title']}  {e['link']}" for e in items]
+    lines.append("Output per available week:")
+    for q in p["output"]:
+        m, b = q["median_per_available_week"], q["baseline_median"]
+        lines.append(f"  {q['quarter']}: {q['unit']} median {'n/a' if m is None else f'{m:g}'} over {q['weeks']} weeks, "
+                     f"baseline {'n/a' if b is None else f'{b:g}'}")
+    if p["peers"]["status"] == "disabled":
+        lines.append(f"Peers: disabled. {p['peers']['reason']}")
+    else:
+        lines += ["Peers:", *_compare_text(p["peers"])]
+    c = p["context"]
+    lines.append(f"Time off: {c['time_off_days']:g} days. Ramp: {c['ramp']['start']} to {c['ramp']['end']}.")
+    lines += [f"Role change {r['on']}: allocation {r['allocation']}, level {r['level']}" for r in c["role_changes"]]
     return lines
 
 
@@ -416,6 +437,24 @@ def register(person_app: typer.Typer) -> None:
             for w in out["waiting"]:
                 typer.echo(f"  {w['key']}  {w['title']}  {w['state']}, {w['days_in_progress']} working days in progress")
         typer.echo("\n".join(_slipping_text(out["slipping"])))
+
+    @person_app.command("packet")
+    def person_packet(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                      start: Annotated[str, typer.Option("--from", help="First day (YYYY-MM-DD).")],
+                      end: Annotated[str, typer.Option("--to", help="Last day (YYYY-MM-DD).")],
+                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      now: NowOpt = None, json_out: JsonOpt = False) -> None:
+        """Facts for one person's private calibration packet: accepted evidence, output, peers, context."""
+        first, last = _date(start), _date(end)
+        if last < first:
+            _fail("--to is before --from")
+        ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
+        out = packet(ctx, store, cfg, person, first, last, peers_store(data), holidays, time_off,
+                     store.load(TimeOffCoverage), store.load(RoleChange))
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+            return
+        typer.echo("\n".join(_packet_text(out)))
 
     @person_app.command("role-change")
     def person_role_change(person: Annotated[str, typer.Argument(help="Person id from the team config.")],

@@ -19,7 +19,7 @@ computed on demand.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Literal
@@ -102,18 +102,28 @@ def _below_centre_rule(baseline: list[float], window: list[float]) -> str | None
     return None
 
 
-def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: str, holidays: Iterable[date],
-             time_off: Iterable[TimeOff], coverage: Iterable[TimeOffCoverage],
-             changes: list[RoleChange]) -> Slipping:
-    """The slipping signal for one team-config person. Raises KeyError for an unknown person."""
+@dataclass(frozen=True)
+class Series:
+    """One person's weekly output series: the unit, whether estimates are in use, and a week builder."""
+
+    unit: Literal["items", "points"]
+    estimates_ok: bool
+    who: object
+    time_off: list[TimeOff]
+    week: Callable[[Period], _Week]
+
+
+def output_series(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: str, holidays: Iterable[date],
+                  time_off: Iterable[TimeOff], coverage: Iterable[TimeOffCoverage],
+                  changes: list[RoleChange]) -> Series:
+    """The weekly series (done per available week) shared by slipping and the calibration packet.
+
+    Raises KeyError for an unknown person; `who` has no linear id when the person is not configured."""
     team, tz, sc = ctx.team, ctx.team.timezone, cfg.slipping
     holidays, coverage = list(holidays), list(coverage)
     time_off = [r for r in time_off if not r.removed]
     estimates_ok = team.section_status("estimates") != "needs_review" and team.estimates.scale != "none"
     unit, _ = choose_unit(store, team.key, "auto", estimates_ok)
-    status = person_status(ctx, person)
-    if status != "ok":
-        return Slipping(person=person, status=status, firing=False, unit=unit)
     who = _find(ctx, person)
 
     def week(p: Period) -> _Week:
@@ -124,6 +134,22 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
         return _Week(period=p, days=days, done=done, availability=avail,
                      known=week_known(person, days, coverage, time_off), excluded=excluded,
                      value=None if excluded else _amount(done, unit) / avail)
+
+    return Series(unit=unit, estimates_ok=estimates_ok, who=who, time_off=time_off, week=week)
+
+
+def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: str, holidays: Iterable[date],
+             time_off: Iterable[TimeOff], coverage: Iterable[TimeOffCoverage],
+             changes: list[RoleChange]) -> Slipping:
+    """The slipping signal for one team-config person. Raises KeyError for an unknown person."""
+    team, tz, sc = ctx.team, ctx.team.timezone, cfg.slipping
+    holidays = list(holidays)
+    ser = output_series(ctx, store, cfg, person, holidays, time_off, coverage, changes)
+    unit, estimates_ok, time_off, week = ser.unit, ser.estimates_ok, ser.time_off, ser.week
+    status = person_status(ctx, person)
+    if status != "ok":
+        return Slipping(person=person, status=status, firing=False, unit=unit)
+    who = ser.who
 
     closed = [w for w in ctx.weeks if w.end <= ctx.now]
     window = [week(p) for p in closed[-sc.window_weeks:]]
