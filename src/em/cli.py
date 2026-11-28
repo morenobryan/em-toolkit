@@ -27,6 +27,7 @@ from em.health.config import load_after_hours
 from em.metrics.forecast import forecast_how_many, forecast_when
 from em.metrics.person import person_facts
 from em.periods import week_id
+from em.people.cli import register
 from em.plan.capacity_cli import capacity_app
 from em.plan.cli import plan_app
 from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
@@ -58,6 +59,7 @@ nudges_app = typer.Typer(help="Action item nudge selection.", no_args_is_help=Tr
 app.add_typer(nudges_app, name="nudges")
 person_app = typer.Typer(help="Plain per-person facts for 1:1 prep.", no_args_is_help=True)
 app.add_typer(person_app, name="person")
+register(person_app)
 app.add_typer(plan_app, name="plan")
 app.add_typer(capacity_app, name="capacity")
 

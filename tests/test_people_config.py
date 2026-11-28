@@ -1,0 +1,162 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from em.cli import app
+from em.config import save_team
+from em.people.config import PeopleConfig, load_people, writable_people_path
+from em.people.roles import LevelEntry, RoleChange, allocation_on, baseline_start, level_on
+from em.store.jsonl import JsonlStore
+from em.team import ramp_weight
+from fixtures.synth import synth_config
+
+runner = CliRunner()
+D = date
+NOW = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+
+
+def _data(tmp_path):
+    data = tmp_path / "data"
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    return data
+
+
+def _cli(tmp_path, data, *args):
+    cfg = [] if args[0] == "levels" else ["--config", str(tmp_path / "config")]  # levels need no config dir
+    return runner.invoke(app, ["person", *args, *cfg, "--data", str(data)])
+
+
+def _change(person, on, allocation=None, level=None, at=NOW):
+    return RoleChange(id=f"{person}:{on}", person=person, on=on, allocation=allocation, level=level, recorded_at=at)
+
+
+def test_people_defaults_when_absent(tmp_path):
+    cfg = load_people(tmp_path / "config", tmp_path / "data")
+    assert cfg.stuck.size_percentile == 85 and cfg.stuck.quiet_working_days == 3
+    assert cfg.stuck.min_size_samples == 8 and cfg.stuck.waiting_states == []
+    assert cfg.slipping.min_baseline_weeks == 12 and cfg.slipping.window_weeks == 4
+    assert cfg.slipping.drop_fraction == 0.30 and cfg.slipping.min_availability == 0.4
+    assert set(cfg.evidence.sources) == {"linear_project_lead", "milestones", "cross_team_reviews",
+                                         "incidents", "design_docs", "manual"}
+    assert set(cfg.evidence.sources.values()) == {"on"}
+    assert cfg.evidence.incident_label == "incident"
+    assert cfg.peers.enabled is False and cfg.peers.min_peers == 5 and cfg.peers.window_weeks == 26
+
+
+def test_set_merges_and_validates(tmp_path):
+    data = _data(tmp_path)
+    assert _cli(tmp_path, data, "set", "slipping.window_weeks", "6").exit_code == 0
+    assert _cli(tmp_path, data, "set", "stuck.waiting_states", "[Blocked, In review]").exit_code == 0
+    assert _cli(tmp_path, data, "set", "evidence.sources.incidents", "off").exit_code == 0
+    cfg = load_people(tmp_path / "config", data)
+    assert cfg.slipping.window_weeks == 6
+    assert cfg.stuck.waiting_states == ["Blocked", "In review"]
+    assert cfg.evidence.sources["incidents"] == "off" and cfg.evidence.sources["manual"] == "on"
+    before = writable_people_path(data).read_text()
+    for key, value in (("slipping.window_weeks", "0"), ("slipping.nope", "1"), ("bogus", "1"),
+                       ("evidence.sources.unknown", "on")):
+        r = _cli(tmp_path, data, "set", key, value)
+        assert r.exit_code == 1 and "Traceback" not in r.output
+    assert writable_people_path(data).read_text() == before
+    r = _cli(tmp_path, data, "show-config", "--json")
+    assert json.loads(r.output)["slipping"]["window_weeks"] == 6
+
+
+def test_bare_yaml_off_in_file_is_accepted(tmp_path):
+    data = tmp_path / "data"
+    writable_people_path(data).parent.mkdir(parents=True)
+    writable_people_path(data).write_text("evidence:\n  sources:\n    incidents: off\n")
+    assert load_people(tmp_path, data).evidence.sources["incidents"] == "off"
+    writable_people_path(data).write_text("stuck: [unclosed\n")
+    with pytest.raises(ValueError):
+        load_people(tmp_path, data)
+
+
+def test_role_change_allocation_and_level_as_of(tmp_path):
+    team = synth_config()
+    ada = next(p for p in team.people if p.id == "ada")
+    changes = [_change("ada", D(2026, 3, 1), allocation=0.5, level="L4"),
+               _change("ada", D(2026, 8, 1), allocation=0.8),
+               _change("bo", D(2026, 1, 1), allocation=0.2, level="L9")]
+    assert allocation_on(team, "ada", D(2026, 2, 28), changes) == ada.allocation
+    assert allocation_on(team, "ada", D(2026, 3, 1), changes) == 0.5
+    assert allocation_on(team, "ada", D(2026, 9, 1), changes) == 0.8
+    assert level_on(team, "ada", D(2026, 2, 28), changes) == ada.level
+    assert level_on(team, "ada", D(2026, 9, 1), changes) == "L4"  # the later change set no level
+    assert level_on(team, "nobody", D(2026, 9, 1), changes) is None
+
+    data = _data(tmp_path)
+    r = _cli(tmp_path, data, "role-change", "ada", "--on", "2026-03-01", "--allocation", "0.5", "--level", "L4",
+             "--note", "moved to platform")
+    assert r.exit_code == 0, r.output
+    stored = JsonlStore(data).load(RoleChange)
+    assert [(c.person, c.on, c.allocation, c.level, c.note) for c in stored] == [
+        ("ada", D(2026, 3, 1), 0.5, "L4", "moved to platform")]
+    assert _cli(tmp_path, data, "role-change", "nobody", "--on", "2026-03-01", "--level", "L4").exit_code == 1
+    assert _cli(tmp_path, data, "role-change", "ada", "--on", "2026-03-01").exit_code == 1
+    assert _cli(tmp_path, data, "role-change", "ada", "--on", "2026-03-01", "--allocation", "1.5").exit_code == 1
+
+
+def test_baseline_start_after_ramp_and_role_change():
+    team = synth_config()
+    ada = next(p for p in team.people if p.id == "ada")
+    end = ada.team_start + timedelta(days=team.ramp.days)
+    assert ramp_weight(ada, end - timedelta(days=1), team.ramp) < 1.0
+    assert ramp_weight(ada, end, team.ramp) == 1.0
+    assert baseline_start(ada, team, []) == end
+    assert baseline_start(ada, team, [_change("ada", end - timedelta(days=10), level="L4")]) == end
+    later = end + timedelta(days=40)
+    others = [_change("ada", later, allocation=0.5), _change("bo", end + timedelta(days=99), level="L4")]
+    assert baseline_start(ada, team, others) == later
+    moved = ada.model_copy(update={"internal_transfer": True})
+    assert baseline_start(moved, team, []) == ada.team_start + timedelta(days=team.ramp.transfer_days)
+
+
+def test_peers_enable_requires_date_and_note(tmp_path):
+    data = _data(tmp_path)
+    for args in ((), ("--approved-on", "2026-11-01"), ("--note", "ok by VP")):
+        r = _cli(tmp_path, data, "peers", "enable", *args)
+        assert r.exit_code == 1 and "required" in r.output
+    assert not writable_people_path(data).exists()
+    r = _cli(tmp_path, data, "peers", "enable", "--approved-on", "2026-11-01", "--note", "VP ok")
+    assert r.exit_code == 0, r.output
+    peers = load_people(tmp_path / "config", data).peers
+    assert peers.enabled and peers.approved_on == D(2026, 11, 1) and peers.approval_note == "VP ok"
+    assert _cli(tmp_path, data, "peers", "disable").exit_code == 0
+    peers = load_people(tmp_path / "config", data).peers
+    assert peers.enabled is False and peers.approved_on == D(2026, 11, 1)
+
+
+def test_levels_import(tmp_path):
+    data = _data(tmp_path)
+    f = tmp_path / "levels.yaml"
+    f.write_text(yaml.safe_dump([{"identity": "github:ada-synth", "level": "L3", "since": "2025-01-06"},
+                                 {"identity": "linear:u-bo", "level": "L4"}]))
+    r = _cli(tmp_path, data, "levels", "import", "--file", str(f))
+    assert r.exit_code == 0, r.output
+    assert _cli(tmp_path, data, "levels", "set", "linear:u-bo", "L5", "--since", "2026-06-01").exit_code == 0
+    got = {e.identity: (e.level, e.since) for e in JsonlStore(data).load(LevelEntry)}
+    assert got == {"github:ada-synth": ("L3", D(2025, 1, 6)), "linear:u-bo": ("L5", D(2026, 6, 1))}
+    assert all(e.id == e.identity for e in JsonlStore(data).load(LevelEntry))
+    f.write_text(yaml.safe_dump([{"identity": "ada", "level": "L3"}]))
+    r = _cli(tmp_path, data, "levels", "import", "--file", str(f))
+    assert r.exit_code == 1 and "Traceback" not in r.output
+    assert _cli(tmp_path, data, "levels", "import", "--file", str(tmp_path / "missing.yaml")).exit_code == 1
+
+
+def test_writes_only_to_data_repo(tmp_path):
+    data = _data(tmp_path)
+    config = tmp_path / "config"
+    config.mkdir()
+    _cli(tmp_path, data, "set", "stuck.quiet_working_days", "5")
+    _cli(tmp_path, data, "role-change", "ada", "--on", "2026-03-01", "--level", "L4")
+    _cli(tmp_path, data, "levels", "set", "github:ada-synth", "L4")
+    assert list(config.iterdir()) == []
+    assert writable_people_path(data) == data / "config" / "people.yaml"
+    assert writable_people_path(data).exists()
+    written = PeopleConfig.model_validate(yaml.safe_load(writable_people_path(data).read_text()))
+    assert written.stuck.quiet_working_days == 5
