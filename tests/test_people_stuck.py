@@ -145,9 +145,24 @@ def test_no_signal_in_ramp_or_waiting_state():
                         _long("a1", state="waiting")]}
     ctx, _ = people_ctx({"history": [SIZE3], **specs}, NOW)
     assert person_status(ctx, "ed") == "ramping"
-    assert [s.issue_id for s in _run(specs)] == ["a1"]  # In Review is flagged unless configured as waiting
+    assert _run(specs) == []  # ed is ramping; In Review is a waiting state by workflow category
     cfg = PeopleConfig(stuck=StuckConfig(waiting_states=["in review"]))
     assert _run(specs, cfg=cfg) == []
+
+
+def test_in_review_waiting_by_default_config():
+    # Ruling P12: the team workflow maps In Review to the `waiting` category, so with the default
+    # people config it shows under waiting, never under stuck.
+    specs = {"history": [SIZE3], "issues": [_long("w1", state="waiting", comments=[{"at": at(20), "by": "ada"}])]}
+    ctx, store = people_ctx(specs, NOW)
+    args = (ctx, store, PeopleConfig(), [], active_time_off(store))
+    assert stuck_issues(*args) == []
+    assert [(w.key, w.state) for w in waiting_issues(*args)] == [("EXA-w1", "In Review")]
+    # A state named in waiting_states is waiting too, whatever its category.
+    cfg = PeopleConfig(stuck=StuckConfig(waiting_states=["In Progress"]))
+    ctx, store = people_ctx({"history": [SIZE3], "issues": [_long("a1")]}, NOW)
+    assert stuck_issues(ctx, store, cfg, [], []) == []
+    assert [w.key for w in waiting_issues(ctx, store, cfg, [], [])] == ["EXA-a1"]
 
 
 def test_waiting_issues_shown_as_context_only():
@@ -162,7 +177,7 @@ def test_waiting_issues_shown_as_context_only():
         ("EXA-a1", "ada", "In Review", 6), ("EXA-b1", "bo", "In Review", 6)]  # ed is ramping
     assert [w.key for w in waiting_issues(*args, person="ada")] == ["EXA-a1"]
     assert [s.key for s in stuck_issues(*args)] == ["EXA-a2"]
-    assert waiting_issues(ctx, store, PeopleConfig(), [], []) == []  # nothing configured as waiting
+    assert [w.key for w in waiting_issues(ctx, store, PeopleConfig(), [], [])] == ["EXA-a1", "EXA-b1"]
 
 
 def test_old_events_without_actor_movement_unknown():

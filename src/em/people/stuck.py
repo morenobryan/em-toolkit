@@ -258,7 +258,9 @@ def _candidates(ctx: ComputeContext, cfg: PeopleConfig, person: str | None):
         owner = by_linear.get(issue.assignee_id)
         if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
             continue
-        is_waiting = bool({team.workflow.names.get(issue.state_id, "").lower(), issue.state_id.lower()} & waiting)
+        # Ruling P12: waiting when the workflow maps the state to `waiting`, or it is named in waiting_states.
+        is_waiting = (team.workflow.states.get(issue.state_id) == "waiting"
+                      or bool({team.workflow.names.get(issue.state_id, "").lower(), issue.state_id.lower()} & waiting))
         yield issue, timeline, owner, is_waiting
 
 
@@ -268,7 +270,8 @@ def _working_days(lo: date, hi: date, holidays: set[date]) -> int:
 
 def waiting_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holidays: Iterable[date],
                    time_off: Iterable[TimeOff], person: str | None = None) -> list[WaitingIssue]:
-    """Open issues of eligible people in a configured waiting state, by issue key (Ruling P5).
+    """Open issues of eligible people in a waiting state (workflow category `waiting` or named in
+    `waiting_states`), by issue key (Rulings P5, P12).
     `store` and `time_off` are accepted for symmetry with `stuck_issues`."""
     holidays = set(holidays)
     tz = ctx.team.timezone
@@ -284,7 +287,7 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
                  time_off: Iterable[TimeOff], person: str | None = None) -> list[StuckIssue]:
     """Long-running open issues of the team's signal-eligible people (or one person), by issue key.
 
-    Issues in a configured waiting state get no signal."""
+    Issues in a waiting state (workflow category or `waiting_states`) get no signal."""
     team, tz = ctx.team, ctx.team.timezone
     holidays = set(holidays)
     time_off = [r for r in time_off if not r.removed]

@@ -8,7 +8,7 @@ Private facts for Bryan's 1:1 prep and calibration. They are questions to ask, n
 
 **Long and quiet.** Long, plus no movement by the assignee for at least 3 working days. "Quiet" counts only the person's own activity. Cycle rollovers, bots and other people's edits do not count. Review requests are not counted either, because the data has no requester, so the signal cannot tell that someone is waiting on a review request. Where the data cannot say who moved an issue last, the answer is "last attributable movement unknown", never "quiet".
 
-**Waiting.** Work in a state you configured as waiting (for example "In Review" or "Blocked"). It is shown as context ("In review for 6 days") and never as stuck. It carries no question.
+**Waiting.** Work in a state the team workflow maps to the `waiting` category (for example "In Review"), or in a state you named in `stuck.waiting_states` (for example "Blocked"). It is shown as context ("In review for 6 working days") and never as stuck. It carries no question.
 
 **Slipping output.** A sustained drop against the person's own normal. It needs at least 12 closed weeks of baseline after ramp-up or after a role change. It fires only when the median of the last 4 weeks is at least 30% below the baseline median, and either an XmR rule from Project 1 fires or at least 3 of the 4 weeks are below the baseline's lower quartile, and at least 3 of the 4 weeks have known availability. Weeks with availability under 0.4 (time off, part-time, holidays) are left out. It uses one series: items, or points when estimates are configured and planning picks points. It says output is lower than usual, not why. Time off you have not entered, a project switch, mentoring, incidents and reviews are all invisible to it.
 
