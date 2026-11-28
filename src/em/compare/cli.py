@@ -263,3 +263,74 @@ def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: 
         for source, r in sources.items():
             detail = ", ".join(f"{n} {k}" for k, n in r["records"].items()) if r["ok"] else r["error"]
             typer.echo(f"  {key} {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
+
+
+def _our_team(config: Path, data: Path, team: str | None):
+    from em.cli import _one_team, _team_files
+    teams = _team_files(config, data, team)
+    _one_team(teams)
+    return teams[0][1]
+
+
+TeamOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (needed when several are configured).")]
+
+
+@compare_app.command("snapshot")
+def snapshot(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+             now: NowOpt = None, json_out: JsonOpt = False) -> None:
+    """Store today's comparison (rounded company values only). A rerun on the same day replaces it."""
+    from em.compare.report import write_snapshot
+    from em.pipeline import load_holidays
+    from em.store.jsonl import JsonlStore
+
+    _load(config, data)
+    try:
+        out = write_snapshot(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
+                             load_holidays(config, data))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True))
+    elif out["status"] == "disabled":
+        typer.echo(out["reason"])
+    else:
+        typer.echo(f"compare snapshot: {out['day']} ({out['metrics']} metrics)")
+
+
+def _fmt(x) -> str:
+    return "-" if x is None else f"{x:g}"
+
+
+@compare_app.command("report")
+def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+           now: NowOpt = None, json_out: JsonOpt = False) -> None:
+    """Where we stand against the company range, and what to learn from it. No team is named."""
+    from em.compare.report import build_report
+    from em.pipeline import load_holidays
+    from em.store.jsonl import JsonlStore
+
+    _load(config, data)
+    try:
+        rep = build_report(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
+                           load_holidays(config, data))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(rep, sort_keys=True))
+        return
+    if rep["status"] == "disabled":
+        typer.echo(rep["reason"])
+        for o in rep["ours"]:
+            typer.echo(f"  {o['metric']}: {_fmt(o['ours'])}")
+        return
+    typer.echo(f"comparison for {rep['team']} (last {rep['window_weeks']} weeks)")
+    for a in rep["areas"]:
+        typer.echo(a["area"])
+        for m in a["metrics"]:
+            rng = (f"company {_fmt(m['p25'])}-{_fmt(m['p75'])} (median {_fmt(m['median'])}, "
+                   f"{m['n_teams']} teams), {m['position']}" if m["position"] else m["text"])
+            typer.echo(f"  {m['metric']}: ours {_fmt(m['ours'])}; {rng}")
+    for g in rep["gaps"]:
+        typer.echo(f"gap: {g['metric']}: {g['why']} {g['practice']}")
+    for d in rep["diverging"]:
+        typer.echo(f"diverging: {d['metric']}: ours {d['our_trend']}, company {d['company_trend']}")

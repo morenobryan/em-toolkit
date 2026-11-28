@@ -965,8 +965,13 @@ def dashboard_build(
         health = load_health(Path(config) / "health.yaml", catalogue)
     except (OSError, ValueError) as exc:
         _fail(str(exc))
-    model = build_model(JsonlStore(data), teams[0][1], health, catalogue, _now(now),
-                        load_holidays(config, data))
+    from em.compare.report import learning_report
+    store, holidays = JsonlStore(data), load_holidays(config, data)
+    try:  # None unless cross-team comparison is enabled and approved
+        learning = learning_report(store, data, config, teams[0][1], _now(now), holidays)
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    model = build_model(store, teams[0][1], health, catalogue, _now(now), holidays, learning=learning)
     if json_out:
         typer.echo(render_json(model), nl=False)
         return

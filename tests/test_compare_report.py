@@ -1,0 +1,342 @@
+"""Comparison report, snapshot and learning view: privacy, gaps, divergence."""
+
+import json
+import re
+import shutil
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from conftest import NOW
+from em.cli import app
+from em.compare import report as report_mod
+from em.compare import values as values_mod
+from em.compare.config import load_compare, save_compare, writable_compare_path
+from em.compare.practices import PRACTICES
+from em.compare.ranges import GAP_CAP, MetricComparison, gap_size, round2
+from em.compare.report import CompareSnapshot, build_report, diverging, gaps, write_snapshot
+from em.compare.sync import DISABLED_REASON
+from em.compare.values import COMPARED
+from em.config import save_team
+from em.store.jsonl import JsonlStore
+from fixtures.comparefix import compare_world
+from fixtures.synth import REPO, synth_config
+from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG = ROOT / "config"
+runner = CliRunner()
+LABELS = {"t1": "CANARY-LABEL-ALPHA", "t3": "CANARY-LABEL-GAMMA"}
+OTHER_REPO = "canary-org/secret-service"
+
+
+def mc(metric, ours, p25, p75, direction="lower_better", position="worse", **kw):
+    return MetricComparison(metric=metric, area="Delivery", direction=direction, ours=ours, status="ok",
+                            p25=p25, median=(p25 + p75) / 2, p75=p75, n_teams=6, position=position, **kw)
+
+
+# ------------------------------------------------------------------ pure: gaps and diverging
+
+
+def test_practices_cover_every_compared_metric():
+    assert set(PRACTICES) == set(COMPARED)
+    for why, practice in PRACTICES.values():
+        assert why and practice and why != practice
+
+
+def test_gaps_top_five_by_size_with_templates():
+    comps = [mc(f"m{i}", ours=10 + i, p25=1, p75=3) for i in range(7)]  # sizes grow with i
+    comps = [c.__class__(**{**c.__dict__, "metric": m}) for c, m in zip(
+        comps, ["flow.cycle_time", "pr.time_to_merge", "pr.time_to_first_review", "dora.recovery_time",
+                "dora.change_failure_rate", "velocity.cv", "dora.deploy_frequency"])]
+    comps[6].direction = "higher_better"
+    comps[6].ours = -5.0  # worse for a higher-is-better metric
+    comps.append(mc("commitment.say_do", 0.5, 0.6, 0.9, "higher_better", position="within"))
+    comps.append(mc("estimation.signal_strength", 99, 1, 3, position="better"))
+    out = gaps(comps)
+    assert len(out) == 5
+    sizes = [gap_size(next(c for c in comps if c.metric == g["metric"])) for g in out]
+    assert sizes == sorted(sizes, reverse=True)
+    top = out[0]
+    assert set(top) == {"metric", "ours", "range", "top_quarter", "why", "practice"}
+    assert (top["why"], top["practice"]) == PRACTICES[top["metric"]]
+    assert top["range"] == {"p25": 1, "median": 2.0, "p75": 3}
+    by_metric = {g["metric"]: g for g in gaps(comps[:6] + [comps[6]])}
+    assert all(g["top_quarter"] == 1 for m, g in by_metric.items() if m != "dora.deploy_frequency")  # lower: P25
+    assert by_metric.get("dora.deploy_frequency", {"top_quarter": 3})["top_quarter"] == 3  # higher: P75
+    assert all(g["metric"] not in ("commitment.say_do", "estimation.signal_strength") for g in out)
+
+
+def test_gaps_higher_better_uses_p75_and_rounded():
+    c = mc("commitment.say_do", 0.31, 0.5, 0.8, "higher_better")
+    [g] = gaps([c])
+    assert g["top_quarter"] == 0.8 and g["ours"] == 0.31
+
+
+def test_gaps_degenerate_range_is_capped():
+    degenerate = mc("pr.time_to_merge", 5.0, 0.0, 0.0)  # zero-width range: capped at GAP_CAP
+    normal = mc("flow.cycle_time", 9.0, 1.0, 2.0)
+    assert gap_size(degenerate) == GAP_CAP
+    assert gap_size(normal) == 7.0
+    assert [g["metric"] for g in gaps([normal, degenerate])] == ["pr.time_to_merge", "flow.cycle_time"]
+
+
+def test_diverging_trends():
+    worse_flat = mc("flow.cycle_time", 5, 1, 3, our_trend="up", company_trend="flat")      # lower-better, ours up
+    worse_better = mc("pr.time_to_merge", 5, 1, 3, our_trend="up", company_trend="down")
+    both_worse = mc("pr.time_to_first_review", 5, 1, 3, our_trend="up", company_trend="up")
+    ours_fine = mc("dora.recovery_time", 5, 1, 3, our_trend="down", company_trend="flat")
+    higher = mc("commitment.say_do", 5, 1, 3, "higher_better", our_trend="down", company_trend="up")
+    no_company = mc("velocity.cv", 5, 1, 3, our_trend="up", company_trend=None)
+    out = diverging([worse_flat, worse_better, both_worse, ours_fine, higher, no_company])
+    assert [d["metric"] for d in out] == ["flow.cycle_time", "pr.time_to_merge", "commitment.say_do"]
+    assert out[0] == {"metric": "flow.cycle_time", "area": "Delivery", "our_trend": "up",
+                      "company_trend": "flat"}
+
+
+# ------------------------------------------------------------------ the world
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    root = tmp_path_factory.mktemp("report")
+    ours, cfg, teams = compare_world(6, NOW, {"t2": {"shared": True}, "t3": {"weeks": 8}, "t4": {"weeks": 9}, "t5": {"weeks": 7}}, root=root)
+    data = root / "data"
+    cc = load_compare(CONFIG, data)
+    for t in cc.teams:
+        t.label = LABELS.get(t.key)
+        t.repos = [OTHER_REPO if r == REPO else r for r in t.repos] if t.key == "t4" else t.repos
+    save_compare(cc, writable_compare_path(data))
+    shutil.copytree(root / "ours", data, dirs_exist_ok=True)  # the CLI reads our store from <data>
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+
+    calls = {"headcount": [], "values": [], "compute": 0, "team_values_out": [], "weekly_median": []}
+    real_hc, real_tv, real_ct, real_cwm = (report_mod.comparison_headcount, report_mod.team_values,
+                                           values_mod.compute_team, report_mod.company_weekly_median)
+
+    def spy_hc(*a, **kw):
+        calls["headcount"].append(kw)
+        return real_hc(*a, **kw)
+
+    def spy_tv(*a, **kw):
+        out = real_tv(*a, **kw)
+        calls["values"].append(kw)
+        calls["team_values_out"].append(out)
+        return out
+
+    def spy_ct(ctx):
+        calls["compute"] += 1
+        return real_ct(ctx)
+
+    def spy_cwm(*a, **kw):
+        out = real_cwm(*a, **kw)
+        calls["weekly_median"].append(out)
+        return out
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(report_mod, "comparison_headcount", spy_hc)
+    mp.setattr(report_mod, "team_values", spy_tv)
+    mp.setattr(report_mod, "company_weekly_median", spy_cwm)
+    mp.setattr(values_mod, "compute_team", spy_ct)
+    rep = build_report(ours, data, CONFIG, cfg, NOW, [])
+    mp.undo()
+    return {"root": root, "ours": ours, "cfg": cfg, "data": data, "report": rep, "calls": calls}
+
+
+def test_report_shape_and_sorted_keys(world):
+    rep = world["report"]
+    assert rep["status"] == "ok" and rep["team"] == world["cfg"].key
+    assert rep["window_weeks"] == 12 and rep["data_as_of"] is None or isinstance(rep["data_as_of"], str)
+    assert {a["area"] for a in rep["areas"]} == {"Delivery", "Reliability", "Planning", "Estimation",
+                                                 "Developer experience"}
+    metrics = [m["metric"] for a in rep["areas"] for m in a["metrics"]]
+    assert sorted(metrics) == sorted(COMPARED)
+    assert isinstance(rep["gaps"], list) and isinstance(rep["diverging"], list)
+    assert json.dumps(rep, sort_keys=True) == json.dumps(_sorted(rep), sort_keys=False)
+
+
+def _sorted(o):
+    if isinstance(o, dict):
+        return {k: _sorted(o[k]) for k in sorted(o)}
+    if isinstance(o, list):
+        return [_sorted(x) for x in o]
+    return o
+
+
+def test_compute_team_once_per_team(world):
+    assert world["calls"]["compute"] == 7  # six comparison teams plus ours
+
+
+def test_headcount_and_values_get_the_same_arguments(world):
+    hc, tv = world["calls"]["headcount"], world["calls"]["values"]
+    assert len(hc) == len(tv) == 6
+    for h, v in zip(hc, tv):
+        for name in ("team_cfg", "confirmed", "has_linear", "shared_repos"):
+            assert name in h, name
+        assert h["team_cfg"] is v["team_cfg"] or h["team_cfg"] == v["team_cfg"]
+        assert (h["confirmed"], h["has_linear"], h["shared_repos"]) == \
+               (v["confirmed"], v["has_linear"], v["shared_repos"])
+    assert sorted((tuple(sorted(h["shared_repos"])), h["has_linear"]) for h in hc).count(((REPO,), True)) == 1
+
+
+def test_report_has_no_team_keys_labels_or_values(world):
+    text = json.dumps(world["report"], sort_keys=True)
+    _assert_clean(text, world)
+
+
+def _assert_clean(text, world):
+    assert not re.search(r"\bt[0-9]+\b", text)
+    for canary in (*LABELS.values(), OTHER_REPO, REPO, "example-org", "EXA-"):
+        assert canary not in text, canary
+    others = [v for out in world["calls"]["team_values_out"] for v in out]
+    ours = {m["ours"] for a in world["report"]["areas"] for m in a["metrics"]}
+    unrounded = [v.value for v in others if v.value is not None and round2(v.value) != v.value
+                 and v.value not in ours]
+    assert unrounded, "fixture must plant at least one unrounded other-team value"
+    for x in unrounded:
+        assert not _appears(repr(x), text) and not _appears(f"{x:.6g}", text), x
+    for series in world["calls"]["weekly_median"]:
+        for x in series:
+            if x is not None and round2(x) != x and x not in ours:
+                assert not _appears(repr(x), text), x
+    for v in others:
+        for x in v.weekly:
+            if x is not None and round2(x) != x and x not in ours:
+                assert not _appears(repr(x), text), x
+
+
+def _appears(num: str, text: str) -> bool:
+    return re.search(r"(?<![\d.])" + re.escape(num) + r"(?!\d)", text) is not None
+
+
+def test_report_shows_only_rounded_company_values(world):
+    for a in world["report"]["areas"]:
+        for m in a["metrics"]:
+            for k in ("p25", "median", "p75"):
+                if m[k] is not None:
+                    assert round2(m[k]) == m[k]
+            assert "weekly" not in m and "values" not in m
+
+
+# ------------------------------------------------------------------ disabled
+
+
+def test_report_disabled_shows_ours_only(world, monkeypatch, tmp_path):
+    data = tmp_path / "data"
+    shutil.copytree(world["data"], data)
+    cc = load_compare(CONFIG, data)
+    save_compare(cc.model_copy(update={"enabled": False}), writable_compare_path(data))
+    boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("compare data was read"))  # noqa: E731
+    monkeypatch.setattr(report_mod, "compare_store", boom)
+    monkeypatch.setattr(report_mod, "team_config_path", boom)
+    rep = build_report(world["ours"], data, CONFIG, world["cfg"], NOW, [])
+    assert set(rep) == {"status", "reason", "team", "ours"}
+    assert rep["status"] == "disabled" and rep["reason"] == DISABLED_REASON
+    assert [o["metric"] for o in rep["ours"]] == list(COMPARED)
+    text = json.dumps(rep)
+    assert "p25" not in text and "n_teams" not in text
+    assert write_snapshot(world["ours"], data, CONFIG, world["cfg"], NOW, [])["status"] == "disabled"
+    assert not world["ours"].load(CompareSnapshot)  # disabled wrote nothing (runs before the snapshot test)
+
+
+def test_report_missing_config_is_disabled(world, tmp_path):
+    rep = build_report(world["ours"], tmp_path / "nodata", CONFIG, world["cfg"], NOW, [])
+    assert rep["status"] == "disabled" and not (tmp_path / "nodata").exists()
+
+
+# ------------------------------------------------------------------ snapshot
+
+
+def test_snapshot_idempotent_same_day(world):
+    store = world["ours"]
+    args = (store, world["data"], CONFIG, world["cfg"])
+    first = write_snapshot(*args, NOW, [])
+    assert first["status"] == "ok"
+    write_snapshot(*args, NOW + timedelta(hours=3), [])
+    [snap] = store.load(CompareSnapshot)
+    assert snap.id == f"{world['cfg'].key}:{snap.day}" and snap.day == date(2026, 11, 24)
+    assert snap.window_weeks == 12 and len(snap.comparisons) == len(COMPARED)
+    assert snap.comparisons == [m for a in world["report"]["areas"] for m in a["metrics"]]
+    write_snapshot(*args, NOW + timedelta(days=1), [])
+    assert len(store.load(CompareSnapshot)) == 2
+    text = "".join(p.read_text() for p in (store.root / "raw" / "em" / "compare_snapshots").glob("*.jsonl"))
+    _assert_clean(text, world)
+
+
+# ------------------------------------------------------------------ CLI
+
+
+def _cli(world, *args):
+    return runner.invoke(app, ["compare", *args, "--config", str(CONFIG), "--data", str(world["data"]),
+                               "--now", "2026-11-24T12:00:00Z"])
+
+
+def test_cli_report_json_and_snapshot(world):
+    r = _cli(world, "report", "--json")
+    assert r.exit_code == 0, r.output
+    assert r.output == json.dumps(json.loads(r.output), sort_keys=True) + "\n"
+    assert json.loads(r.output)["status"] == "ok"
+    _assert_clean(r.output, world)
+    h = _cli(world, "report")
+    assert h.exit_code == 0, h.output
+    _assert_clean(h.output, world)
+    s = _cli(world, "snapshot")
+    assert s.exit_code == 0, s.output
+    _assert_clean(s.output, world)
+    assert _cli(world, "snapshot").exit_code == 0
+    assert len(JsonlStore(world["data"]).load(CompareSnapshot)) == 1
+
+
+def test_cli_disabled(world, tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    r = runner.invoke(app, ["compare", "report", "--json", "--config", str(CONFIG), "--data", str(data),
+                            "--now", "2026-11-24T12:00:00Z"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["status"] == "disabled" and out["reason"] == DISABLED_REASON and "ours" in out
+    assert not (data / "compare").exists()
+
+
+# ------------------------------------------------------------------ dashboard
+
+
+def test_dashboard_html_has_no_canaries(world, tmp_path):
+    from em.health.page import build_model, render_html, render_json
+    from test_health_page import FIXED_NOW, cat, cfg, synth_dashboard_store, team
+    model = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
+                        learning=world["report"])
+    html = render_html(model)
+    assert "Learning" in html
+    for canary in (*LABELS.values(), OTHER_REPO):
+        assert canary not in html and canary not in render_json(model)
+    assert not re.search(r"\bt[0-9]+\b", re.sub(r"<style>.*?</style>", "", html, flags=re.S))
+
+
+def test_cli_dashboard_build_learning_only_when_enabled(world, tmp_path):
+    out = tmp_path / "h.html"
+    args = ["dashboard", "build", "--out", str(out), "--config", str(CONFIG), "--data", str(world["data"]),
+            "--now", "2026-11-24T12:00:00Z"]
+    assert runner.invoke(app, args).exit_code == 0
+    html = out.read_text(encoding="utf-8")
+    assert "Learning from other teams" in html
+    for canary in (*LABELS.values(), OTHER_REPO):
+        assert canary not in html
+    # off: identical to a data dir with no compare config at all
+    off, bare = tmp_path / "off", tmp_path / "bare"
+    for d in (off, bare):
+        shutil.copytree(world["data"], d)
+    shutil.rmtree(bare / "compare")
+    (bare / "config" / "compare.yaml").unlink()
+    save_compare(load_compare(CONFIG, off).model_copy(update={"enabled": False}), writable_compare_path(off))
+    outs = []
+    for d in (off, bare):
+        o = tmp_path / f"{d.name}.html"
+        a = [*args]
+        a[a.index(str(out))], a[a.index(str(world["data"]))] = str(o), str(d)
+        assert runner.invoke(app, a).exit_code == 0
+        outs.append(o.read_bytes())
+    assert outs[0] == outs[1] and b"Learning from other teams" not in outs[0]
