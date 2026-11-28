@@ -970,7 +970,9 @@ def dashboard_build(
     try:  # None unless cross-team comparison is enabled and approved
         learning = learning_report(store, data, config, teams[0][1], _now(now), holidays)
     except Exception as exc:  # noqa: BLE001  any compare failure must not break the dashboard (C13, C-1)
-        typer.echo(f"warning: learning view skipped: {exc}".splitlines()[0], err=True)
+        # Fixed text only: a config error message can quote a private label (it reaches unattended runs).
+        typer.echo(f"warning: learning view skipped ({type(exc).__name__}); run `em compare status` to check",
+                   err=True)
         learning = None
     model = build_model(store, teams[0][1], health, catalogue, _now(now), holidays, learning=learning)
     if json_out:

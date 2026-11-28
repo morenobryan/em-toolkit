@@ -372,6 +372,12 @@ def test_cli_dashboard_build_survives_broken_compare_config(world, tmp_path):
     (broken / "config" / "compare.yaml").write_text("enabled: true\n", encoding="utf-8")
     r = runner.invoke(app, [*base, "--out", str(tmp_path / "x.html"), "--data", str(broken)])
     assert r.exit_code == 0 and (tmp_path / "x.html").read_bytes() == outs[0]
+    # the warning is fixed text: a validation error quoting a private label never reaches stderr
+    (broken / "config" / "compare.yaml").write_text(
+        "teams:\n- key: t1\n  label: Zqx Secret Payroll Team\n  bogus_field: 1\n", encoding="utf-8")
+    r = runner.invoke(app, [*base, "--out", str(tmp_path / "y.html"), "--data", str(broken)])
+    assert r.exit_code == 0 and "learning view skipped" in r.output
+    assert "Zqx" not in r.output and "bogus_field" not in r.output
 
 
 # ------------------------------------------------------------------ one bad team, headcount, freshness
