@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
+from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
 from em.config import RepoConfig, TeamConfig, load_team
 from em.metrics.attribution import is_bot
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, Record, State, TeamSettings
@@ -157,6 +157,6 @@ def compare_sync(config_dir: Path, data_dir: Path, now: datetime, linear: Linear
     """Sync each comparison team into its own store. Per-team results by neutral key.
     Raises CompareDisabled when comparison is off, before anything is read or written."""
     cfg = load_compare(config_dir, data_dir)
-    if not (cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip()):
+    if not is_approved(cfg):
         raise CompareDisabled(DISABLED_REASON)
     return {t.key: _sync_team(t, cfg, Path(data_dir), now, linear, github) for t in cfg.teams}

@@ -14,7 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
+from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
 from em.compare.practices import PRACTICES
 from em.compare.ranges import (AREAS, MetricComparison, Trend, company_weekly_median, compare_metric,
                                direction_of, gap_size)
@@ -45,10 +45,6 @@ class CompareSnapshot(Record):
     day: date
     comparisons: list[dict]
     window_weeks: int
-
-
-def _is_enabled(cfg: CompareConfig) -> bool:
-    return bool(cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip())
 
 
 def _sorted(o):
@@ -155,7 +151,7 @@ def build_report(store: JsonlStore, data_dir: Path, config_dir: Path, team: Team
     """The comparison report for `team`. Disabled (off, unapproved or no config) returns our values
     only and reads nothing under <data>/compare."""
     cfg = load_compare(config_dir, data_dir)
-    if not _is_enabled(cfg):
+    if not is_approved(cfg):
         return _disabled(store, config_dir, team, now, holidays, cfg)
     comps, as_of = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
     areas: dict[str, list[dict]] = {}
@@ -172,7 +168,7 @@ def write_snapshot(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
                    holidays: list[date]) -> dict:
     """Store today's comparison in `store` (a same-day rerun replaces it). Disabled writes nothing."""
     cfg = load_compare(config_dir, data_dir)
-    if not _is_enabled(cfg):
+    if not is_approved(cfg):
         return {"status": "disabled", "reason": DISABLED_REASON}
     comps, _ = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
     from zoneinfo import ZoneInfo
@@ -187,6 +183,6 @@ def learning_report(store: JsonlStore, data_dir: Path, config_dir: Path, team: T
                     holidays: list[date]) -> dict | None:
     """Report data for the dashboard's learning view; None (nothing computed, nothing read from
     <data>/compare) unless comparison is enabled."""
-    if not _is_enabled(load_compare(config_dir, data_dir)):
+    if not is_approved(load_compare(config_dir, data_dir)):
         return None
     return build_report(store, data_dir, config_dir, team, now, holidays)

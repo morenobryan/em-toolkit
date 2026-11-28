@@ -3,7 +3,7 @@
 import json
 import re
 import shutil
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -52,7 +52,7 @@ def test_gaps_top_five_by_size_with_templates():
         comps, ["flow.cycle_time", "pr.time_to_merge", "pr.time_to_first_review", "dora.recovery_time",
                 "dora.change_failure_rate", "velocity.cv", "dora.deploy_frequency"])]
     comps[6].direction = "higher_better"
-    comps[6].ours = -5.0  # worse for a higher-is-better metric
+    comps[6].ours = -50.0  # far below P25 on a higher-is-better metric: capped, so it lands in the top 5
     comps.append(mc("commitment.say_do", 0.5, 0.6, 0.9, "higher_better", position="within"))
     comps.append(mc("estimation.signal_strength", 99, 1, 3, position="better"))
     out = gaps(comps)
@@ -63,9 +63,9 @@ def test_gaps_top_five_by_size_with_templates():
     assert set(top) == {"metric", "ours", "range", "top_quarter", "why", "practice"}
     assert (top["why"], top["practice"]) == PRACTICES[top["metric"]]
     assert top["range"] == {"p25": 1, "median": 2.0, "p75": 3}
-    by_metric = {g["metric"]: g for g in gaps(comps[:6] + [comps[6]])}
+    by_metric = {g["metric"]: g for g in out}
+    assert by_metric["dora.deploy_frequency"]["top_quarter"] == 3  # higher is better: P75
     assert all(g["top_quarter"] == 1 for m, g in by_metric.items() if m != "dora.deploy_frequency")  # lower: P25
-    assert by_metric.get("dora.deploy_frequency", {"top_quarter": 3})["top_quarter"] == 3  # higher: P75
     assert all(g["metric"] not in ("commitment.say_do", "estimation.signal_strength") for g in out)
 
 
@@ -148,7 +148,7 @@ def world(tmp_path_factory):
 def test_report_shape_and_sorted_keys(world):
     rep = world["report"]
     assert rep["status"] == "ok" and rep["team"] == world["cfg"].key
-    assert rep["window_weeks"] == 12 and rep["data_as_of"] is None or isinstance(rep["data_as_of"], str)
+    assert rep["window_weeks"] == 12 and (rep["data_as_of"] is None or isinstance(rep["data_as_of"], str))
     assert {a["area"] for a in rep["areas"]} == {"Delivery", "Reliability", "Planning", "Estimation",
                                                  "Developer experience"}
     metrics = [m["metric"] for a in rep["areas"] for m in a["metrics"]]
@@ -265,6 +265,15 @@ def test_snapshot_idempotent_same_day(world):
     _assert_clean(text, world)
 
 
+def test_snapshot_day_is_the_team_local_date(world):
+    store = JsonlStore(world["root"] / "tz")
+    late = datetime(2026, 11, 23, 23, 30, tzinfo=UTC)  # 00:30 on the 24th in Europe/Berlin
+    write_snapshot(store, world["data"], CONFIG, world["cfg"], late, [])
+    [snap] = store.load(CompareSnapshot)
+    assert snap.day == date(2026, 11, 24) and snap.id.endswith(":2026-11-24")
+    assert (store.root / "raw" / "em" / "compare_snapshots" / "2026-11.jsonl").exists()
+
+
 # ------------------------------------------------------------------ CLI
 
 
@@ -340,3 +349,24 @@ def test_cli_dashboard_build_learning_only_when_enabled(world, tmp_path):
         assert runner.invoke(app, a).exit_code == 0
         outs.append(o.read_bytes())
     assert outs[0] == outs[1] and b"Learning from other teams" not in outs[0]
+
+
+def test_cli_dashboard_build_survives_broken_compare_config(world, tmp_path):
+    base = ["dashboard", "build", "--config", str(CONFIG), "--now", "2026-11-24T12:00:00Z"]
+    bare, broken = tmp_path / "bare", tmp_path / "broken"
+    for d in (bare, broken):
+        shutil.copytree(world["data"], d)
+    shutil.rmtree(bare / "compare")
+    (bare / "config" / "compare.yaml").unlink()
+    (broken / "config" / "compare.yaml").write_text("enabled: [unclosed\nteams: {", encoding="utf-8")
+    outs = []
+    for d in (bare, broken):
+        o = tmp_path / f"{d.name}.html"
+        r = runner.invoke(app, [*base, "--out", str(o), "--data", str(d)])
+        assert r.exit_code == 0, r.output
+        outs.append(o.read_bytes())
+    assert outs[0] == outs[1]
+    # invalid values (not just bad YAML) are also survived
+    (broken / "config" / "compare.yaml").write_text("enabled: true\n", encoding="utf-8")
+    r = runner.invoke(app, [*base, "--out", str(tmp_path / "x.html"), "--data", str(broken)])
+    assert r.exit_code == 0 and (tmp_path / "x.html").read_bytes() == outs[0]

@@ -113,3 +113,8 @@ def compare_store(data_dir: Path, key: str) -> JsonlStore:
 
 def team_config_path(data_dir: Path, key: str) -> Path:
     return team_dir(data_dir, key) / "team.yaml"
+
+
+def is_approved(cfg: CompareConfig) -> bool:
+    """The one approval gate: comparison is on and approval is on record."""
+    return bool(cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip())

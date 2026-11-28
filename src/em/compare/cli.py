@@ -16,6 +16,7 @@ from em.compare.config import (
     MAX_FOCUS_LINE,
     CompareConfig,
     CompareTeam,
+    is_approved,
     load_compare,
     save_compare,
     team_config_path,
@@ -117,7 +118,7 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     shared = list(shared_repo or [])
     all_repos = repos + [r for r in shared if r not in repos]
     cfg = _load(config, data)
-    if not (cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip()):
+    if not is_approved(cfg):
         _fail("cross-team comparison is off until approval is recorded (em compare enable)")
     key = _next_key(cfg)
     linear, github = _tokens({"linear", "github"})
