@@ -335,3 +335,28 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
         typer.echo(f"gap: {g['metric']}: {g['why']} {g['practice']}")
     for d in rep["diverging"]:
         typer.echo(f"diverging: {d['metric']}: ours {d['our_trend']}, company {d['company_trend']}")
+
+
+@compare_app.command("build-vp")
+def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write the HTML page here.")] = None,
+             team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+             now: NowOpt = None, json_out: JsonOpt = False) -> None:
+    """Build the VP comparison page (with --json: print the model, write no file)."""
+    from em.compare.vp_page import build_vp_model, render_html
+    from em.pipeline import load_holidays
+    from em.store.jsonl import JsonlStore
+
+    if out is None and not json_out:
+        _fail("pass --out FILE (or --json)")
+    _load(config, data)
+    try:
+        model = build_vp_model(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
+                               load_holidays(config, data))
+    except (OSError, ValueError) as exc:
+        _fail(str(exc))
+    if json_out:
+        typer.echo(json.dumps(model, sort_keys=True, indent=2, ensure_ascii=False, default=lambda o: o.isoformat()))
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_html(model), encoding="utf-8")
+    typer.echo(f"wrote {out}")
