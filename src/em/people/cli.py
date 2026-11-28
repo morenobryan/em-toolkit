@@ -22,6 +22,7 @@ from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, import_entries, set_status
 from em.people.finders import find_evidence
+from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, peers_store
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
@@ -30,6 +31,7 @@ from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
 from em.plan.timeoff import active_time_off
 from em.runlog import last_success
 from em.sources.github import GitHubClient
+from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
@@ -184,9 +186,35 @@ def _evidence_text(e: EvidenceEntry) -> str:
     return f"{e.id}  {e.person}  {e.date}  {e.status}  {e.theme}  {e.title}  {e.link}"
 
 
+def _disabled(person: str | None, json_out: bool) -> None:
+    out = {"status": "disabled", "reason": DISABLED_REASON, **({"person": person} if person else {})}
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True))
+    else:
+        typer.echo(f"peers: disabled. {DISABLED_REASON}")
+
+
+def _compare_text(out: dict) -> list[str]:
+    if out["status"] != "ok":
+        return [f"{out['person']}: {out['status']} (no comparison)", out["caveat"]]
+    lines = [f"{out['person']} against engineers at {out['level']}:"]
+    for m, r in out["measures"].items():
+        if r["status"] == "ok":
+            adj = "" if r["adjusted"] else ", not adjusted for availability"
+            lines.append(f"  {m}: {r['position']} the usual range ({r['n_peers']} engineers, {r['weeks']} weeks{adj})")
+        elif r["status"] == "not_enough_peers":
+            lines.append(f"  {m}: not enough peers at this level ({r['n_peers']} engineers)")
+        else:
+            lines.append(f"  {m}: not enough data for {out['person']} ({r['n_peers']} engineers, {r['weeks']} weeks)")
+    if out.get("note"):
+        lines.append(out["note"])
+    lines.append(out["caveat"])
+    return lines
+
+
 def register(person_app: typer.Typer) -> None:
     levels_app = typer.Typer(help="Engineer levels by identity (private data store).", no_args_is_help=True)
-    peers_app = typer.Typer(help="Peer comparison switch (off until approved).", no_args_is_help=True)
+    peers_app = typer.Typer(help="Peer-level ranges for calibration (off until approved).", no_args_is_help=True)
     evidence_app = typer.Typer(help="Private evidence log for calibration (data repo only).", no_args_is_help=True)
     person_app.add_typer(levels_app, name="levels")
     person_app.add_typer(peers_app, name="peers")
@@ -455,6 +483,48 @@ def register(person_app: typer.Typer) -> None:
                  "approved_on": str(_date(approved_on)), "approval_note": note.strip()}
         _save(cfg, {"peers": peers}, data)
         typer.echo("peers: enabled")
+
+    @peers_app.command("sync")
+    def peers_sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None,
+                   json_out: JsonOpt = False) -> None:
+        """Sync the approved peer teams and repos (read-only) into the separate peer store."""
+        if not _load(config, data).peers.enabled:  # nothing is read or built while off
+            _disabled(None, json_out)
+            return
+        linear, github = os.environ.get("LINEAR_API_KEY"), os.environ.get("GITHUB_TOKEN")
+        try:
+            out = peer_sync(config, data, _now(now), LinearClient(linear) if linear else None,
+                            GitHubClient(github) if github else None)
+        except PeersDisabled:
+            _disabled(None, json_out)
+            return
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True))
+            return
+        typer.echo(f"peers sync: {out['status']}")
+        for source, r in out["sources"].items():
+            detail = ", ".join(f"{n} {k}" for k, n in sorted(r["records"].items())) if r["ok"] else r["error"]
+            typer.echo(f"  {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
+
+    @peers_app.command("compare")
+    def peers_compare(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      now: NowOpt = None, json_out: JsonOpt = False) -> None:
+        """Where a report sits against their level's usual range: within, above or below (no peer names or values)."""
+        cfg = _load(config, data)
+        if not cfg.peers.enabled:
+            _disabled(person, json_out)
+            return
+        team_cfg = _team(config, data, team)
+        if person not in {p.id for p in team_cfg.people}:
+            _fail(f"unknown person: {person!r}")
+        store = JsonlStore(data)
+        out = compare(person, peers_store(data), store, team_cfg, cfg, store.load(LevelEntry), _now(now),
+                      load_holidays(config, data))
+        if json_out:
+            typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
+            return
+        typer.echo("\n".join(_compare_text(out)))
 
     @peers_app.command("disable")
     def peers_disable(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:

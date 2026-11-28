@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -9,9 +10,10 @@ from em.ceremonies.config import ceremonies_path, load_ceremonies
 from em.compute import BANDS_FILE, compute_all
 from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
 from em.health.config import load_after_hours
+from em.model import PrReview, PullRequest, Record
 from em.runlog import RunRecord, append_run, last_success
-from em.sources import SyncResult
-from em.sources.github import GitHubClient, sync_github
+from em.sources import SourceError, SyncResult, backfill_since, iso
+from em.sources.github import GitHubClient, _ts, sync_github
 from em.sources.linear import LinearClient, sync_linear
 from em.store.jsonl import JsonlStore
 from em.store.sqlite import rebuild
@@ -132,3 +134,94 @@ def run(
     if error is not None:
         raise error
     return rec
+
+
+# ------------------------------------------------------------------ explicit sync (peer store)
+
+
+class _KeptStore:
+    """Hands records to `store` after `keep` maps each to what may be stored (None drops it)."""
+
+    def __init__(self, store: JsonlStore, keep: Callable[[Record], Record | None]):
+        self._store, self._keep = store, keep
+
+    def upsert(self, records: Iterable[Record]) -> int:
+        return self._store.upsert([k for r in records if (k := self._keep(r)) is not None])
+
+    def load(self, cls):
+        return self._store.load(cls)
+
+
+def _pr_activity(client: GitHubClient, repo: str, cursor: str | None, since: str
+                 ) -> tuple[list[PullRequest], list[PrReview]]:
+    """PR authorship, merge times and reviews only: no files, commits, bodies or deploys."""
+    prs: list[PullRequest] = []
+    reviews: list[PrReview] = []
+    floor = cursor or since
+    for p in client.paginate(f"/repos/{repo}/pulls",
+                             {"state": "all", "sort": "updated", "direction": "desc", "per_page": 100}):
+        updated = p["updated_at"]
+        if (cursor and updated <= cursor) or updated < floor:
+            break
+        pr_id = f"{repo}#{p['number']}"
+        prs.append(PullRequest(id=pr_id, repo=repo, number=p["number"],
+                               author=(p.get("user") or {}).get("login") or "unknown", title="", body="",
+                               head_ref="", created_at=_ts(p["created_at"]), merged_at=_ts(p.get("merged_at")),
+                               additions=0, deletions=0, updated_at=_ts(updated)))
+        for r in client.paginate(f"/repos/{repo}/pulls/{p['number']}/reviews", {"per_page": 100}):
+            if r.get("submitted_at"):  # pending reviews have none
+                reviews.append(PrReview(id=f"{pr_id}:rev-{r['id']}", pr_id=pr_id,
+                                        author=(r.get("user") or {}).get("login") or "unknown",
+                                        state=r["state"], submitted_at=_ts(r["submitted_at"])))
+    return prs, reviews
+
+
+def sync_explicit(store: JsonlStore, linear_team_ids: list[str], repos: list[str], now: datetime,
+                  linear: LinearClient | None, github: GitHubClient | None, backfill_months: int,
+                  keep: Callable[[Record], Record | None] = lambda r: r) -> dict[str, SyncResult]:
+    """Read-only sync of an explicit list of Linear team ids and GitHub repos into `store`, with
+    cursors in that store's own state. `keep` decides what of each record is stored. GitHub reads
+    PRs and their reviews only. Used for the peer store; never touches the team store."""
+    cursors = dict(store.read_state(CURSORS_STATE))
+    target = _KeptStore(store, keep)
+    since = backfill_since(now, backfill_months)
+    results: dict[str, SyncResult] = {}
+
+    def save(fresh: dict[str, str]) -> None:
+        if fresh:
+            cursors.update(fresh)
+            store.write_state(CURSORS_STATE, cursors)
+
+    if linear_team_ids:
+        if linear is None:
+            results["linear"] = SyncResult("linear", False, error="missing token")
+        else:
+            out = []
+            for tid in linear_team_ids:
+                team = TeamConfig.model_construct(key=tid, linear_team_id=tid, linear_team_key=tid,
+                                                  backfill_months=backfill_months)
+                res = sync_linear(linear, target, team, cursors, now)  # type: ignore[arg-type]
+                save({f"linear:{tid}": res.cursor} if res.ok and res.cursor else {})
+                out.append(res)
+            results["linear"] = _merge("linear", out)
+    if repos:
+        if github is None:
+            results["github"] = SyncResult("github", False, error="missing token")
+        else:
+            out = []
+            for repo in repos:
+                key = f"github:{repo}"
+                try:
+                    prs, reviews = _pr_activity(github, repo, cursors.get(key), since)
+                except (SourceError, KeyError, TypeError, ValueError) as e:
+                    msg = str(e) if isinstance(e, SourceError) else f"GitHub payload error: {e!r}"
+                    out.append(SyncResult("github", False, {}, None, msg))
+                    continue
+                target.upsert([*prs, *reviews])
+                seen = max((p.updated_at for p in prs), default=None)
+                fresh = {key: iso(seen)} if seen is not None else {}
+                save(fresh)
+                out.append(SyncResult("github", True, {"pull_requests": len(prs), "pr_reviews": len(reviews)},
+                                      fresh.get(key), None, fresh))
+            results["github"] = _merge("github", out)
+    return results

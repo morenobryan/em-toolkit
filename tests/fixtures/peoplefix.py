@@ -163,3 +163,54 @@ def people_ctx(specs: dict, now: datetime, store_root=None) -> tuple[ComputeCont
     if specs.get("snapshots", True):
         write_snapshots(store, compute_estimation(ctx))
     return ctx, store
+
+
+# ------------------------------------------------------------------ peer-level activity
+
+PEER_TEAM_ID = "team-peer"
+PEER_REPO = "other-org/peer-svc"
+
+
+def closed_mondays(now: datetime, n: int) -> list[date]:
+    """Mondays of the last `n` closed weeks before `now`, oldest first."""
+    today = now.date()
+    this_monday = today - timedelta(days=today.weekday())
+    return [this_monday - timedelta(weeks=k) for k in range(n, 0, -1)]
+
+
+def activity(spec: dict, now: datetime, team_id: str = PEER_TEAM_ID, repo: str = PEER_REPO,
+             state_id: str = "peer-state-done") -> list:
+    """Weekly done issues, merged PRs and reviews given for one engineer over their last `weeks` closed weeks.
+
+    spec: {"linear": Linear id | None, "github": login | None, "weeks": 26, "items": per week,
+    "points": 2, "cycle_days": 2.0, "big": per-week 5-point items with 10-day cycle time,
+    "prs": merged per week, "reviews": reviews given per week on someone else's PR}.
+    Each merged PR also gets a self-review and a bot review, which never count."""
+    lin, gh = spec.get("linear"), spec.get("github")
+    tag = (lin or gh or "x").replace(":", "-")
+    out: list = []
+    for w, monday in enumerate(closed_mondays(now, spec.get("weeks", 26))):
+        wed = datetime.combine(monday + timedelta(days=2), datetime.min.time()).replace(hour=10, tzinfo=now.tzinfo)
+        sized = [(spec.get("points", 2), spec.get("cycle_days", 2.0))] * spec.get("items", 0)
+        sized += [(5, 10.0)] * spec.get("big", 0)
+        for k, (pts, days) in enumerate(sized):
+            done = wed + timedelta(minutes=k)
+            out.append(Issue(id=f"{tag}-i{w}-{k}", key=f"PEER-{tag}-{w}-{k}", team_id=team_id,
+                             title=f"Task {tag} {w} {k}", estimate=pts, assignee_id=lin, state_id=state_id,
+                             created_at=done - timedelta(days=days + 1), started_at=done - timedelta(days=days),
+                             completed_at=done, updated_at=done))
+        for k in range(spec.get("prs", 0)):
+            pid = f"{repo}#{tag}{w}{k}"
+            out.append(PullRequest(id=pid, repo=repo, number=w * 100 + k, author=gh, title="t", body="",
+                                   head_ref="b", created_at=wed - timedelta(days=1), merged_at=wed,
+                                   additions=1, deletions=1, updated_at=wed))
+            out.append(PrReview(id=f"{pid}:self", pr_id=pid, author=gh, state="COMMENTED", submitted_at=wed))
+            out.append(PrReview(id=f"{pid}:bot", pr_id=pid, author="ci-helper[bot]", state="COMMENTED",
+                                submitted_at=wed))
+        for k in range(spec.get("reviews", 0)):
+            pid = f"{repo}#other-{tag}{w}{k}"
+            out.append(PullRequest(id=pid, repo=repo, number=90000 + w * 100 + k, author="someone-else",
+                                   title="t", body="", head_ref="b", created_at=wed - timedelta(days=1),
+                                   additions=1, deletions=1, updated_at=wed))
+            out.append(PrReview(id=f"{pid}:rev", pr_id=pid, author=gh, state="APPROVED", submitted_at=wed))
+    return out
