@@ -72,6 +72,7 @@ class Slipping:
     context: list[str] = field(default_factory=list)
     question: str | None = None
     reason: str | None = None  # why there is no judgement, when the status says so
+    facts: str | None = None  # one plain line, built here, that em-prep quotes verbatim
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,18 @@ def _entry(w: _Week, min_availability: float) -> dict:
               else UNKNOWN if not w.known else None)
     return {"week": w.period.id, "value": w.value, "availability": w.availability,
             "known": w.known, "excluded": w.excluded, "reason": reason}
+
+
+def facts_line(unit: str, window_median: float | None, baseline_median: float | None, weeks: int,
+               baseline_n: int) -> str:
+    """"Items done per available week: 1.5 over the last 4 weeks vs about 3 usually (12-week baseline)."."""
+    label = "Items" if unit == "items" else "Points"
+
+    def num(v: float | None) -> str:
+        return "n/a" if v is None else f"{v:g}"
+
+    return (f"{label} done per available week: {num(window_median)} over the last {weeks} weeks "
+            f"vs about {num(baseline_median)} usually ({baseline_n}-week baseline).")
 
 
 def _amount(done: list[IssueTimeline], unit: str) -> float:
@@ -175,6 +188,7 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
     common = dict(person=person, unit=unit, window=[_entry(w, sc.min_availability) for w in window], baseline_n=len(base),
                   baseline_median=_pct(base_vals, 50), baseline_q1=_pct(base_vals, 25),
                   window_median=_pct(win_vals, 50))
+    common["facts"] = facts_line(unit, common["window_median"], common["baseline_median"], len(window), len(base))
     context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok, coverage)
 
     if stale:

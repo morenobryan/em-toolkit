@@ -32,9 +32,9 @@ For the person in the event (`person_id` from the classifier):
 
 6. **Worth asking about.** Run `uv run em person signals --person <ID> --json` (add `--team <KEY>` if the person is in several teams). Quote its facts and its suggested questions exactly as given; never add a judgement, a label, a ratio or a ranking, and never reword a question.
    - For each `stuck` item: its `key` and `title`, `calendar_days_in_progress` against `usual_days` (with `usual_basis`), `quiet_days` when `movement_known` is true (otherwise "last attributable movement unknown"), each line of `context`, and its `question`.
-   - If `slipping.firing` is true: the `slipping.context` lines and the `slipping.question`.
-   - For each `waiting` item, as context only, with no question: "<key> <title>: <state> for <days_in_progress> days" (for example "In review for 6 days").
-   - Omit the whole section, heading included, when there are no stuck items, `slipping.firing` is false and there are no waiting items. If the command reports no status `ok` for the person, show nothing and say nothing about why.
+   - If `slipping.firing` is true: `slipping.facts` exactly as given (one line, for example "Items done per available week: 1.5 over the last 4 weeks vs about 3 usually (12-week baseline)."), then the `slipping.context` lines and the `slipping.question`.
+   - For each `waiting` item, as context only, with no question: "<key> <title>: <state> for <days_in_progress> working days" (for example "In review for 6 working days"). `days_in_progress` counts working days.
+   - Omit the whole section, heading included, when there are no stuck items, `slipping.firing` is false and there are no waiting items. The JSON has no top-level status: `stuck` and `waiting` are empty for anyone who can't get a signal, and `slipping.status` says why slipping didn't judge (for example `ramping`, `not_member`, `stale_data`, `not_enough_available_weeks`). Never show or explain that status; with nothing to show, say nothing.
    - Signals are private to this brief. They are saved to the Briefs database only and never go on a shared page, Slack or email, and are not copied into Private Notes.
 7. **Evidence suggestions.** Run `uv run em person evidence list --person <ID> --status suggested --json`. If it returns entries, add one line "N new evidence suggestions" with N the number of entries, and point to `em-person-evidence`. Do not list them. With none, add nothing.
 

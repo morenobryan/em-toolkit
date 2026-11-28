@@ -12,7 +12,7 @@ from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig
 from em.people.questions import SLIPPING_QUESTIONS, pick
 from em.people.roles import RoleChange
-from em.people.slipping import signals, slipping
+from em.people.slipping import signals, slipping, slipping_dict
 from em.plan.timeoff import active_time_off
 from fixtures.peoplefix import people_ctx, synced
 from fixtures.synth import CATALOGUE
@@ -243,6 +243,18 @@ def test_signals_json_has_data_as_of():
     ctx, store = _setup([3] * 12 + [3, 3, 3, 3])
     out = signals(ctx, store, PeopleConfig(), "ada", [], active_time_off(store), covered(), [])
     assert out["data_as_of"] == {"github": NOW.isoformat(), "linear": NOW.isoformat()}
+
+
+def test_facts_built_in_code():
+    s = slipping_dict(run([3] * 12 + [1.5, 1.5, 2, 1.5], unit="points"))
+    assert s["facts"] == "Points done per available week: 1.5 over the last 4 weeks vs about 3 usually (12-week baseline)."
+    s = slipping_dict(run([3] * 12 + [1, 1, 1, 1]))
+    assert s["facts"] == "Items done per available week: 1 over the last 4 weeks vs about 3 usually (12-week baseline)."
+    # No judged weeks: n/a, never a made-up number.
+    s = slipping_dict(run([3] * 11 + [1, 1, 1, 1]))
+    assert s["facts"] == "Items done per available week: 1 over the last 4 weeks vs about 3 usually (11-week baseline)."
+    people = {"people": [{"id": "ada", "github": None}]}
+    assert slipping_dict(run([3] * 16, specs=people))["facts"] is None  # no signal, no facts
 
 
 def test_two_weeks_off_and_one_bad_week_does_not_fire():

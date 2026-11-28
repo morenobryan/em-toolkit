@@ -651,6 +651,8 @@ def test_prep_worth_asking_rules():
     assert "uv run em person signals --person" in t and "Omit the whole section" in t
     assert "uv run em person evidence list --person <ID> --status suggested --json" in t
     assert "new evidence suggestions" in t and "context only" in t
+    assert "`slipping.facts` exactly as given" in t and "working days" in t
+    assert "no top-level status" in t
 
 
 def test_packet_skill_rules():
