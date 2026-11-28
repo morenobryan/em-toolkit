@@ -52,23 +52,33 @@ def secret_path() -> Path:
 
 def compare_secret() -> bytes:
     """$EM_COMPARE_SECRET if set, else ~/.config/em/compare-secret, created on first use with 32 random
-    bytes and mode 0600. Never logged. Losing it changes every stored id (see docs/compare.md)."""
+    bytes and mode 0600. Never logged. Losing it changes every stored id (see docs/compare.md).
+    The file is written to a private temp file and linked into place, so it never exists half-written;
+    a secret shorter than 32 bytes is refused (an empty HMAC key is as reversible as a plain hash)."""
     env = os.environ.get(SECRET_ENV)
     if env:
-        return env.encode()
-    path = secret_path()
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        pass
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:  # created meanwhile by another run
-        return path.read_bytes()
-    with os.fdopen(fd, "wb") as f:
-        f.write(secrets.token_bytes(SECRET_BYTES))
-    return path.read_bytes()
+        secret = env.encode()
+    else:
+        path = secret_path()
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(secrets.token_bytes(SECRET_BYTES))
+                    f.flush()
+                    os.fsync(f.fileno())
+                try:
+                    os.link(tmp, path)  # atomic; fails if another run created it meanwhile
+                except FileExistsError:
+                    pass
+            finally:
+                tmp.unlink(missing_ok=True)
+        secret = path.read_bytes()
+    if len(secret) < SECRET_BYTES:
+        raise ValueError(f"comparison secret is shorter than {SECRET_BYTES} bytes; see docs/compare.md")
+    return secret
 
 
 def opaque_login(login: str, secret: bytes | None = None) -> str:

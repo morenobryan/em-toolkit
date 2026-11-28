@@ -48,11 +48,17 @@ def _date(raw: str) -> date:
         _fail(f"not a date (YYYY-MM-DD): {raw!r}")
 
 
-def _load(config: Path, data: Path) -> CompareConfig:
+def _quiet_fail(exc: BaseException):
+    """Fixed text for commands the unattended schedule runs: error messages (e.g. pydantic's) can
+    quote a private label or a repo name. `em compare show-config` shows the detail to Bryan."""
+    _fail(f"comparison failed ({type(exc).__name__}); run `em compare show-config` to check the config")
+
+
+def _load(config: Path, data: Path, quiet: bool = False) -> CompareConfig:
     try:
         return load_compare(config, data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        _quiet_fail(exc) if quiet else _fail(str(exc))
 
 
 def _save(cfg: CompareConfig, updates: dict, data: Path) -> CompareConfig:
@@ -267,7 +273,7 @@ def set_republish(mode: Annotated[str, typer.Argument(help="auto or manual.")],
 @compare_app.command("status")
 def status(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
     """Label-free status for schedules and skills: enabled, approval date, VP page settings, team count."""
-    cfg = _load(config, data)
+    cfg = _load(config, data, quiet=True)
     out = {"enabled": cfg.enabled, "approved_on": cfg.approved_on.isoformat() if cfg.approved_on else None,
            "vp_page": {"artifact_url": cfg.vp_page.artifact_url, "republish": cfg.vp_page.republish},
            "team_count": len(cfg.teams), "focus_set": bool(cfg.vp_page.focus)}
@@ -299,7 +305,7 @@ def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: 
     Errors are shown as fixed categories only, unless --detail is given."""
     from em.cli import _tokens
 
-    _load(config, data)  # a broken config fails loudly
+    _load(config, data, quiet=True)  # a broken config fails loudly
     linear, github = _tokens({"linear", "github"})
     try:
         res = compare_sync(config, data, _now(now), linear, github, full_history=full_history)
@@ -339,12 +345,12 @@ def snapshot(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: Dat
     from em.pipeline import load_holidays
     from em.store.jsonl import JsonlStore
 
-    _load(config, data)
+    _load(config, data, quiet=True)
     try:
         out = write_snapshot(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
                              load_holidays(config, data))
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        _quiet_fail(exc)
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True))
     elif out["status"] == "disabled":
@@ -365,12 +371,12 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
     from em.pipeline import load_holidays
     from em.store.jsonl import JsonlStore
 
-    _load(config, data)
+    _load(config, data, quiet=True)
     try:
         rep = build_report(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
                            load_holidays(config, data))
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        _quiet_fail(exc)
     if json_out:
         typer.echo(json.dumps(rep, sort_keys=True))
         return
@@ -403,12 +409,12 @@ def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write th
 
     if out is None and not json_out:
         _fail("pass --out FILE (or --json)")
-    _load(config, data)
+    _load(config, data, quiet=True)
     try:
         model = build_vp_model(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
                                load_holidays(config, data))
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        _quiet_fail(exc)
     if json_out:
         typer.echo(json.dumps(model, sort_keys=True, indent=2, ensure_ascii=False, default=lambda o: o.isoformat()))
         return

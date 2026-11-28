@@ -51,7 +51,7 @@ import os  # noqa: E402
 
 import pytest  # noqa: E402
 
-TEST_COMPARE_SECRET = "test-only-compare-secret"
+TEST_COMPARE_SECRET = "test-only-compare-secret-0123456789abcdef"
 
 
 def pytest_configure(config):

@@ -243,7 +243,7 @@ def test_second_sync_works_from_neutral_cursor_key(tmp_path):
 
 def test_login_ids_use_the_secret(monkeypatch):
     a = opaque_login("Alex-Example")
-    monkeypatch.setenv("EM_COMPARE_SECRET", "another-secret")
+    monkeypatch.setenv("EM_COMPARE_SECRET", "another-secret-0123456789abcdef0123456789")
     assert opaque_login("alex-example") != a and opaque_login("ALEX-example") == opaque_login("alex-example")
     assert opaque_login("dependabot[bot]") == "dependabot[bot]"
 
@@ -402,3 +402,31 @@ def test_full_history_ignores_stored_cursors(tmp_path):
     assert seen[0] == ("linear", {}, True)
     assert seen[1][0] == "github" and not any(k.startswith("github") for k in seen[1][1])  # no stored cursor
     assert "linear:t1" in compare_store(tmp_path / "data", "t1").read_state("cursors")
+
+
+def test_short_or_empty_secret_is_refused(tmp_path, monkeypatch):
+    from em.compare.sync import compare_secret, secret_path
+    monkeypatch.setenv("EM_COMPARE_SECRET", "short")
+    with pytest.raises(ValueError):
+        compare_secret()
+    monkeypatch.delenv("EM_COMPARE_SECRET")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = secret_path()
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"")  # e.g. a run that died mid-write under the old code
+    with pytest.raises(ValueError):
+        compare_secret()
+    assert not list(path.parent.glob(".compare-secret.*"))  # no temp files left behind
+
+
+def test_scheduled_commands_never_echo_config_error_text(tmp_path):
+    from typer.testing import CliRunner
+    from em.cli import app
+    data = tmp_path / "data"
+    (data / "config").mkdir(parents=True)
+    (data / "config" / "compare.yaml").write_text(
+        "teams:\n- key: t1\n  label: Zqx Secret Payroll Team\n  bogus_field: 1\n", encoding="utf-8")
+    for cmd in (["status", "--json"], ["sync"], ["snapshot"], ["report", "--json"], ["build-vp", "--json"]):
+        r = CliRunner().invoke(app, ["compare", *cmd, "--data", str(data)])
+        assert r.exit_code != 0, cmd
+        assert "Zqx" not in r.output and "bogus_field" not in r.output, (cmd, r.output)

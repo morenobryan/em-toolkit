@@ -130,7 +130,7 @@ def _team_values_for(entry: CompareTeam, data_dir: Path, catalogue, now: datetim
                              shared_repos=shared)
     except Exception:  # noqa: BLE001  (counted as excluded; never names the team or the error)
         return None
-    as_of = min(fresh.values()) if len(fresh) == 2 else None
+    as_of = min(fresh.values()) if fresh else None  # a one-source team still counts toward "as of"
     return values, as_of
 
 
