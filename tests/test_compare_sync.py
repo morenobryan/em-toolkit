@@ -39,7 +39,7 @@ def pr(**kw) -> PullRequest:
 
 
 def keep(team=TEAM, **kw):
-    return compare_keep(team, real_key=REAL_KEY, **kw)
+    return compare_keep(team, **kw)
 
 
 def run_sync(tmp_path, linear=None, github=None):
@@ -54,12 +54,46 @@ def stored_text(data) -> str:
 # ---------------------------------------------------------------- gate
 
 
+class Boom:
+    def __getattr__(self, name):
+        raise AssertionError(f"client used while comparison is off: {name}")
+
+
+@respx.mock
 def test_disabled_syncs_nothing(tmp_path):
     write_compare(tmp_path / "data", enabled=False)
+    before = sorted(p.relative_to(tmp_path) for p in (tmp_path / "data" / "compare").rglob("*"))
     with pytest.raises(CompareDisabled):
-        run_sync(tmp_path)
+        run_sync(tmp_path, linear=Boom(), github=Boom())
+    assert len(respx.calls) == 0
+    assert sorted(p.relative_to(tmp_path) for p in (tmp_path / "data" / "compare").rglob("*")) == before
     assert not (tmp_path / "data" / "compare" / "t1" / "raw").exists()
-    assert not list(respx.calls)
+
+
+def test_foreign_prefixes_neutralised():
+    k = keep()
+    out = k(pr(linear_keys=["OTHER-7", "EXA-12"]))
+    assert out.linear_keys == ["t1-7", "t1-12"]
+    issue = Issue(id="i1", key="MOVED-9", team_id="tm", title="x", state_id="s", created_at=T0, updated_at=T0)
+    assert k(issue).key == "t1-9"
+
+
+@respx.mock
+def test_unsupported_attribution_fails_loudly_but_linear_syncs(tmp_path):
+    from em.compare.config import team_config_path
+    from em.config import load_team, save_team
+    write_compare(tmp_path / "data")
+    path = team_config_path(tmp_path / "data", "t1")
+    team = load_team(path)
+    team.repos[0].attribution = "author"
+    save_team(team, path)
+    mock_linear_pages(respx, P1, P2)
+    mock_github(respx)
+    res = run_sync(tmp_path)["t1"]
+    assert res["linear"]["ok"] and res["github"]["ok"] is False
+    assert "example-org/app" in res["github"]["error"] and "unsupported" in res["github"]["error"]
+    assert not any(c.request.url.host == "api.github.com" for c in respx.calls)
+    assert compare_store(tmp_path / "data", "t1").load(Issue)
 
 
 def test_cli_disabled_prints_reason_and_exits_zero(tmp_path):
@@ -110,15 +144,15 @@ def test_shared_repo_keeps_only_linked_prs():
 
 
 def test_issue_minimised_and_dropped_kinds():
-    k = keep()
+    k = keep(issue_labels=["incident"])
     ts = T0
     issue = Issue(id="i1", key="EXA-5", team_id="tm", title="Secret", project_id="p", cycle_id="c1", estimate=3,
-                  priority=1, labels=["incident"], assignee_id="u1", creator_id="u2", parent_id="i0", state_id="s",
+                  priority=1, labels=["incident", "Acme Payroll Rewrite"], assignee_id="u1", creator_id="u2", parent_id="i0", state_id="s",
                   created_at=ts, updated_at=ts, relations=[Relation(type="blocks", issue_id="i2")],
                   pr_urls=["https://github.com/example-org/app/pull/1"], sort_order=1.0)
     out = k(issue)
     assert out.key == "t1-5" and out.title == "" and out.pr_urls == []
-    assert (out.cycle_id, out.estimate, out.labels, out.assignee_id) == ("c1", 3, ["incident"], "u1")
+    assert (out.cycle_id, out.estimate, out.labels, out.assignee_id) == ("c1", 3, ["incident"], "u1")  # canary label dropped
     assert out.relations == issue.relations
     assert (out.project_id, out.creator_id, out.parent_id, out.priority) == (None, None, None, None)
     ev = k(IssueEvent(id="e", issue_id="i1", at=ts, kind="state", from_value="a", to_value="b", actor_id="u9"))
