@@ -22,6 +22,7 @@ from em.compare.config import (
     team_dir,
     writable_compare_path,
 )
+from em.compare.sync import DISABLED_REASON, CompareDisabled, compare_sync, resolve_team_key
 from em.config import SECTIONS, load_team, save_team
 from em.plan.capacity_cli import NowOpt, _now
 
@@ -32,7 +33,6 @@ ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
 
-TEAM_KEY_QUERY = "query TeamKey($id: String!) { team(id: $id) { key } }"
 
 
 def _fail(msg: str, code: int = 1):
@@ -76,16 +76,6 @@ def _next_key(cfg: CompareConfig) -> str:
     while n in used:
         n += 1
     return f"t{n}"
-
-
-def resolve_team_key(linear, linear_team_id: str) -> str:
-    """Linear team key for a team id (detect_team looks teams up by key)."""
-    from em.sources import SourceError
-
-    node = linear.query(TEAM_KEY_QUERY, {"id": linear_team_id}).get("team") or {}
-    if not node.get("key"):
-        raise SourceError(f"Linear team not found: {linear_team_id}")
-    return node["key"]
 
 
 def _team_dicts(cfg: CompareConfig) -> list[dict]:
@@ -249,3 +239,27 @@ def show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")
         typer.echo(json.dumps(dump, sort_keys=True))
     else:
         typer.echo(yaml.safe_dump(dump, sort_keys=False, allow_unicode=True).rstrip())
+
+
+@compare_app.command("sync")
+def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None,
+         json_out: JsonOpt = False) -> None:
+    """Sync the comparison teams (read-only) into the separate, minimised comparison stores."""
+    from em.cli import _tokens
+
+    _load(config, data)  # a broken config fails loudly
+    linear, github = _tokens({"linear", "github"})
+    try:
+        out = compare_sync(config, data, _now(now), linear, github)
+    except CompareDisabled:
+        typer.echo(json.dumps({"status": "disabled", "reason": DISABLED_REASON}, sort_keys=True)
+                   if json_out else DISABLED_REASON)
+        return
+    if json_out:
+        typer.echo(json.dumps(out, sort_keys=True))
+        return
+    typer.echo(f"compare sync: {len(out)} team(s)")
+    for key, sources in out.items():
+        for source, r in sources.items():
+            detail = ", ".join(f"{n} {k}" for k, n in r["records"].items()) if r["ok"] else r["error"]
+            typer.echo(f"  {key} {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
