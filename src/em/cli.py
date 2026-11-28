@@ -29,6 +29,7 @@ from em.metrics.person import person_facts
 from em.periods import week_id
 from em.people.cli import register as register_people
 from em.plan.capacity_cli import capacity_app
+from em.compare.cli import compare_app
 from em.plan.cli import plan_app
 from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
 from em.query import describe, rows
@@ -62,6 +63,7 @@ app.add_typer(person_app, name="person")
 register_people(person_app)
 app.add_typer(plan_app, name="plan")
 app.add_typer(capacity_app, name="capacity")
+app.add_typer(compare_app, name="compare")
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
