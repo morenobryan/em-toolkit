@@ -1,0 +1,195 @@
+"""Private per-person evidence log for calibration (data repo records).
+
+Entries are found automatically as `suggested`, or stated by Bryan. They never hold quotes from notes:
+only a one-line title, a theme and a link. Ids are deterministic (source + source ref + person), so
+re-running a finder or an import never duplicates an entry and never changes one Bryan has reviewed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable
+from datetime import date, datetime
+from pathlib import Path
+from typing import ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from em.model import Record, UtcDatetime
+from em.people.availability import TimeOffCoverage
+from em.people.roles import LevelEntry, RoleChange
+from em.store.jsonl import JsonlStore
+
+Theme = Literal["delivery", "leadership", "collaboration", "growth"]
+Status = Literal["suggested", "accepted", "dismissed"]
+Source = Literal["linear_project_lead", "milestones", "cross_team_reviews", "incidents", "design_docs", "manual"]
+TITLE_MAX = 120
+
+FORGET_WARNING = ("Old versions remain in the data repo's git history; an admin can purge it "
+                  "if retention rules require.")
+
+SEARCHED_STATE = "evidence_cross_team_searched"  # {person: [quarters searched]}, so each is searched once
+
+IMPORT_KINDS = {"design_docs": "design_doc", "manual": "impact"}
+
+
+def _one_line(v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("must not be empty")
+    if "\n" in v or "\r" in v:
+        raise ValueError("must be one line")
+    return v
+
+
+def entry_id(source: str, source_ref: str, person: str) -> str:
+    return hashlib.sha1(f"{source}:{source_ref}:{person}".encode()).hexdigest()[:16]
+
+
+def short_title(text: str) -> str:
+    """One line of at most TITLE_MAX characters."""
+    text = " ".join(text.split())
+    return text if len(text) <= TITLE_MAX else text[:TITLE_MAX - 1] + "…"
+
+
+class EvidenceEntry(Record):
+    SOURCE: ClassVar[str] = "em"
+    ENTITY: ClassVar[str] = "evidence"
+    PARTITION_FIELD: ClassVar[str | None] = "date"
+
+    id: str
+    person: str
+    date: date
+    theme: Theme
+    kind: str
+    title: str = Field(max_length=TITLE_MAX)
+    link: str
+    source: Source
+    source_ref: str
+    status: Status
+    note: str = ""
+    found_at: UtcDatetime
+    reviewed_at: UtcDatetime | None = None
+    counts: dict[str, int] = Field(default_factory=dict)  # cross-team reviews: the person's own count per repo
+
+    @field_validator("title")
+    @classmethod
+    def _title_one_line(cls, v: str) -> str:
+        return _one_line(v)
+
+
+def new_entry(*, person: str, day: date, theme: Theme, kind: str, title: str, link: str, source: Source,
+              source_ref: str, now: datetime, status: Status = "suggested", **extra) -> EvidenceEntry:
+    return EvidenceEntry(id=entry_id(source, source_ref, person), person=person, date=day, theme=theme, kind=kind,
+                         title=title, link=link, source=source, source_ref=source_ref, status=status,
+                         found_at=now, **extra)
+
+
+def upsert_suggestions(store: JsonlStore, entries: Iterable[EvidenceEntry]) -> int:
+    """Insert entries whose id is not stored yet; existing entries (any status) are never changed."""
+    have = {e.id for e in store.load(EvidenceEntry)}
+    new: dict[str, EvidenceEntry] = {}
+    for e in entries:
+        if e.id not in have and e.id not in new:
+            new[e.id] = e
+    if new:
+        store.upsert(new.values())
+    return len(new)
+
+
+def get(store: JsonlStore, entry_id_: str) -> EvidenceEntry:
+    for e in store.load(EvidenceEntry):
+        if e.id == entry_id_:
+            return e
+    raise KeyError(entry_id_)
+
+
+def set_status(store: JsonlStore, entry_id_: str, status: Status, now: datetime, theme: Theme | None = None,
+               note: str | None = None) -> EvidenceEntry:
+    """Record Bryan's review of one entry; raises KeyError for an unknown id."""
+    current = get(store, entry_id_)
+    update: dict = {"status": status, "reviewed_at": now}
+    if theme is not None:
+        update["theme"] = theme
+    if note is not None:
+        update["note"] = note
+    new = EvidenceEntry.model_validate({**current.model_dump(), **update})
+    store.upsert([new])
+    return new
+
+
+def add_manual(store: JsonlStore, person: str, day: date, theme: Theme, title: str, link: str, accepted: bool,
+               now: datetime) -> EvidenceEntry:
+    """Evidence Bryan states himself. Accepted entries are written as given; otherwise suggested."""
+    entry = new_entry(person=person, day=day, theme=theme, kind="impact", title=title, link=link,
+                      source="manual", source_ref=f"added:{day.isoformat()}:{title}", now=now,
+                      status="accepted" if accepted else "suggested",
+                      reviewed_at=now if accepted else None)
+    if accepted:
+        store.upsert([entry])
+    else:
+        upsert_suggestions(store, [entry])
+    return entry
+
+
+class ImportItem(BaseModel):
+    """One imported entry. Extra keys (a quote, a body) are rejected: the text stays in Notion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    person: str
+    date: date
+    theme: Theme
+    title: str = Field(max_length=TITLE_MAX)
+    link: str
+    source_ref: str
+
+    @field_validator("person", "title", "link", "source_ref")
+    @classmethod
+    def _line(cls, v: str) -> str:
+        return _one_line(v)
+
+
+def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs", "manual"], now: datetime,
+                   people: Iterable[str] | None = None) -> int:
+    """Import a JSON list of {person, date, theme, title, link, source_ref} as suggestions.
+
+    The whole file is validated before anything is written. Returns the number of new entries."""
+    if source not in IMPORT_KINDS:
+        raise ValueError(f"unknown import source: {source!r}")
+    try:
+        raw = json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{file}: {exc}") from exc
+    if not isinstance(raw, list):
+        raise ValueError("the file must hold a JSON list of {person, date, theme, title, link, source_ref}")
+    known = set(people) if people is not None else None
+    entries = []
+    for n, obj in enumerate(raw):
+        try:
+            item = ImportItem.model_validate(obj)
+        except ValidationError as exc:
+            raise ValueError(f"entry {n}: {exc}") from exc
+        if known is not None and item.person not in known:
+            raise ValueError(f"entry {n}: unknown person {item.person!r}")
+        entries.append(new_entry(person=item.person, day=item.date, theme=item.theme, kind=IMPORT_KINDS[source],
+                                 title=item.title, link=item.link, source=source, source_ref=item.source_ref,
+                                 now=now))
+    return upsert_suggestions(store, entries)
+
+
+def forget(store: JsonlStore, person: str, identities: Iterable[str] = ()) -> dict:
+    """Remove a person's evidence, role changes, time-off coverage and levels (by their identities,
+    github:<login> / linear:<id>) from the current data."""
+    idents = set(identities)
+    counts = {}
+    for key, cls in (("evidence", EvidenceEntry), ("role_changes", RoleChange),
+                     ("time_off_coverage", TimeOffCoverage)):
+        counts[key] = store.delete(cls, [r.id for r in store.load(cls) if r.person == person])
+    counts["levels"] = store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity in idents])
+    searched = store.read_state(SEARCHED_STATE)
+    if person in searched:
+        del searched[person]
+        store.write_state(SEARCHED_STATE, searched)
+    return {"person": person, **counts, "warning": FORGET_WARNING}

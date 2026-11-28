@@ -168,3 +168,13 @@ def test_partition_write_is_atomic(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         s.write_partition("snapshots/metrics/2026-11.jsonl", {"x": {"id": "x", "v": 2}})
     _assert_untouched(tmp_path, before)
+
+
+def test_delete_removes_ids_across_partitions_and_drops_empty_files(tmp_path):
+    s = JsonlStore(tmp_path)
+    s.upsert([issue("a", created="2026-10-03"), issue("b", created="2026-10-04"), issue("c", created="2026-11-01")])
+    assert s.delete(Issue, ["a", "c", "missing"]) == 2
+    assert [i.id for i in s.load(Issue)] == ["b"]
+    assert sorted(p.name for p in (tmp_path/"raw/linear/issues").iterdir()) == ["2026-10.jsonl"]
+    assert s.delete(Issue, ["a"]) == 0
+    assert JsonlStore(tmp_path / "empty").delete(Issue, ["a"]) == 0

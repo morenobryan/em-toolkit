@@ -9,7 +9,8 @@
      "history": [{"count": 8, "points": 3, "cycle_days": 7.0, "assignee": "bo",
                   "done_days_ago": 10}],                            # completed issues for P85s
      "issues": [{"id", "key", "title", "assignee", "points", "state", "created", "started",
-                 "started_by", "done", "events", "comments", "relations", "legacy"}],
+                 "started_by", "done", "events", "comments", "relations", "labels", "project", "milestone",
+                 "legacy"}],
      "prs": [{"number", "author", "keys", "created", "first_commit", "updated", "merged"}],
      "reviews": [{"pr": number, "author", "at", "state"}],
      "time_off": [{"person", "start", "end", "half_day", "source"}],
@@ -26,6 +27,7 @@ Issue keys:
 - "events": extra [{"at", "kind", "from", "to", "by"}] history entries.
 - "comments": [{"at", "by"}] comment metadata (no body).
 - "relations": [("blocks", other_issue_id)]: this issue blocks the other one.
+- "labels", "project", "milestone": label names, project id and milestone id.
 - "legacy": True strips every actor from the history and stores no comments, like data
   synced before actors existed.
 
@@ -108,6 +110,8 @@ def _issue(spec: dict, team, now: datetime) -> tuple[Issue, list[IssueEvent], li
         estimate=spec.get("points"), assignee_id=assignee, state_id=STATE_IDS[state], created_at=created,
         started_at=started, completed_at=done if state == "done" else None, updated_at=max(stamps),
         relations=[Relation(type=t, issue_id=other) for t, other in spec.get("relations", [])],
+        labels=list(spec.get("labels", [])), project_id=spec.get("project"),
+        project_milestone_id=spec.get("milestone"),
     )
     return issue, events, comments
 

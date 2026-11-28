@@ -6,6 +6,7 @@ Everything is written to the data repo only. `register` adds the commands to the
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -18,6 +19,8 @@ from pydantic import TypeAdapter
 from em.compute import build_context
 from em.people.availability import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
+from em.people.evidence import EvidenceEntry, add_manual, forget, get, import_entries, set_status
+from em.people.finders import find_evidence
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
@@ -25,6 +28,7 @@ from em.pipeline import data_as_of, load_config, load_holidays
 from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
 from em.plan.timeoff import active_time_off
 from em.runlog import last_success
+from em.sources.github import GitHubClient
 from em.store.jsonl import JsonlStore
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
@@ -162,11 +166,134 @@ def _slipping_text(s: dict) -> list[str]:
     return lines
 
 
+def _review(data: Path, entry_id: str, status: str | None, now: str | None, theme: str | None = None,
+            note: str | None = None) -> EvidenceEntry:
+    store = JsonlStore(data)
+    try:
+        current = get(store, entry_id)
+        return set_status(store, entry_id, status or current.status, _now(now), theme=theme, note=note)
+    except KeyError:
+        _fail(f"no evidence entry {entry_id!r}")
+    except ValueError as exc:
+        _fail(str(exc))
+
+
+def _evidence_text(e: EvidenceEntry) -> str:
+    return f"{e.id}  {e.person}  {e.date}  {e.status}  {e.theme}  {e.title}  {e.link}"
+
+
 def register(person_app: typer.Typer) -> None:
     levels_app = typer.Typer(help="Engineer levels by identity (private data store).", no_args_is_help=True)
     peers_app = typer.Typer(help="Peer comparison switch (off until approved).", no_args_is_help=True)
+    evidence_app = typer.Typer(help="Private evidence log for calibration (data repo only).", no_args_is_help=True)
     person_app.add_typer(levels_app, name="levels")
     person_app.add_typer(peers_app, name="peers")
+    person_app.add_typer(evidence_app, name="evidence")
+
+    @evidence_app.command("find")
+    def evidence_find(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                      now: NowOpt = None) -> None:
+        """Run the enabled evidence finders; new items land as suggestions."""
+        ctx, store, cfg, _, _ = _inputs(config, data, team, None, now)
+        token = os.environ.get("GITHUB_TOKEN")
+        out = find_evidence(ctx, store, cfg, ctx.now, client=GitHubClient(token) if token else None)
+        for source, n in out["added"].items():
+            typer.echo(f"{source}: {n} new")
+        for source, reason in out["skipped"].items():
+            typer.echo(f"{source}: skipped ({reason})")
+
+    @evidence_app.command("list")
+    def evidence_list(person: Annotated[Optional[str], typer.Option("--person", help="Person id.")] = None,
+                      status: Annotated[Optional[str], typer.Option("--status", help="suggested, accepted or dismissed.")] = None,
+                      data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
+        """List evidence entries, by person then date."""
+        rows = [e for e in JsonlStore(data).load(EvidenceEntry)
+                if (person is None or e.person == person) and (status is None or e.status == status)]
+        rows.sort(key=lambda e: (e.person, e.date, e.id))
+        if json_out:
+            typer.echo(json.dumps([e.model_dump(mode="json") for e in rows], sort_keys=True, indent=2,
+                                  ensure_ascii=False))
+            return
+        if not rows:
+            typer.echo("no evidence entries")
+        for e in rows:
+            typer.echo(_evidence_text(e))
+
+    @evidence_app.command("accept")
+    def evidence_accept(entry_id: Annotated[str, typer.Argument(metavar="ID")], data: DataOpt = Path("data"),
+                        now: NowOpt = None) -> None:
+        """Accept a suggested entry."""
+        typer.echo(f"accepted: {_review(data, entry_id, 'accepted', now).id}")
+
+    @evidence_app.command("dismiss")
+    def evidence_dismiss(entry_id: Annotated[str, typer.Argument(metavar="ID")], data: DataOpt = Path("data"),
+                         now: NowOpt = None) -> None:
+        """Dismiss an entry; finders never bring it back."""
+        typer.echo(f"dismissed: {_review(data, entry_id, 'dismissed', now).id}")
+
+    @evidence_app.command("edit")
+    def evidence_edit(entry_id: Annotated[str, typer.Argument(metavar="ID")],
+                      theme: Annotated[Optional[str], typer.Option("--theme", help="delivery, leadership, collaboration or growth.")] = None,
+                      note: Annotated[Optional[str], typer.Option("--note", help="Bryan's note.")] = None,
+                      data: DataOpt = Path("data"), now: NowOpt = None) -> None:
+        """Change an entry's theme or note (its status is kept)."""
+        if theme is None and note is None:
+            _fail("pass --theme and/or --note")
+        e = _review(data, entry_id, None, now, theme=theme, note=note)
+        typer.echo(_evidence_text(e))
+
+    @evidence_app.command("add")
+    def evidence_add(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
+                     on: Annotated[str, typer.Option("--date", help="Date (YYYY-MM-DD).")],
+                     theme: Annotated[str, typer.Option("--theme", help="delivery, leadership, collaboration or growth.")],
+                     title: Annotated[str, typer.Option("--title", help="One line, at most 120 characters.")],
+                     link: Annotated[str, typer.Option("--link", help="Link to the work or the private note.")],
+                     team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                     now: NowOpt = None) -> None:
+        """Record evidence Bryan states himself; it lands accepted."""
+        day = _date(on)
+        if person not in {p.id for p in _team(config, data, team).people}:
+            _fail(f"unknown person: {person!r}")
+        try:
+            e = add_manual(JsonlStore(data), person, day, theme, title, link, accepted=True, now=_now(now))
+        except ValueError as exc:
+            _fail(str(exc))
+        typer.echo(f"accepted: {e.id}")
+
+    @evidence_app.command("import")
+    def evidence_import(file: Annotated[Path, typer.Option("--file", help="JSON list of {person, date, theme, title, link, source_ref}.")],
+                        source: Annotated[str, typer.Option("--source", help="design_docs or manual.")],
+                        team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
+                        now: NowOpt = None) -> None:
+        """Import entries as suggestions (no quotes: title, theme and link only)."""
+        if source not in ("design_docs", "manual"):
+            _fail("--source must be design_docs or manual")
+        if _load(config, data).evidence.sources.get(source) != "on":
+            _fail(f"evidence source {source} is off")
+        people = {p.id for p in _team(config, data, team).people}
+        try:
+            n = import_entries(JsonlStore(data), file, source, _now(now), people=people)  # type: ignore[arg-type]
+        except ValueError as exc:
+            _fail(str(exc))
+        typer.echo(f"imported {n} new suggestions")
+
+    @person_app.command("forget")
+    def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],
+                      yes: Annotated[bool, typer.Option("--yes", help="Confirm the deletion.")] = False,
+                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+        """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
+        if not yes:
+            _fail("this deletes the person's records; pass --yes to confirm")
+        match = next((p for p in _team(config, data, team).people if p.id == person), None)
+        identities = [] if match is None else [
+            *([f"github:{match.github}"] if match.github else []),
+            *([f"linear:{match.linear_id}"] if match.linear_id else [])]
+        out = forget(JsonlStore(data), person, identities)
+        typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
+                   f"{out['time_off_coverage']} time-off coverage, {out['levels']} levels")
+        if match is None:
+            typer.echo("note: not in the team config, so levels (kept by identity) were not matched")
+        typer.echo(out["warning"])
 
     @person_app.command("set")
     def person_set(key: Annotated[str, typer.Argument(help="Dotted key, e.g. slipping.window_weeks.")],
