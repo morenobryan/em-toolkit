@@ -38,6 +38,7 @@ class Person(ConfigModel):
     company_start: date | None = None
     team_start: date
     team_end: date | None = None
+    level: str | None = None
     allocation: float = Field(default=1.0, gt=0, le=1)
     internal_transfer: bool = False
     review: Review = Field(default_factory=Review)

@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from em.model import Cycle, Issue, IssueEvent, LinearUser, Project, ProjectMilestone, State, TeamSettings
+from em.model import Cycle, Issue, IssueComment, IssueEvent, LinearUser, Project, ProjectMilestone, State, TeamSettings
 from em.sources import SourceError, backfill_since
 from em.sources.linear import LinearClient, fetch_settings, sync_linear
 from em.store.jsonl import JsonlStore
@@ -309,3 +309,67 @@ def test_sync_full_history_ignores_cursor(tmp_path):
     team = example_team()
     assert (json.loads(issue_calls()[0].request.content)["variables"]["since"]
             == backfill_since(NOW, team.backfill_months))
+
+
+def _signal_pages():
+    page, settings = _planning_pages()
+    first = page["data"]["issues"]["nodes"][0]
+    first["history"]["nodes"][0]["actor"] = {"id": "lin-alex"}
+    first["history"]["nodes"][1]["actor"] = None
+    first["comments"] = {"nodes": [
+        {"id": "c1", "createdAt": "2026-11-05T09:00:00.000Z", "user": {"id": "lin-blake"}},
+        {"id": "c2", "createdAt": "2026-11-06T09:00:00.000Z", "user": None}]}
+    settings["data"]["team"]["projects"]["nodes"][0]["lead"] = {"id": "lin-alex"}
+    return page, settings
+
+
+@respx.mock
+def test_history_actor_parsed(tmp_path):
+    page, settings = _signal_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    evs = {e.id: e for e in JsonlStore(tmp_path).load(IssueEvent)}
+    assert evs["h1:state"].actor_id == "lin-alex"
+    assert evs["h2:estimate"].actor_id is None
+
+
+@respx.mock
+def test_comments_stored_without_body(tmp_path):
+    page, settings = _signal_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    got = {c.id: c for c in JsonlStore(tmp_path).load(IssueComment)}
+    assert (got["c1"].issue_id, got["c1"].author_id) == ("iss-001", "lin-blake")
+    assert got["c2"].author_id is None
+    rows = [json.loads(line) for f in (tmp_path / "raw" / "linear" / "issue_comments").glob("*.jsonl")
+            for line in f.read_text().splitlines()]
+    assert rows and all("body" not in r for r in rows)
+    from em.sources.linear import ISSUES_QUERY
+    assert "comments(last: 50) { nodes { id createdAt user { id } } }" in ISSUES_QUERY
+    assert "body" not in ISSUES_QUERY
+
+
+@respx.mock
+def test_project_lead_parsed(tmp_path):
+    page, settings = _signal_pages()
+    _planning_route(respx, page, settings)
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    assert next(p for p in JsonlStore(tmp_path).load(Project) if p.id == "p1").lead_id == "lin-alex"
+
+
+def test_old_events_without_actor_load(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.upsert([IssueEvent(id="e:state", issue_id="a", at=NOW, kind="state", from_value="x", to_value="y")])
+    f = next((tmp_path / "raw" / "linear" / "issue_events").glob("*.jsonl"))
+    row = json.loads(f.read_text().strip())
+    row.pop("actor_id", None)
+    f.write_text(json.dumps(row) + "\n")
+    assert store.load(IssueEvent)[0].actor_id is None
+
+
+@respx.mock
+def test_sync_without_comments_or_actor_still_works(tmp_path):
+    page, settings = _planning_pages()
+    _planning_route(respx, page, settings)
+    assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
+    assert JsonlStore(tmp_path).load(IssueComment) == []

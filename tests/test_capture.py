@@ -260,3 +260,43 @@ def test_cli_validate_capture_returns_low_confidence_items(tmp_path):
         "question": "Did blake commit to: Write the runbook?",
         "item": {"title": "Write the runbook", "owner_kind": "report", "person_id": "blake", "due": None,
                  "confidence": "low", "evidence": "the runbook was mentioned in passing"}}]
+
+
+# ------------------------------------------------------------ impact (Project 5)
+
+MEMBERS = ["alex", "blake"]
+
+
+def impact(**kw):
+    base = dict(person_id="alex", theme="leadership", title="Led the release rollback", evidence="Alex ran the rollback")
+    base.update(kw)
+    return base
+
+
+def impact_result(items, meeting_type="report_1on1", **kw):
+    base = dict(event_id="e1", meeting_type=meeting_type, impact=items)
+    if meeting_type == "retro":
+        base["retro"] = {}
+    base.update(kw)
+    return base
+
+
+def test_capture_impact_validation():
+    res, _ = validate_capture(impact_result([impact(evidence=" quote ")]), [], cfg(), members=MEMBERS)
+    assert res.impact[0].evidence == "quote" and res.impact[0].private_note_link is None
+    res, _ = validate_capture(impact_result([impact()], meeting_type="retro"), [], cfg(), members=MEMBERS)
+    assert len(res.impact) == 1
+    for mt in ("manager_1on1", "daily"):
+        with pytest.raises(CaptureError, match="impact"):
+            validate_capture(impact_result([impact()], meeting_type=mt), [], cfg(), members=MEMBERS)
+    with pytest.raises(CaptureError, match="not a team member"):
+        validate_capture(impact_result([impact(person_id="zed")]), [], cfg(), members=MEMBERS)
+    with pytest.raises(CaptureError, match="no team members"):
+        validate_capture(impact_result([impact()]), [], cfg())
+    for bad in ("", "   "):
+        with pytest.raises(CaptureError, match="evidence"):
+            validate_capture(impact_result([impact(evidence=bad)]), [], cfg(), members=MEMBERS)
+    with pytest.raises(CaptureError, match="evidence"):
+        validate_capture(impact_result([impact(evidence="x" * 201)]), [], cfg(), members=MEMBERS)
+    with pytest.raises(CaptureError, match="title"):
+        validate_capture(impact_result([impact(title="x" * 121)]), [], cfg(), members=MEMBERS)

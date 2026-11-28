@@ -98,3 +98,9 @@ def test_all_shipped_configs_load():
         load_team(p)
     load_catalogue(Path("config/metrics.yaml"))
     load_storage(Path("config/storage.example.yaml"))
+
+
+def test_person_level_optional():
+    p = Person(id="a", name="A", team_start=date(2026, 1, 1))
+    assert p.level is None
+    assert Person(id="a", name="A", team_start=date(2026, 1, 1), level="senior").level == "senior"

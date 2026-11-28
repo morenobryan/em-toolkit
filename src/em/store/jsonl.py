@@ -99,6 +99,28 @@ class JsonlStore:
             else:
                 path.unlink()
 
+    def delete(self, cls: type[Record], ids: Iterable[str]) -> int:
+        """Remove records of one type by id from every partition; emptied files are dropped.
+        Returns the number of records removed."""
+        wanted = set(ids)
+        d = self._dir(cls)
+        if not wanted or not d.exists():
+            return 0
+        removed = 0
+        for path in sorted(d.glob("*.jsonl")):
+            current = self._read_lines(path)
+            gone = [k for k in current if k in wanted]
+            if not gone:
+                continue
+            for k in gone:
+                del current[k]
+            removed += len(gone)
+            if current:
+                atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
+            else:
+                path.unlink()
+        return removed
+
     def load(self, model_cls: type[R]) -> list[R]:
         """All records of a type. Ids are unique: should an id appear in several partitions
         (a store written before partition moves were handled), the last partition wins."""

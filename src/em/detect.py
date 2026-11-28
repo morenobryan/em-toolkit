@@ -226,7 +226,7 @@ def detect_team(linear: LinearClient, github: GitHubClient, team_key: str, now: 
     team = _find_team(linear, team_key)
     settings, states, labels, users = _parse_settings(_fetch_team(linear, team["id"]))
     since = backfill_since(now, 12)
-    issues, _ = fetch_issues(linear, team["id"], since)
+    issues, _, _ = fetch_issues(linear, team["id"], since)
 
     linked = _linked_prs(issues)
     repo_names = sorted(r for r, prs in linked.items() if len(prs) >= MIN_REPO_PRS)

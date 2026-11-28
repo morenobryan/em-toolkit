@@ -103,6 +103,24 @@ class GitHubClient:
             url = resp.links.get("next", {}).get("url")
             params = None  # the next link already carries the query
 
+    def search_issues(self, q: str) -> tuple[list[dict], bool]:
+        """All pages of `GET /search/issues?q=...`; returns (items, complete). `complete` is False when
+        any page reported `incomplete_results` (the search timed out and the items may be partial)."""
+        url: str | None = self.base_url + "/search/issues"
+        params: dict | None = {"q": q, "per_page": 100}
+        items: list[dict] = []
+        complete = True
+        while url:
+            resp = self._request(url, params)
+            body = self._json(resp)
+            if not isinstance(body, dict):
+                raise SourceError("GitHub search returned an unexpected body")
+            items += body.get("items") or []
+            complete = complete and not body.get("incomplete_results", False)
+            url = resp.links.get("next", {}).get("url")
+            params = None
+        return items, complete
+
 
 def _ts(s: str | None) -> datetime | None:
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None

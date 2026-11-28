@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from typing import Literal
 
@@ -54,6 +55,14 @@ class HealthCheckEntry(ConfigModel):
     evidence: str
 
 
+class ImpactItem(ConfigModel):
+    person_id: str
+    theme: Literal["delivery", "leadership", "collaboration", "growth"]
+    title: str
+    evidence: str
+    private_note_link: str | None = None
+
+
 class CaptureResult(ConfigModel):
     event_id: str
     meeting_type: MeetingType
@@ -65,6 +74,7 @@ class CaptureResult(ConfigModel):
     growth_mentions: list[str] = []
     retro: RetroPart | None = None
     health_check: list[HealthCheckEntry] = []
+    impact: list[ImpactItem] = []
 
 
 def _norm(title: str) -> str:
@@ -97,15 +107,45 @@ def validate_health_check(res: CaptureResult, evidence_max: int, health_topics: 
             raise CaptureError(f"health_check {e.topic} evidence: {len(e.evidence)} characters, max {evidence_max}")
 
 
+IMPACT_TITLE_MAX = 120
+
+
+def validate_impact(res: CaptureResult, evidence_max: int, members: Iterable[str] | None) -> None:
+    """Check (and clean in place) the impact entries: report 1:1s and retros only, team members only,
+    a short title and a non-empty evidence quote of at most `evidence_max` characters."""
+    if not res.impact:
+        return
+    if res.meeting_type not in ("report_1on1", "retro"):
+        raise CaptureError(f"impact is only allowed for report_1on1 and retro, not {res.meeting_type}")
+    if members is None:
+        raise CaptureError("impact given but no team members are known")
+    known = set(members)
+    for i in res.impact:
+        if i.person_id not in known:
+            raise CaptureError(f"impact: {i.person_id!r} is not a team member")
+        i.title = i.title.strip()
+        i.evidence = i.evidence.strip()
+        if not i.title:
+            raise CaptureError(f"impact {i.person_id} title: value is required")
+        if len(i.title) > IMPACT_TITLE_MAX:
+            raise CaptureError(f"impact {i.person_id} title: {len(i.title)} characters, max {IMPACT_TITLE_MAX}")
+        if not i.evidence:
+            raise CaptureError(f"impact {i.person_id} evidence: value is required")
+        if len(i.evidence) > evidence_max:
+            raise CaptureError(f"impact {i.person_id} evidence: {len(i.evidence)} characters, max {evidence_max}")
+
+
 def validate_capture(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig,
-                     health_topics: list[str] | None = None) -> tuple[CaptureResult, list[str]]:
+                     health_topics: list[str] | None = None,
+                     members: Iterable[str] | None = None) -> tuple[CaptureResult, list[str]]:
     """Parse and check a capture. Returns the cleaned result plus questions for Bryan."""
-    res, questions, _ = validate_capture_detail(raw, known_items, cfg, health_topics)
+    res, questions, _ = validate_capture_detail(raw, known_items, cfg, health_topics, members)
     return res, questions
 
 
 def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: CeremoniesConfig,
-                            health_topics: list[str] | None = None
+                            health_topics: list[str] | None = None,
+                            members: Iterable[str] | None = None
                             ) -> tuple[CaptureResult, list[str], list[NewItem]]:
     """As validate_capture, plus the cleaned low-confidence items, aligned with the questions."""
     res = CaptureResult.model_validate(raw)
@@ -146,6 +186,7 @@ def validate_capture_detail(raw: dict, known_items: list[ActionItem], cfg: Cerem
         res.retro.themes = clean_list(res.retro.themes, "retro.themes")
 
     validate_health_check(res, limit, health_topics)
+    validate_impact(res, limit, members)
 
     known = {k.id: k for k in known_items}
     for u in res.updates:
