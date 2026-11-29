@@ -184,7 +184,7 @@ def _sync_prs(client: GitHubClient, store: JsonlStore, repo: str, keys: list[str
         done = False
         for p in page:
             updated = p["updated_at"]
-            if (cursor and updated <= cursor) or updated < floor:
+            if (cursor and updated < cursor) or updated < floor:  # 1 s resolution: the cursor second is reread (M1)
                 done = True
                 break
             at = parse_ts(updated)

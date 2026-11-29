@@ -94,14 +94,38 @@ def test_first_deploy_is_baseline(tmp_path):
 
 @respx.mock
 def test_unchanged_prs_not_refetched(tmp_path):
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    first = sync_github(gh(), store, example_team(), {}, NOW)
+    for path in (tmp_path / "raw" / "github" / "deploys").glob("*.jsonl"):
+        path.unlink()
+    respx.clear()
     seen = []
     mock_github(respx, seen=seen)
-    r = sync_github(gh(), JsonlStore(tmp_path), example_team(), {"github:example-org/app": "2026-11-12T10:00:00Z"}, NOW)
+    r = sync_github(gh(), store, example_team(), first.cursors, NOW)
+    # PR 43 sits exactly on the cursor, so it is listed again (M1), but it is stored unchanged
     assert r.ok and r.records["pull_requests"] == 0
     assert not any("/pulls/" in u for u in seen)
     assert r.cursors == {"github:example-org/app": "2026-11-12T10:00:00Z"}
-    # no deploys stored yet: every deploy in the window is new
+    # no deploys stored: every deploy in the window is new
     assert r.records["deploys"] == 2
+
+
+@respx.mock
+def test_pr_updated_in_the_cursor_second_is_not_skipped(tmp_path):
+    """M1: GitHub times have 1 s resolution, so a PR updated later within the cursor's second
+    has updated_at == cursor and must still be read."""
+    pulls = fx("pulls.json")
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    r1 = sync_github(gh(), store, example_team(), {}, NOW)
+    respx.clear()
+    edited = [pulls[0], {**pulls[1], "updated_at": pulls[0]["updated_at"], "title": "EXA-12 add widget (edited)"}]
+    mock_github(respx)
+    respx.get(API + R + "/pulls").mock(return_value=httpx.Response(200, json=edited))
+    r2 = sync_github(gh(), store, example_team(), r1.cursors, NOW)
+    assert r2.ok and r2.records["pull_requests"] == 1
+    assert {p.number: p.title for p in store.load(PullRequest)}[42] == "EXA-12 add widget (edited)"
 
 
 @respx.mock
@@ -391,3 +415,12 @@ def test_full_history_refetches_prs_already_stored(tmp_path):
     r = sync_github(gh(), store, example_team(), {}, NOW, full_history=True)
     assert r.ok and r.records["pull_requests"] == 3
     assert any("/pulls/42/files" in u for u in seen)
+
+
+@respx.mock
+def test_peer_pr_activity_rereads_the_cursor_second():
+    """M1, peer store: a PR updated within the cursor's second is still read."""
+    from em.pipeline import _pr_activity
+    mock_github(respx)
+    prs, _ = _pr_activity(gh(), "example-org/app", "2026-11-12T10:00:00Z", "2026-01-01T00:00:00Z")
+    assert [p.number for p in prs] == [43]

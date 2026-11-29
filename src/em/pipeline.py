@@ -188,7 +188,7 @@ def _pr_activity(client: GitHubClient, repo: str, cursor: str | None, since: str
     for p in client.paginate(f"/repos/{repo}/pulls",
                              {"state": "all", "sort": "updated", "direction": "desc", "per_page": 100}):
         updated = p["updated_at"]
-        if (cursor and updated <= cursor) or updated < floor:
+        if (cursor and updated < cursor) or updated < floor:  # 1 s resolution: the cursor second is reread (M1)
             break
         pr_id = f"{repo}#{p['number']}"
         prs.append(PullRequest(id=pr_id, repo=repo, number=p["number"],
