@@ -1353,6 +1353,15 @@
      "--json"
     ],
     "req": false
+   },
+   {
+    "default": "False",
+    "help": "Recompute instead of reusing today's snapshot.",
+    "name": "fresh",
+    "opts": [
+     "--fresh"
+    ],
+    "req": false
    }
   ]
  },

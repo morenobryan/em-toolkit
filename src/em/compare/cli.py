@@ -340,7 +340,9 @@ def _fmt(x) -> str:
 
 @compare_app.command("report")
 def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
-           now: NowOpt = None, json_out: JsonOpt = False) -> None:
+           now: NowOpt = None, json_out: JsonOpt = False,
+           fresh: Annotated[bool, typer.Option("--fresh", help="Recompute instead of reusing today's snapshot.")] = False,
+           ) -> None:
     """Where we stand against the company range, and what to learn from it. No team is named."""
     from em.compare.report import build_report
     from em.pipeline import load_holidays
@@ -349,7 +351,7 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
     _load(config, data, quiet=True)
     try:
         rep = build_report(JsonlStore(data), data, config, _our_team(config, data, team), now_or(now),
-                           load_holidays(config, data))
+                           load_holidays(config, data), reuse=not fresh)
     except (OSError, ValueError) as exc:
         _quiet_fail(exc)
     if json_out:
