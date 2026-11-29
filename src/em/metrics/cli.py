@@ -130,7 +130,8 @@ def baseline_reset(
     series_start: Annotated[bool, typer.Option(
         "--series-start",
         help="Also move the persisted series start of all areas of the team to the ISO week of "
-             "--from, so no rows are emitted before it (Ruling R7).")] = False,
+             "--from, so no rows are emitted before it (Ruling R7); cycles ending after the start "
+             "week count.")] = False,
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
 ) -> None:
     """Record a process change so XmR limits restart at --from."""
