@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from datetime import date, datetime
+from pathlib import PurePosixPath
 
 from em.config import (
     SECTIONS, Cycles, Estimates, Incidents, Person, RepoConfig, Review, TeamConfig, WorkTypes, Workflow,
@@ -132,7 +133,7 @@ def _detect_repo(github: GitHubClient, repo: str, team_key: str) -> RepoConfig:
         flows = github.get(f"/repos/{repo}/actions/workflows") or {}
         for w in flows.get("workflows", []) if isinstance(flows, dict) else flows:
             if "deploy" in (w.get("name") or "").lower() or "deploy" in (w.get("path") or "").lower():
-                wf_file = w["path"]
+                wf_file = PurePosixPath(w["path"]).name  # the runs endpoint takes the file name, not the path
                 break
         source, status = ("workflow", "needs_review") if wf_file else ("releases", "needs_review")
         notes.append(f"no production deployments; using {source}" + (f" {wf_file}" if wf_file else ""))

@@ -287,3 +287,16 @@ def test_shared_repo_extracts_every_configured_teams_keys(tmp_path):
     stored = store.load(PullRequest)
     assert {p.number: p.linear_keys for p in stored}[42] == ["EXA-12", "OTH-7"]
     assert [p.number for p in team_prs(SimpleNamespace(team=b, prs=stored))] == [42]
+
+
+@respx.mock
+def test_workflow_file_given_as_a_path_uses_its_file_name(tmp_path):
+    """I1: a config written by an older `em detect` holds `.github/workflows/x.yml`; the runs
+    endpoint needs the bare file name."""
+    mock_github(respx)
+    team = example_team()
+    team.repos[0] = team.repos[0].model_copy(update={
+        "deploy_source": "workflow", "environment": None, "workflow_file": ".github/workflows/deploy.yml"})
+    r = sync_github(gh(), JsonlStore(tmp_path), team, {}, NOW)
+    assert r.ok, r.error
+    assert {d.source for d in JsonlStore(tmp_path).load(Deploy)} == {"workflow"}

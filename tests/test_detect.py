@@ -147,7 +147,8 @@ def test_detect_repos_workflow_and_linked_team():
           {"name": "Deploy prod", "path": ".github/workflows/release.yml"}]
     cfg, todo = detect_team(*mocked_clients(respx, deployments=False, workflows=wf, other_team=True), "ENG", NOW)
     r = cfg.repos[0]
-    assert r.deploy_source == "workflow" and r.workflow_file == ".github/workflows/release.yml"
+    # the runs endpoint takes the file name (or id), not the path: a path is a 404 (I1)
+    assert r.deploy_source == "workflow" and r.workflow_file == "release.yml"
     assert r.attribution == "linked_linear_team" and r.review.status == "needs_review"
     assert any("org/app" in t for t in todo)
 

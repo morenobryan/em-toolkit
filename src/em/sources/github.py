@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 import httpx
@@ -191,7 +192,8 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
         if not rc.workflow_file:
             raise SourceError(f"{repo}: deploy_source workflow needs workflow_file")
         branch = client.get(f"/repos/{repo}")["default_branch"]
-        for run in client.paginate(f"/repos/{repo}/actions/workflows/{rc.workflow_file}/runs",
+        workflow = PurePosixPath(rc.workflow_file).name  # a full path (older `em detect`) is a 404
+        for run in client.paginate(f"/repos/{repo}/actions/workflows/{workflow}/runs",
                                    {"status": "success", "branch": branch, "per_page": 100}):
             # updated_at moves on re-runs; the start time is stable
             at = run.get("run_started_at") or run["created_at"]
