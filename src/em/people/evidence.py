@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from em.model import Record, UtcDatetime, TimeOffCoverage
 from em.plan.timeoff import TimeOff
-from em.people.roles import LevelEntry, RoleChange, identity_key, load_levels
+from em.people.roles import LevelEntry, RoleChange, identity_key
 from em.store.jsonl import JsonlStore
 
 Theme = Literal["delivery", "leadership", "collaboration", "growth"]
@@ -216,7 +216,7 @@ def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), *, to
     for key, cls in (("evidence", EvidenceEntry), ("role_changes", RoleChange),
                      ("time_off_coverage", TimeOffCoverage), ("time_off", TimeOff)):
         counts[key] = store.delete(cls, [r.id for r in store.load(cls) if r.person == person])
-    counts["levels"] = store.delete(LevelEntry, [lv.id for lv in load_levels(store) if lv.identity in idents])
+    counts["levels"] = store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if identity_key(lv.identity) in idents])
     searched = store.read_state(SEARCHED_STATE)
     if person in searched:
         del searched[person]

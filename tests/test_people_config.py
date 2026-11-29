@@ -220,7 +220,7 @@ def test_levels_remove_and_forget_extra_identities(tmp_path):
 
 
 def test_github_identity_case_is_normalised_everywhere(tmp_path):
-    from em.people.roles import load_levels, normalize_identity
+    from em.people.roles import normalize_identity, repair_levels
     assert normalize_identity(" GitHub:Alice ") == "github:alice"
     assert normalize_identity("LINEAR:U-Bo") == "linear:U-Bo"
     with pytest.raises(ValueError):
@@ -234,12 +234,12 @@ def test_github_identity_case_is_normalised_everywhere(tmp_path):
     f.write_text("- {identity: 'GITHUB:Bob', level: L4}\n- {identity: 'github:bob', level: L5}\n")
     assert _cli(tmp_path, data, "levels", "import", "--file", str(f)).exit_code == 0
     assert [(lv.id, lv.level) for lv in JsonlStore(data).load(LevelEntry)] == [("github:bob", "L5")]
-    # Entries stored by an older version are repaired on load; duplicates keep the latest `since`.
+    # Entries stored by an older version are repaired by the levels commands; duplicates keep the latest `since`.
     store = JsonlStore(data)
     store.delete(LevelEntry, ["github:bob"])
     store.upsert([LevelEntry(id="github:Cy", identity="github:Cy", level="L2", since=D(2026, 1, 1)),
                   LevelEntry(id="github:cy", identity="github:cy", level="L3", since=D(2026, 6, 1))])
-    assert [(lv.id, lv.level) for lv in load_levels(store)] == [("github:cy", "L3")]
+    assert [(lv.id, lv.level) for lv in repair_levels(store)] == [("github:cy", "L3")]
     assert [(lv.id, lv.level) for lv in store.load(LevelEntry)] == [("github:cy", "L3")]
 
 
@@ -265,3 +265,40 @@ def test_forget_lowercases_the_team_config_github_login(tmp_path):
                             "--data", str(data), "--now", NOW.isoformat()])
     assert r.exit_code == 0 and "1 levels" in r.output, r.output
     assert store.load(LevelEntry) == []
+
+
+def _old_levels(store):
+    store.upsert([LevelEntry(id="github:Cy", identity="github:Cy", level="L2", since=D(2026, 1, 1)),
+                  LevelEntry(id="github:cy", identity="github:cy", level="L3", since=D(2026, 6, 1)),
+                  LevelEntry(id="github:Dee", identity="github:Dee", level="L4")])
+
+
+def _snapshot(root):
+    return {str(p): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_reading_levels_writes_nothing(tmp_path):
+    from em.people.roles import normalised_levels
+    store = JsonlStore(tmp_path)
+    _old_levels(store)
+    before = _snapshot(tmp_path)
+    got = normalised_levels(store)
+    assert sorted((lv.id, lv.level) for lv in got) == [("github:cy", "L3"), ("github:dee", "L4")]
+    assert _snapshot(tmp_path) == before
+
+
+def test_repair_survives_a_crash_between_its_two_writes(tmp_path, monkeypatch):
+    from em.people.roles import repair_levels
+    store = JsonlStore(tmp_path)
+    _old_levels(store)
+    before = sorted(lv.id for lv in store.load(LevelEntry))
+
+    def boom(*a, **k):
+        raise OSError("crash")
+    monkeypatch.setattr(JsonlStore, "upsert", boom)
+    with pytest.raises(OSError):
+        repair_levels(store)
+    monkeypatch.undo()
+    assert sorted(lv.id for lv in store.load(LevelEntry)) == before  # nothing lost
+    repair_levels(store)
+    assert sorted((lv.id, lv.level) for lv in store.load(LevelEntry)) == [("github:cy", "L3"), ("github:dee", "L4")]

@@ -171,3 +171,4 @@ def test_packet_leaves_out_weeks_the_sync_has_not_covered(tmp_path):
     assert sum(q["stale_weeks"] for q in fresh["output"]) == 0
     assert sum(q["weeks"] for q in stale["output"]) < sum(q["weeks"] for q in fresh["output"])
     assert all(q["median_per_available_week"] != 0 for q in stale["output"] if q["weeks"])
+

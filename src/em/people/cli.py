@@ -25,7 +25,7 @@ from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, i
 from em.people.finders import find_evidence
 from em.people.packet import packet
 from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, peers_store
-from em.people.roles import LevelEntry, RoleChange, load_levels, normalize_identity
+from em.people.roles import LevelEntry, RoleChange, normalised_levels, normalize_identity, repair_levels
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
 from em.pipeline import data_as_of, load_config
@@ -505,7 +505,7 @@ def register(person_app: typer.Typer) -> None:
         """Record one engineer's level by identity."""
         entry = _entry(identity, level, parse_date(since) if since else None)
         store = JsonlStore(data)
-        load_levels(store)  # normalise what an older version stored
+        repair_levels(store)  # normalise what an older version stored
         store.upsert([entry])
         typer.echo(f"{entry.identity}: {entry.level}")
 
@@ -515,7 +515,7 @@ def register(person_app: typer.Typer) -> None:
         """Remove one engineer's level by identity (also for people no longer in the team config)."""
         ident = _identity(identity)
         store = JsonlStore(data)
-        if not store.delete(LevelEntry, [lv.id for lv in load_levels(store) if lv.identity == ident]):
+        if not store.delete(LevelEntry, [lv.id for lv in repair_levels(store) if lv.identity == ident]):
             fail(f"no level recorded for {ident}")
         typer.echo(f"{ident}: removed")
 
@@ -539,7 +539,7 @@ def register(person_app: typer.Typer) -> None:
                 fail(str(exc))
             entries.append(_entry(str(item["identity"]), str(item["level"]), since))
         store = JsonlStore(data)
-        load_levels(store)
+        repair_levels(store)
         store.upsert({e.id: e for e in entries}.values())  # the same identity twice: the later row wins
         typer.echo(f"imported {len(entries)} levels")
 
@@ -601,7 +601,7 @@ def register(person_app: typer.Typer) -> None:
         if person not in {p.id for p in team_cfg.people}:
             fail(f"unknown person: {person!r}")
         store = JsonlStore(data)
-        out = compare(person, peers_store(data), store, team_cfg, cfg, load_levels(store), now_or(now),
+        out = compare(person, peers_store(data), store, team_cfg, cfg, normalised_levels(store), now_or(now),
                       load_holidays(config, data))
         if json_out:
             typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
