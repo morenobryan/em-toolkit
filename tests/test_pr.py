@@ -38,3 +38,19 @@ def test_self_review_case_insensitive():
     ctx.reviews.append(rev.model_copy(update={"id": "self", "pr_id": pr44.id, "author": pr44.author.upper()}))
     r = by_id(compute_pr(ctx), period="2026-W45")
     assert r["pr.unreviewed_share"].value == pytest.approx(0.25)
+
+
+def test_review_after_the_merge_does_not_count():
+    """Sweep M2: a PR whose only review comes after the merge is unreviewed."""
+    from datetime import timedelta
+
+    ctx = synth_ctx()
+    reviewed = {r.pr_id for r in ctx.reviews}
+    bare = next(p for p in ctx.prs if p.merged_at is not None and p.id not in reviewed
+                and p.merged_at >= ctx.weeks[0].start)
+    base = ctx.reviews[0]
+    ctx.reviews.append(base.model_copy(update={"id": "late", "pr_id": bare.id, "author": "someone-else",
+                                               "submitted_at": bare.merged_at + timedelta(hours=3)}))
+    r = by_id(compute_pr(ctx), period="2026-W45")
+    assert r["pr.unreviewed_share"].value == pytest.approx(0.25)
+    assert r["pr.time_to_first_review"].n == 3
