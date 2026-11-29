@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 
 from em.config import Catalogue, ConfigModel
 from em.store.jsonl import atomic_write
+from em.yamlio import safe_load
 
 Role = Literal["signal", "band", "threshold", "health_check"]
 Direction = Literal["higher_better", "lower_better"]
@@ -73,7 +74,7 @@ class HealthConfig(ConfigModel):
 
 
 def load_health(path: Path, catalogue: Catalogue) -> HealthConfig:
-    cfg = HealthConfig.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
+    cfg = HealthConfig.model_validate(safe_load(Path(path).read_text(encoding="utf-8")) or {})
     orders = [a.order for a in cfg.areas]
     if len(set(orders)) != len(orders):
         raise ValueError(f"duplicate area order in {path}: {sorted(orders)}")
@@ -106,7 +107,7 @@ def load_health_topics(config_dir: Path) -> list[str] | None:
     path = Path(config_dir) / "health.yaml"
     if not path.exists():
         return None
-    return HealthConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).health_check_topics
+    return HealthConfig.model_validate(safe_load(path.read_text(encoding="utf-8")) or {}).health_check_topics
 
 
 def load_after_hours(config_dir: Path) -> tuple[time, time]:
@@ -114,7 +115,7 @@ def load_after_hours(config_dir: Path) -> tuple[time, time]:
     section is absent. Only that section is read, so the metric pipeline does not depend on the
     dashboard areas being valid; an invalid window still fails loudly."""
     path = Path(config_dir) / "health.yaml"
-    raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+    raw = (safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
     return AfterHours.model_validate(raw.get("after_hours") or {}).window()
 
 
@@ -138,7 +139,7 @@ def load_dashboard(config_dir: Path, data_dir: Path) -> DashboardConfig:
     p = dashboard_path(config_dir, data_dir)
     if p is None:
         return DashboardConfig()
-    return DashboardConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+    return DashboardConfig.model_validate(safe_load(p.read_text(encoding="utf-8")) or {})
 
 
 def save_dashboard(cfg: DashboardConfig, path: Path) -> None:

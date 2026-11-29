@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 from em.config import ConfigModel
 from em.model import Project, ProjectMilestone
 from em.store.jsonl import atomic_write
+from em.yamlio import safe_load
 
 DATA_PLANNING = Path("config") / "planning.yaml"
 
@@ -71,7 +72,7 @@ def load_planning(config_dir: Path, data_dir: Path) -> PlanningConfig:
     p = planning_path(config_dir, data_dir)
     if p is None:
         return PlanningConfig()
-    return PlanningConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+    return PlanningConfig.model_validate(safe_load(p.read_text(encoding="utf-8")) or {})
 
 
 def save_planning(cfg: PlanningConfig, path: Path) -> None:

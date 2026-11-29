@@ -35,6 +35,7 @@ from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
 from em.team import members_on
+from em.yamlio import safe_load
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
@@ -75,7 +76,7 @@ def _parse_value(raw: str):
     if raw.strip().lower() in ("on", "off"):  # YAML would turn these into booleans
         return raw.strip().lower()
     try:
-        return yaml.safe_load(raw)
+        return safe_load(raw)
     except yaml.YAMLError:
         return raw
 
@@ -534,7 +535,7 @@ def register(person_app: typer.Typer) -> None:
                       data: DataOpt = Path("data")) -> None:
         """Import levels from a file; existing identities are replaced."""
         try:
-            raw = yaml.safe_load(Path(file).read_text(encoding="utf-8"))
+            raw = safe_load(Path(file).read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
             _fail(str(exc))
         if not isinstance(raw, list):

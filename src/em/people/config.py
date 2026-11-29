@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 
 from em.config import ConfigModel
 from em.store.jsonl import atomic_write
+from em.yamlio import safe_load
 
 DATA_PEOPLE = Path("config") / "people.yaml"
 
@@ -98,7 +99,7 @@ def load_people(config_dir: Path, data_dir: Path) -> PeopleConfig:
     if p is None:
         return PeopleConfig()
     try:
-        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        raw = safe_load(p.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise ValueError(f"{p}: {exc}") from exc
     return PeopleConfig.model_validate(raw)

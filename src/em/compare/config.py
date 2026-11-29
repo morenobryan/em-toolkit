@@ -12,6 +12,7 @@ from pydantic import Field, field_validator, model_validator
 
 from em.config import ConfigModel
 from em.store.jsonl import JsonlStore, atomic_write
+from em.yamlio import safe_load
 
 DATA_COMPARE = Path("config") / "compare.yaml"
 STORE_DIR = "compare"
@@ -92,7 +93,7 @@ def load_compare(config_dir: Path, data_dir: Path) -> CompareConfig:
     if p is None:
         return CompareConfig()
     try:
-        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        raw = safe_load(p.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise ValueError(f"{p}: {exc}") from exc
     return CompareConfig.model_validate(raw)

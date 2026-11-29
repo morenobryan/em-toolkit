@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
+from em.yamlio import safe_load
 
 Metric = Literal["deploy_frequency", "lead_time", "change_failure_rate", "recovery_time"]
 _ORDER = ("elite", "high", "medium")
@@ -16,7 +16,7 @@ class Bands:
 
 
 def load_bands(path: Path) -> Bands:
-    return Bands(raw=yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    return Bands(raw=safe_load(Path(path).read_text(encoding="utf-8")))
 
 
 def _meets(th: dict[str, float], v: float) -> bool:

@@ -11,6 +11,7 @@ from pydantic import Field
 
 from em.config import ConfigModel
 from em.store.jsonl import atomic_write
+from em.yamlio import safe_load
 
 Capability = Literal["ok", "missing", "unknown"]
 MeetingType = Literal["report_1on1", "manager_1on1", "retro", "daily"]
@@ -120,7 +121,7 @@ def writable_ceremonies_path(config_dir: Path, data_dir: Path) -> Path:
 
 
 def load_ceremonies(path: Path) -> CeremoniesConfig:
-    raw = yaml.safe_load(Path(path).read_text()) or {}
+    raw = safe_load(Path(path).read_text()) or {}
     return CeremoniesConfig.model_validate(raw)
 
 
