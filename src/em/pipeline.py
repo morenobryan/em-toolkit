@@ -9,7 +9,7 @@ from pathlib import Path
 from em.compute import BANDS_FILE, compute_all
 from em.config import Catalogue, TeamConfig, load_catalogue, load_team, load_teams
 from em.model import PrReview, PullRequest, Record
-from em.runlog import RunRecord, append_run, last_success
+from em.runlog import RunRecord, append_run, last_failed, last_success
 from em.sources import SourceError, SyncResult, backfill_since, iso
 from em.sources.github import GitHubClient, parse_ts, sync_github
 from em.sources.linear import LinearClient, sync_linear
@@ -135,11 +135,13 @@ def run(
     last = last_success(store)
     last.update({s: now for s, r in results.items() if r.ok})
     failed = {s for s, r in results.items() if not r.ok}
+    # A source this run did not sync stays failed if its latest sync failed, as in `em compute`.
+    stale = failed | (last_failed(store) - set(results))
     rows_changed, proposals = 0, []
     error: Exception | None = None
     if compute:
         try:
-            res = compute_all(store, teams, catalogue, now, data_as_of(last), failed, last, bands_path,
+            res = compute_all(store, teams, catalogue, now, data_as_of(last), stale, last, bands_path,
                               load_holidays(config_dir, data_dir), after_hours=load_after_hours(config_dir))
             rows_changed, proposals = res.rows_changed, res.proposals
             rebuild(store, Path(data_dir) / "cache.sqlite")

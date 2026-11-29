@@ -125,3 +125,27 @@ def test_last_failed_reads_each_sources_latest_run(tmp_path):
     assert last_failed(store) == {"github"}
     append_run(store, RunRecord("c", t3, t3, "ok", {"github": SyncResult("github", True)}))
     assert last_failed(store) == set()
+
+
+@respx.mock
+def test_run_of_some_sources_keeps_an_unsynced_sources_latest_failure(tmp_path, monkeypatch):
+    """Review fix (M2): `run(sources={"linear"})` treats GitHub as failed when its latest sync
+    failed, as `em compute` does."""
+    import em.pipeline as pipeline_mod
+    config, data = synth_config_dir(tmp_path), tmp_path / "data"
+    mock_linear_pages(respx, P1, P2)
+    mock_github_5xx(respx)
+    run(config, data, NOW, linear_client(), gh(sleep=lambda s: None))
+    seen = []
+    real = pipeline_mod.compute_all
+
+    def spy(store, teams, catalogue, now, as_of, failed, *a, **kw):
+        seen.append(set(failed))
+        return real(store, teams, catalogue, now, as_of, failed, *a, **kw)
+
+    monkeypatch.setattr(pipeline_mod, "compute_all", spy)
+    respx.reset()
+    mock_linear_pages(respx, P1, P2)
+    rec = run(config, data, NOW, linear_client(), None, sources={"linear"})
+    assert seen == [{"github"}]
+    assert rec.status == "ok"  # the run itself only synced Linear, and that worked
