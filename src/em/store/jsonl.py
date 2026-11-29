@@ -124,17 +124,21 @@ class JsonlStore:
         return removed
 
     def load(self, model_cls: type[R]) -> list[R]:
-        """All records of a type. Ids are unique: should an id appear in several partitions
-        (a store written before partition moves were handled), the last partition wins."""
+        """All records of a type. Ids are unique: should an id appear in several partitions (a crash
+        between writing a moved record and dropping its old copy, or a store written before
+        partition moves were handled), the copy in the most recently written file wins."""
         d = self._dir(model_cls)
         if not d.exists():
             return []
         out: dict[str, R] = {}
-        for path in sorted(d.glob("*.jsonl")):
+        written: dict[str, int] = {}  # id -> mtime of the file its kept copy came from
+        for path in sorted(d.glob("*.jsonl")):  # name order, so the result order stays stable
+            mtime = path.stat().st_mtime_ns
             for line in path.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
                     rec = model_cls.model_validate_json(line)
-                    out[rec.id] = rec
+                    if written.get(rec.id, -1) <= mtime:
+                        out[rec.id], written[rec.id] = rec, mtime
         return list(out.values())
 
     def get(self, model_cls: type[R], rec_id: str, partition: str) -> R | None:

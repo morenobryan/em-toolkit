@@ -282,3 +282,26 @@ def test_cache_version_is_part_of_the_fingerprint(monkeypatch):
     before = sq.fingerprint(store)
     monkeypatch.setattr(sq, "CACHE_VERSION", sq.CACHE_VERSION + 1)
     assert sq.fingerprint(store) != before
+
+
+def test_duplicate_id_after_a_crash_loads_the_newer_copy(tmp_path, monkeypatch):
+    """Review fix (M7): a crash between writing a moved record's new partition and dropping its
+    old one leaves the id in two files; load prefers the more recently written file, not the
+    one that sorts last."""
+    import os
+
+    import pytest
+    s = JsonlStore(tmp_path)
+    s.upsert([issue("a", title="old", created="2026-11-02")])
+    old = tmp_path / "raw/linear/issues/2026-11.jsonl"
+    st = old.stat()
+    os.utime(old, ns=(st.st_atime_ns, st.st_mtime_ns - 10**9))
+
+    def crash(*a, **kw):
+        raise OSError("crash")
+
+    monkeypatch.setattr(JsonlStore, "_drop_moved", crash)
+    with pytest.raises(OSError):
+        s.upsert([issue("a", title="new", created="2026-10-03")])  # moved to the earlier partition
+    assert old.exists() and (tmp_path / "raw/linear/issues/2026-10.jsonl").exists()
+    assert [i.title for i in s.load(Issue)] == ["new"]
