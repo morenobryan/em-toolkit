@@ -11,7 +11,7 @@ Goal: answer planning questions with the forecast exactly as `uv run em plan` gi
 
 1. Run `uv run em data pull`. Then run `uv run em plan show-config --json` for the tracked projects, `artifact_url` and `republish`. If no project is tracked, point Bryan to `em-plan-setup`. Add `--team <KEY>` to the commands below if there are several teams.
 2. Answer from one of these, with `--json`, and nothing else:
-   - "how much should we commit to?": `uv run em plan sprint --json` (optionally `--candidates <comma-separated issue keys>`). Quote the range as given.
+   - "how much should we commit to?": `uv run em plan sprint --json` (optionally `--candidates <comma-separated issue keys>`). Quote the range as given. If `low` and `high` are null, the `note` is "no history yet": say there is no history yet to forecast the sprint from, and give no range.
    - "when will project X be done?" and "are we on track for X?": `uv run em plan project <project> --json`. Quote the finish range with its percentiles, the chance by the target and the notes as given.
    - "what fits by <date>?": `uv run em plan by-date <project> --date <YYYY-MM-DD> --json`. Quote each issue's chance and band as given. For "does the top N make it?", add `--cut <N>`.
    - "what is flagged?" or "how are the projects?": `uv run em plan flags --json`, and `uv run em plan report --json` for the full picture.

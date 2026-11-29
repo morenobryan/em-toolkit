@@ -227,3 +227,21 @@ def test_whatif_target_beyond_horizon_and_current_sprint(tmp_path):
     _close(out["sprint"]["low"], want.low)
     _close(out["sprint"]["high"], want.high)
     assert out["sprint"]["status"] == want.status
+
+
+def test_sprint_whatif_with_no_history_matches_python(tmp_path):
+    """Sweep I2 / Ruling S10: with no history the JS sprint reads "no history yet", as Python does."""
+    from em.store.jsonl import JsonlStore
+    from fixtures.synth import synth_ctx
+    ctx = synth_ctx()
+    ctx.series_start = dict.fromkeys(("flow", "estimation", "velocity", "engineers", "forecast"), None)
+    plan = plan_sprint(ctx, JsonlStore(tmp_path / "s"), [], [], extra_out_days=1.0)
+    (tmp_path / "c.json").write_text(json.dumps(plan.inputs))
+    (tmp_path / "h.js").write_text(
+        'const w = require(process.argv[2]);'
+        'const c = JSON.parse(require("fs").readFileSync(process.argv[3], "utf8"));'
+        'console.log(JSON.stringify(w.sprintWhatIf(c, 1.0)));')
+    r = subprocess.run(["node", str(tmp_path / "h.js"), str(WHATIF), str(tmp_path / "c.json")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"low": plan.low, "high": plan.high, "status": plan.status}

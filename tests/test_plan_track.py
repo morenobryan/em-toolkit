@@ -451,3 +451,20 @@ def test_plan_commands_report_a_bad_config_before_a_bad_now(tmp_path):
         r = runner.invoke(app, ["plan", cmd, "--config", str(ROOT / "config"), "--data", str(data),
                                 "--now", "garbage"])
         assert r.exit_code == 1 and "garbage" not in r.output and r.output.startswith("error: "), cmd
+
+
+def test_report_and_sprint_with_no_history_say_so(tmp_path):
+    """Sweep I2 / Ruling S10: a first run with nothing done yet does not crash planning."""
+    data = tmp_path / "data"
+    plan_ctx([], NOW, store_root=data)
+    (data / "config" / "teams").mkdir(parents=True)
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    save_planning(PlanningConfig(projects=[]), writable_planning_path(data))
+    r = runner.invoke(app, ["plan", "report", "--json", *_base(data)])
+    assert r.exit_code == 0, r.output
+    s = json.loads(r.output)["sprint"]
+    assert s["low"] is None and s["high"] is None and s["note"] == "no history yet"
+    r = runner.invoke(app, ["plan", "report", *_base(data)])
+    assert r.exit_code == 0 and "no history yet" in r.output
+    r = runner.invoke(app, ["plan", "sprint", *_base(data)])
+    assert r.exit_code == 0 and "no history yet" in r.output

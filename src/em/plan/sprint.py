@@ -22,7 +22,8 @@ from em.plan.timeoff import TimeOff, calendar_unreadable
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
-Status = Literal["comfortable", "stretch", "over", "no_candidates"]
+Status = Literal["comfortable", "stretch", "over", "no_candidates", "no_history"]
+NO_HISTORY = "no history yet"  # Ruling S10: no closed history week has throughput to sample
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,8 @@ class SprintPlan:
     cycle_number: int | None
     unit: str
     unit_reason: str
-    low: float
-    high: float
+    low: float | None  # None with no history (Ruling S10)
+    high: float | None
     pulled_in: float
     status: Status
     capacity: Capacity
@@ -53,6 +54,7 @@ class SprintPlan:
     candidates: list[RankedIssue]
     days_left: int | None = None  # the current cycle's days left (from today) when it is the one planned
     calendar_unreadable: int = 0  # members whose calendar the latest import could not read (Ruling Q17)
+    note: str | None = None  # NO_HISTORY when there is no history to simulate from
     # What the planning page needs to rerun the simulation with other days out (not in sprint_json).
     inputs: dict = field(default_factory=dict)
 
@@ -128,10 +130,18 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         for i in rank_issues(issues)]
     pulled = sum(c.size for c in candidates)
 
-    sim = simulate_by_date(pulled, samples, [0.0], ratios, weeks, params.mc_trials, params.seed)
-    low, high = amount_percentiles(sim)
-    status: Status = ("no_candidates" if not candidates else "over" if pulled > high
-                      else "stretch" if pulled > low else "comfortable")
+    low: float | None
+    high: float | None
+    note: str | None = None
+    status: Status
+    if not samples:  # Ruling S10: a first run, nothing done yet
+        low = high = None
+        status, note = "no_history", NO_HISTORY
+    else:
+        sim = simulate_by_date(pulled, samples, [0.0], ratios, weeks, params.mc_trials, params.seed)
+        low, high = amount_percentiles(sim)
+        status = ("no_candidates" if not candidates else "over" if pulled > high
+                  else "stretch" if pulled > low else "comfortable")
 
     cycle_number = next((c.number for c in ctx.cycles if c.id == cycle_id), None)
     cap = person_days(ctx.team, start, end, holidays, records)
@@ -139,7 +149,7 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start=start, end=end, weeks=weeks, source=source, cycle_number=cycle_number,
         unit=unit, unit_reason=reason, low=low, high=high, pulled_in=pulled, status=status,
         capacity=cap, ratio=sum(ratios) / len(ratios), adjusted_since=adjusted_since(records),
-        candidates=candidates, days_left=days_left, calendar_unreadable=calendar_unreadable(store),
+        candidates=candidates, days_left=days_left, calendar_unreadable=calendar_unreadable(store), note=note,
         inputs={"remaining": pulled, "done_samples": samples, "add_samples": [0.0], "ratios": ratios,
                 "weeks": weeks, "final_fraction": final_fraction, "sizes": [c.size for c in candidates], "seed": params.seed,
                 "trials": params.mc_trials,
@@ -152,6 +162,11 @@ def sprint_label(cycle_number: int | None, weeks: int, days_left: int | None) ->
     return label if days_left is None else f"{label}, current sprint, {days_left} days left"
 
 
+def range_text(low: float | None, high: float | None, unit: str) -> str:
+    """"commit <low> to <high> <unit>", or the no-history note (Ruling S10)."""
+    return NO_HISTORY if low is None or high is None else f"commit {low:g} to {high:g} {unit}"
+
+
 def sprint_json(plan: SprintPlan) -> dict:
     """Sources and counts only: no person names."""
     return {
@@ -159,6 +174,7 @@ def sprint_json(plan: SprintPlan) -> dict:
         "source": plan.source, "cycle_number": plan.cycle_number, "days_left": plan.days_left,
         "unit": plan.unit, "unit_reason": plan.unit_reason,
         "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
+        "note": plan.note,
         "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
                      "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
         "calendars_not_read": plan.calendar_unreadable,

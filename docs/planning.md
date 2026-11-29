@@ -10,7 +10,7 @@ Nothing here is one date or one number. A forecast is a range with a confidence:
 - P85: it is done by this date in 85 of 100 comparable runs.
 - P95: it is done by this date in 95 of 100 comparable runs.
 
-"Likely mid-March, very unlikely before March 1" is the shape of a good answer. The sprint recommendation is a range too: the P85 amount is the safe commitment, the P50 amount is the most you should plan, and anything above P50 is likely over-committed.
+"Likely mid-March, very unlikely before March 1" is the shape of a good answer. The sprint recommendation is a range too: the P85 amount is the safe commitment, the P50 amount is the most you should plan, and anything above P50 is likely over-committed. On a first run, before anything is done, there is no history to simulate from: the sprint reads "no history yet" and gives no range.
 
 Scope growth is part of the forecast. For each project the model learns how much new scope appears while the work is done, from the project's own history, or from the team's history (said so on the page) when the project is too new. With no history at all it assumes no growth and flags it.
 

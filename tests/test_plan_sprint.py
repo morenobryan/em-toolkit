@@ -226,3 +226,14 @@ def test_unestimated_team_sprint_is_in_items(monkeypatch):
         update={"estimates": Estimates(scale="none", review=Review(status="detected"))}))
     plan = plan_sprint(ctx, store, [], [])
     assert plan.unit == "items" and plan.high > 0
+
+
+def test_sprint_with_no_history_reads_no_history_yet(tmp_path):
+    """Sweep I2 / Ruling S10: an empty history gives no range and a note, not a crash."""
+    from fixtures.synth import synth_ctx
+    ctx = synth_ctx()
+    ctx.series_start = dict.fromkeys(("flow", "estimation", "velocity", "engineers", "forecast"), None)
+    plan = plan_sprint(ctx, JsonlStore(tmp_path), [], [])
+    assert plan.low is None and plan.high is None
+    assert plan.note == "no history yet" and plan.status == "no_history"
+    assert plan.inputs["done_samples"] == []

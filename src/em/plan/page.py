@@ -48,7 +48,7 @@ STATUS_TEXT = {"on_track": "on track", "at_risk": "at risk", "off_track": "off t
 KIND_TEXT = {"fixed_scope": "fixed scope", "fixed_date": "fixed date"}
 BAND_TEXT = {"will": "will make it", "coin": "coin flip", "wont": "won't make it"}
 SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over-committed",
-               "no_candidates": "no candidates yet"}
+               "no_candidates": "no candidates yet", "no_history": "no history yet"}
 BEYOND = "beyond 2 years"
 
 
@@ -259,20 +259,27 @@ def _sprint_card(s: dict) -> str:
     if s.get("calendars_not_read"):
         off += f" · {unreadable_text(s['calendars_not_read'])}"
     unit = s["unit"]
+    if s["low"] is None or s["high"] is None:  # Ruling S10: no history to simulate from
+        big = '<p class="big">No history yet</p>'
+        rng = "no history yet"
+        meta = '<p class="meta">Nothing done yet to forecast from; the range appears after the first done week.</p>'
+    else:
+        big = f'<p class="big">Commit {_num(s["low"])} to {_num(s["high"])} {escape(unit)}</p>'
+        rng = f'{_num(s["low"])} to {_num(s["high"])}'
+        meta = f'<p class="meta">85% likely to finish {_num(s["low"])}, 50% likely to finish {_num(s["high"])}</p>'
     cands = "".join(f'<li><span class="key">{escape(c["key"])}</span> {escape(c["title"])} ({_num(c["size"])})</li>'
                     for c in s["candidates"])
     return (
         '<section class="card" aria-label="Next sprint">'
         f'<h2>Next sprint · {escape(s["start"])} to {escape(s["end"])} ({escape(label)})</h2>'
-        f'<p class="big">Commit {_num(s["low"])} to {_num(s["high"])} {escape(unit)}</p>'
-        f'<p class="meta">85% likely to finish {_num(s["low"])}, 50% likely to finish {_num(s["high"])}</p>'
+        f'{big}{meta}'
         f'{_unit_line(s)}'
         f'<p>Pulled in: {_num(s["pulled_in"])} {escape(unit)} ({len(s["candidates"])} issues) · '
         f'<b>{escape(SPRINT_TEXT[s["status"]])}</b></p>'
         f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p>'
         '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
         f'<div class="controls">{_out_days("Person-days out")}</div>'
-        f'<p>Commit <b data-o="range">{_num(s["low"])} to {_num(s["high"])}</b> {escape(unit)} · '
+        f'<p>Commit <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
         f'<b data-o="status">{escape(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
         f'<ol class="ranked">{cands}</ol></details>'
         '</section>'
