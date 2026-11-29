@@ -557,3 +557,20 @@ def test_rejected_resume_cursor_starts_over(tmp_path):
     respx.post(URL).mock(side_effect=handler)
     r = sync_linear(client(), store, example_team(), {}, NOW)
     assert r.ok and asked == ["stale", None, "cur-1"] and r.records["issues"] == 150
+
+
+def test_settings_queries_size_every_connection():
+    """Review fix: the team query was ~18k points (250 projects x 50 unsized milestones); every
+    connection is sized and projects are paged at 50."""
+    import re
+
+    from em.sources.linear import SETTINGS_QUERY, TEAM_CONNECTION_QUERY, TEAM_CONNECTIONS, connection_size
+    queries = [SETTINGS_QUERY, *(TEAM_CONNECTION_QUERY % (name, connection_size(name), fields)
+                                 for name, fields in TEAM_CONNECTIONS.items())]
+    for q in queries:
+        conns = re.findall(r"(\w+)(\([^)]*\))?\s*\{\s*nodes", q)
+        assert conns
+        for name, args in conns:
+            assert re.search(r"\bfirst: \d+", args), (name, q)
+    assert int(re.search(r"projects\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50
+    assert int(re.search(r"projectMilestones\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50

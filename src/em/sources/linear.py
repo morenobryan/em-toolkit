@@ -71,6 +71,11 @@ query History($id: String!, $cursor: String) {
 """ % HISTORY_FIELDS
 
 PAGE = 250
+# Projects carry up to MILESTONE_PAGE milestones each, so they are paged smaller: the team query
+# stays near 5,000 complexity points (Linear refuses over 10,000). Milestones beyond
+# MILESTONE_PAGE on one project are not read.
+PROJECT_PAGE = 50
+MILESTONE_PAGE = 50
 RESUME_STATE = "linear-resume"
 
 
@@ -84,8 +89,13 @@ TEAM_CONNECTIONS = {
     "members": "id name email",
     "cycles": "id number startsAt endsAt",
     "projects": "id name state targetDate startDate lead { id } "
-                "projectMilestones { nodes { id name targetDate sortOrder } }",
+                f"projectMilestones(first: {MILESTONE_PAGE}) {{ nodes {{ id name targetDate sortOrder }} }}",
 }
+
+
+def connection_size(name: str) -> int:
+    """Page size of a team sub-connection."""
+    return PROJECT_PAGE if name == "projects" else PAGE
 
 SETTINGS_QUERY = """
 query Settings($teamId: String!) {
@@ -94,7 +104,7 @@ query Settings($teamId: String!) {
 %s
   }
 }
-""" % "\n".join(f"    {name}(first: {PAGE}) {{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }}"
+""" % "\n".join(f"    {name}(first: {connection_size(name)}) {{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }}"
                 for name, fields in TEAM_CONNECTIONS.items())
 
 TEAM_CONNECTION_QUERY = """
@@ -235,7 +245,7 @@ def fetch_team(client: LinearClient, team_id: str) -> dict:
         nodes = list(conn["nodes"])
         cursor = _next_cursor(conn)
         while cursor:
-            page = client.query(TEAM_CONNECTION_QUERY % (name, PAGE, fields),
+            page = client.query(TEAM_CONNECTION_QUERY % (name, connection_size(name), fields),
                                 {"teamId": team_id, "cursor": cursor})
             if not page.get("team"):
                 raise SourceError(f"Linear team not found: {team_id}")
