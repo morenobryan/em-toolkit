@@ -142,3 +142,11 @@ def test_no_events_uses_current_state_and_timestamps():
 def test_work_type_default():
     iss = [issue("I7", state_id="state-todo", labels=["Other"])]
     assert build_timelines(iss, [], example_team())["I7"].work_type == "feature"
+
+
+def test_tshirt_mapping_keys_match_however_they_are_written():
+    """Sweep M1: detect writes keys like "4", the lookup used "4.0"; both spellings now match."""
+    from em.config import Estimates, Review
+
+    est = Estimates(scale="tshirt", mapping={"4": 8.0, "5.0": 13.0}, review=Review(status="detected"))
+    assert points(4.0, est) == 8 and points(5.0, est) == 13 and points(3.0, est) == 3.0

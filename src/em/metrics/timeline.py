@@ -27,7 +27,14 @@ def points(raw: float | None, estimates: Estimates) -> float | None:
     """Map a raw Linear estimate to points via the team's scale (None when not estimated)."""
     if raw is None or estimates.scale == "none":
         return None
-    return estimates.mapping.get(str(float(raw)), float(raw))
+    # Keys are matched by number: detect writes "4", a hand edit may say "4.0" (sweep M1).
+    mapping: dict[str, float] = {}
+    for k, v in estimates.mapping.items():
+        try:
+            mapping[f"{float(k):g}"] = v
+        except ValueError:
+            pass
+    return mapping.get(f"{float(raw):g}", float(raw))
 
 
 def _value_at(series: list[tuple[datetime, object]], t: datetime):
