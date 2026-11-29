@@ -156,8 +156,10 @@ def test_issue_minimised_and_dropped_kinds():
     issue = Issue(id="i1", key="EXA-5", team_id="tm", title="Secret", project_id="p", cycle_id="c1", estimate=3,
                   priority=1, labels=["incident", "Acme Payroll Rewrite"], assignee_id="u1", creator_id="u2", parent_id="i0", state_id="s",
                   created_at=ts, updated_at=ts, relations=[Relation(type="blocks", issue_id="i2")],
-                  pr_urls=["https://github.com/example-org/app/pull/1"], sort_order=1.0)
+                  pr_urls=["https://github.com/example-org/app/pull/1"], sort_order=1.0,
+                  url="https://linear.app/real-org/issue/EXA-5/secret-title")
     out = k(issue)
+    assert out.url is None  # the url holds the real key and a title slug
     assert out.key == "t1-5" and out.title == "" and out.pr_urls == []
     assert (out.cycle_id, out.estimate, out.labels) == ("c1", 3, ["incident"])  # canary label dropped
     assert out.assignee_id == opaque_linear_user("u1")  # M4: no raw Linear user id

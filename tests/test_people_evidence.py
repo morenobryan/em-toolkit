@@ -449,3 +449,31 @@ def test_cli_find_errors_print_a_count(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     assert "cross_team_reviews: 2 people not searched; retried on the next run" in r.output
     assert "ada" not in r.output and "bo" not in r.output
+
+
+def test_finders_link_to_linear_urls_and_relink_stored_references():
+    import dataclasses
+    ctx, store = _setup()
+    find_evidence(ctx, store, _cfg(), NOW)  # synced before urls were fetched: references
+    old = {e.id: e for e in store.load(EvidenceEntry)}
+    assert old and all(e.link.startswith("linear:") for e in old.values())
+    inc = next(e for e in _mine(store, "bo") if e.source == "incidents")
+    set_status(store, inc.id, "accepted", NOW, note="kept")
+    manual = add_manual(store, "bo", date(2026, 11, 2), "delivery", "Shipped x", "linear:issue/EXA-1", True, NOW)
+
+    store.upsert([p.model_copy(update={"url": "https://linear.app/o/project/search-revamp-abc"})
+                  for p in PROJECTS if isinstance(p, Project)])
+    ctx2 = dataclasses.replace(ctx, issues=[i.model_copy(update={"url": f"https://linear.app/o/issue/{i.key}/x"})
+                                            for i in ctx.issues])
+    out = find_evidence(ctx2, store, _cfg(), NOW)
+    assert sum(out["added"].values()) == 0  # same ids: nothing new
+    new = {e.id: e for e in store.load(EvidenceEntry)}
+    assert set(new) == set(old) | {manual.id}
+    for i, e in old.items():
+        assert e.link.startswith("linear:") and new[i].link.startswith("https://linear.app/"), new[i].link
+        if i != inc.id:
+            assert new[i].model_copy(update={"link": e.link}) == e  # only the link changed
+    assert new[inc.id].link == "https://linear.app/o/issue/EXA-91/x" and (new[inc.id].status, new[inc.id].note) == ("accepted", "kept")
+    assert new[manual.id].link == "linear:issue/EXA-1"  # not a found entry: untouched
+    ms = next(e for e in new.values() if e.source_ref == "milestone:ms-1")
+    assert ms.link == "https://linear.app/o/project/search-revamp-abc"  # the project's url

@@ -49,6 +49,7 @@ class Issue(Record):
     key: str
     team_id: str
     title: str
+    url: str | None = None  # the issue's web address; None in data synced before it was fetched
     project_id: str | None = None
     cycle_id: str | None = None
     estimate: float | None = None
@@ -124,6 +125,7 @@ class Project(Record):
     target_date: date | None = None
     start_date: date | None = None
     lead_id: str | None = None
+    url: str | None = None  # the project's web address; None in data synced before it was fetched
 
 
 class ProjectMilestone(Record):

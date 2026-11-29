@@ -174,7 +174,7 @@ def compare_keep(team: CompareTeam, hotfix_branch_prefixes: list[str] = (), hotf
             return rec.model_copy(update={
                 "key": rekey(rec.key), "title": "", "labels": [x for x in rec.labels if x.casefold() in allowed],
                 "pr_urls": [], "project_id": None, "creator_id": None, "assignee_id": person(rec.assignee_id),
-                "parent_id": None, "priority": None, "sort_order": None, "project_milestone_id": None})
+                "parent_id": None, "priority": None, "sort_order": None, "project_milestone_id": None, "url": None})
         if isinstance(rec, IssueEvent):
             update: dict = {"actor_id": None}
             if rec.kind == "assignee":

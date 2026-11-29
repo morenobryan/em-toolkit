@@ -30,7 +30,7 @@ RELATION_PAGE = 25
 # by compute instead of counting as work in progress forever.
 ISSUE_NODE = """
     nodes {
-      id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
+      id identifier title url estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
       archivedAt trashed
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
       labels(first: 50) { nodes { name } }
@@ -89,7 +89,7 @@ TEAM_CONNECTIONS = {
     "labels": "id name",
     "members": "id name email",
     "cycles": "id number startsAt endsAt",
-    "projects": "id name state targetDate startDate lead { id } "
+    "projects": "id name url state targetDate startDate lead { id } "
                 f"projectMilestones(first: {MILESTONE_PAGE}) {{ nodes {{ id name targetDate sortOrder }} }}",
 }
 
@@ -204,7 +204,7 @@ def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project], list[P
         Project(id=p["id"], name=p["name"], status=p["state"],
                 target_date=date.fromisoformat(p["targetDate"]) if p.get("targetDate") else None,
                 start_date=date.fromisoformat(p["startDate"]) if p.get("startDate") else None,
-                lead_id=_id(p.get("lead")))
+                lead_id=_id(p.get("lead")), url=p.get("url"))
         for p in team["projects"]["nodes"]
     ]
     milestones = [
@@ -290,7 +290,7 @@ def _issue(n: dict) -> Issue:
         labels=[l["name"] for l in n["labels"]["nodes"]],
         assignee_id=_id(n.get("assignee")), creator_id=_id(n.get("creator")), parent_id=_id(n.get("parent")),
         state_id=n["state"]["id"],
-        sort_order=n.get("sortOrder"), project_milestone_id=_id(n.get("projectMilestone")),
+        sort_order=n.get("sortOrder"), project_milestone_id=_id(n.get("projectMilestone")), url=n.get("url"),
         created_at=_ts(n["createdAt"]), started_at=_ts(n.get("startedAt")),
         completed_at=_ts(n.get("completedAt")), canceled_at=_ts(n.get("canceledAt")),
         updated_at=_ts(n["updatedAt"]),

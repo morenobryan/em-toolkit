@@ -4,8 +4,9 @@ Each finder returns new `EvidenceEntry` suggestions; `find_evidence` stores only
 so a re-run never duplicates, changes or resurrects an entry. Only current team members with the
 needed identity mapping are considered.
 
-Linear records carry no web URL, so Linear links are references (`linear:issue/EXA-12`,
-`linear:project/<id>`) rather than URLs.
+Links use the record's Linear web URL. Data synced before the URL was fetched has none, so the link
+is a reference (`linear:issue/EXA-12`, `linear:project/<id>`) until a later sync brings the URL;
+`find_evidence` then updates the stored entry's link (and nothing else).
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ def find_project_leads(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig
             continue  # undated, so it may predate the forget: never re-found
         out.append(new_entry(person=person.id, day=proj.start_date or _today(ctx, now), theme="leadership",
                              kind="project_lead", title=short_title(f"Leads project {proj.name}"),
-                             link=f"linear:project/{proj.id}", source="linear_project_lead", source_ref=proj.id,
+                             link=proj.url or f"linear:project/{proj.id}", source="linear_project_lead", source_ref=proj.id,
                              now=now))
     return out
 
@@ -99,13 +100,14 @@ def find_milestones(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, n
 
     for pid, proj in sorted(projects.items()):
         if proj.status == "completed":
-            shipped(leads[proj.lead_id], proj.name, f"project:{pid}", f"linear:project/{pid}", proj.target_date,
+            shipped(leads[proj.lead_id], proj.name, f"project:{pid}", proj.url or f"linear:project/{pid}", proj.target_date,
                     [i for i in ctx.issues if i.project_id == pid])
     for ms in sorted(store.load(ProjectMilestone), key=lambda m: m.id):
         proj = projects.get(ms.project_id)
         if proj is None:
             continue
-        shipped(leads[proj.lead_id], ms.name, f"milestone:{ms.id}", f"linear:project/{proj.id}#milestone/{ms.id}",
+        shipped(leads[proj.lead_id], ms.name, f"milestone:{ms.id}",
+                proj.url or f"linear:project/{proj.id}#milestone/{ms.id}",
                 ms.target_date, [i for i in ctx.issues if i.project_milestone_id == ms.id])
     return out
 
@@ -129,7 +131,7 @@ def find_incidents(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, no
         for person in owners:
             out.append(new_entry(person=person.id, day=_local(ctx, t.done_at), theme="leadership", kind="incident",
                                  title=short_title(f"Incident {issue.key}: {issue.title}"),
-                                 link=f"linear:issue/{issue.key}", source="incidents", source_ref=issue.id, now=now))
+                                 link=issue.url or f"linear:issue/{issue.key}", source="incidents", source_ref=issue.id, now=now))
     return out
 
 
@@ -213,6 +215,17 @@ def find_cross_team_reviews(client: GitHubClient, ctx: ComputeContext, store: Js
     return out
 
 
+def _relink(store: JsonlStore, found: list[EvidenceEntry]) -> int:
+    """Where a stored entry still has a `linear:` reference and the record now has a web URL, update
+    the link and nothing else (status, theme, note and review time stay)."""
+    stored = {e.id: e for e in store.load(EvidenceEntry)}
+    fixed = [stored[e.id].model_copy(update={"link": e.link}) for e in found
+             if e.id in stored and stored[e.id].link.startswith("linear:") and not e.link.startswith("linear:")]
+    if fixed:
+        store.upsert(fixed)
+    return len(fixed)
+
+
 def _after_forget(entries: list[EvidenceEntry], forgotten: dict[str, date]) -> list[EvidenceEntry]:
     return [e for e in entries if e.person not in forgotten or e.date > forgotten[e.person]]
 
@@ -238,7 +251,9 @@ def find_evidence(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, now
         if sources.get(name) != "on":
             skipped[name] = "off"
             continue
-        added[name] = upsert_suggestions(store, _after_forget(finder(ctx, store, cfg, now), forgotten))
+        found = _after_forget(finder(ctx, store, cfg, now), forgotten)
+        _relink(store, found)
+        added[name] = upsert_suggestions(store, found)
     if sources.get("cross_team_reviews") != "on":
         skipped["cross_team_reviews"] = "off"
     elif client is None:

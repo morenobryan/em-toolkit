@@ -96,7 +96,7 @@ def _minimal(rec: Record) -> Record | None:
     if isinstance(rec, Issue):
         return rec.model_copy(update={"title": "", "labels": [], "relations": [], "pr_urls": [], "project_id": None,
                                       "cycle_id": None, "creator_id": None, "parent_id": None, "priority": None,
-                                      "sort_order": None, "project_milestone_id": None})
+                                      "sort_order": None, "project_milestone_id": None, "url": None})
     if isinstance(rec, PullRequest):
         return rec.model_copy(update={"title": "", "body": "", "head_ref": "", "labels": [], "files": [],
                                       "linear_keys": [], "merge_commit_sha": None, "first_commit_at": None,

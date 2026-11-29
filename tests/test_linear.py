@@ -602,3 +602,27 @@ def test_resume_state_older_than_a_day_is_ignored(tmp_path):
     respx.post(URL).mock(side_effect=handler)
     r = sync_linear(client(), store, example_team(), {}, NOW + timedelta(hours=25))
     assert r.ok and asked == [None, "cur-1"]  # started over
+
+
+@respx.mock
+def test_issue_and_project_urls_are_fetched_and_stored(tmp_path):
+    from em.sources.linear import ISSUES_QUERY, TEAM_CONNECTIONS
+    assert " url " in ISSUES_QUERY and "url" in TEAM_CONNECTIONS["projects"].split()
+    page, settings = _planning_pages()
+    page["data"]["issues"]["nodes"][0]["url"] = "https://linear.app/o/issue/EXA-1/x"
+    settings["data"]["team"]["projects"]["nodes"][0]["url"] = "https://linear.app/o/project/p-1"
+    _planning_route(respx, page, settings)
+    assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
+    store = JsonlStore(tmp_path)
+    assert next(i for i in store.load(Issue) if i.id == "iss-001").url == "https://linear.app/o/issue/EXA-1/x"
+    assert next(p for p in store.load(Project) if p.id == "p1").url == "https://linear.app/o/project/p-1"
+
+
+def test_old_issue_and_project_rows_without_url_load(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.upsert([Project(id="p", name="n", status="x")])
+    f = next((tmp_path / "raw" / "linear" / "projects").glob("*.jsonl"))
+    row = json.loads(f.read_text().strip())
+    row.pop("url", None)
+    f.write_text(json.dumps(row) + "\n")
+    assert store.load(Project)[0].url is None
