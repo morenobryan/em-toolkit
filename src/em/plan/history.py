@@ -265,8 +265,9 @@ def sample_basis(
     project's own only with `plan_min_history_weeks` weeks after the baseline, sampled from those
     weeks alone (Ruling Q15); the done basis counts every week."""
     enough = len(series.weeks) >= params.plan_min_history_weeks
-    if enough and any(d > 0 for d in series.done):
-        done, done_basis = list(series.done[-params.plan_own_window_weeks:]), "own"
+    own = list(series.done[-params.plan_own_window_weeks:])
+    if enough and any(d > 0 for d in own):  # the sampled weeks, not the whole series (sweep I3)
+        done, done_basis = own, "own"
     else:
         done, done_basis = [x * share for x in team_samples], "assumed"
     post = series.added[series.growth_from:]

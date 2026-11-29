@@ -251,3 +251,12 @@ def test_choose_unit_never_points_for_an_unestimated_team(tmp_path):
     for requested in ("auto", "points"):
         unit, why = choose_unit(store, "EXA", requested, False, unestimated=True)
         assert unit == "items" and "estimate" in why
+
+
+def test_paused_project_falls_back_to_the_team_not_zero():
+    """Sweep I3: work in old weeks, but nothing in the sampled 8 weeks, is "assumed", not all zeros."""
+    p = CatalogueParams()
+    weeks = [f"W{n:02d}" for n in range(1, 17)]
+    paused = ProjectSeries(weeks=weeks, done=[3.0] * 8 + [0.0] * 8, added=[0.0] * 16)
+    done, _, basis = sample_basis(paused, [6.0, 5.0], 0.5, None, p)
+    assert done == [3.0, 2.5] and basis.done == "assumed"
