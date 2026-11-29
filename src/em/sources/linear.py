@@ -343,8 +343,10 @@ def fetch_issues(client: LinearClient, team_id: str, since: str
 
 def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, skip: set[str],
                         now: datetime) -> int:
-    """Re-read the team's stored open issues by id (I3), except `skip` (just read): an issue moved
-    to another team is stored with its new team. One Linear no longer returns (deleted, or no longer readable) is marked trashed, gone at `now`.
+    """Re-read the team's stored open issues by id (I3), except `skip` (just read). One still in
+    the team is stored as read. One moved to another team keeps the stored record with only its
+    new team id: nothing of the foreign team's (key, title, comments, history) is stored. One
+    Linear no longer returns (deleted, or no longer readable) is marked trashed, gone at `now`.
     Each batch is stored as it is read. Returns how many were rechecked."""
     open_ = {i.id: i for i in store.load(Issue)
              if i.team_id == team_id and i.id not in skip and i.gone_at is None
@@ -354,7 +356,10 @@ def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, s
         batch = ids[start:start + ISSUE_PAGE]
         seen: set[str] = set()
         for issues, events, comments in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
-            store.upsert([*issues, *events, *comments])
+            ours = {i.id for i in issues if i.team_id == team_id}
+            moved = [open_[i.id].model_copy(update={"team_id": i.team_id}) for i in issues if i.id not in ours]
+            store.upsert([*(i for i in issues if i.id in ours), *(e for e in events if e.issue_id in ours),
+                          *(c for c in comments if c.issue_id in ours), *moved])
             seen.update(i.id for i in issues)
         missing = [open_[i].model_copy(update={"trashed": True, "gone_at": now}) for i in batch if i not in seen]
         if missing:

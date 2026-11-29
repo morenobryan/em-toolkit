@@ -472,3 +472,32 @@ def test_transient_errors_retried_with_backoff():
     sleeps = []
     assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
     assert sleeps == [1, 2, 4]
+
+
+@respx.mock
+def test_recheck_of_a_moved_issue_stores_only_its_new_team_id(tmp_path):
+    """Review fix: an issue moved to another team keeps our stored record with only its team id
+    changed; the foreign record (key, title, comments, history) is never stored."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    before = {i.id: i for i in store.load(Issue)}["iss-001"]
+    events_before = {e.id for e in store.load(IssueEvent) if e.issue_id == "iss-001"}
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes["iss-001"] = {**nodes["iss-001"], "team": {"id": "team-elsewhere"}, "identifier": "OTH-77",
+                        "title": "Foreign title",
+                        "comments": {"nodes": [{"id": "c-foreign", "createdAt": "2026-11-20T10:00:00.000Z",
+                                                "user": {"id": "lin-foreign"}}]},
+                        "history": {"nodes": [{"id": "h-foreign", "createdAt": "2026-11-20T10:00:00.000Z",
+                                               "fromStateId": "st-todo", "toStateId": "st-prog"}],
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+    respx.post(URL).mock(side_effect=lambda req: (
+        httpx.Response(200, json=load("settings.json")) if "team(id" in (q := json.loads(req.content))["query"]
+        else by_id_response(nodes, q["variables"]["ids"]) if "IssuesById" in q["query"]
+        else httpx.Response(200, json=EMPTY_PAGE)))
+    assert sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW).ok
+    after = {i.id: i for i in store.load(Issue)}["iss-001"]
+    assert after == before.model_copy(update={"team_id": "team-elsewhere"})
+    assert {e.id for e in store.load(IssueEvent) if e.issue_id == "iss-001"} == events_before
+    assert "c-foreign" not in {c.id for c in store.load(IssueComment)}
