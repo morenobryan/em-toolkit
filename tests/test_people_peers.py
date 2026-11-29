@@ -381,3 +381,12 @@ def test_peers_sync_partial_exits_2_and_detail_shows_raw_text(tmp_path, monkeypa
 
 def test_peers_sync_ok_exits_0(tmp_path, monkeypatch):
     assert _sync_cli(tmp_path, monkeypatch, {"linear": (True, None), "github": (True, None)}).exit_code == 0
+
+
+def test_peer_store_drops_issue_urls():
+    from em.model import Issue
+    from em.people.peers import _minimal
+    t = datetime(2026, 11, 1, tzinfo=UTC)
+    issue = Issue(id="i", key="PAY-1", team_id="t", title="x", state_id="s", created_at=t, updated_at=t,
+                  url="https://linear.app/other/issue/PAY-1/secret-title")
+    assert _minimal(issue).url is None
