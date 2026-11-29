@@ -17,6 +17,7 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from em.model import Record, UtcDatetime, TimeOffCoverage
+from em.plan.timeoff import TimeOff
 from em.people.roles import LevelEntry, RoleChange, identity_key, load_levels
 from em.store.jsonl import JsonlStore
 
@@ -171,6 +172,7 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     current = set(members) if members is not None else None
     forgotten = forgotten_on(store)
     entries = []
+    seen_rows: set[tuple[str, str, str]] = set()
     skipped = {"skipped_forgotten": 0, "skipped_not_member": 0}
     for n, obj in enumerate(raw):
         try:
@@ -179,15 +181,23 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
             raise ValueError(f"entry {n}: {exc}") from exc
         if known is not None and item.person not in known:
             raise ValueError(f"entry {n}: unknown person {item.person!r}")
+        if source == "manual":
+            row = (item.person, item.source_ref, item.title)
+            if row in seen_rows:
+                raise ValueError(f"entry {n}: duplicate row for {item.person!r}, source_ref {item.source_ref!r} "
+                                 f"and title {item.title!r}; give each impact item its own title or source_ref")
+            seen_rows.add(row)
         if item.person in forgotten and item.date <= forgotten[item.person]:
             skipped["skipped_forgotten"] += 1
             continue
         if source == "design_docs" and current is not None and item.person not in current:
             skipped["skipped_not_member"] += 1
             continue
-        entries.append(new_entry(person=item.person, day=item.date, theme=item.theme, kind=IMPORT_KINDS[source],
-                                 title=item.title, link=item.link, source=source, source_ref=item.source_ref,
-                                 now=now))
+        entry = new_entry(person=item.person, day=item.date, theme=item.theme, kind=IMPORT_KINDS[source],
+                          title=item.title, link=item.link, source=source, source_ref=item.source_ref, now=now)
+        if source == "manual":  # several impact items can come from one meeting: tell them apart
+            entry.id = entry_id(source, f"{item.source_ref}:{item.theme}:{item.title}", item.person)
+        entries.append(entry)
     return {"imported": upsert_suggestions(store, entries), **skipped}
 
 
@@ -196,14 +206,15 @@ def forgotten_on(store: JsonlStore) -> dict[str, date]:
     return {p: date.fromisoformat(d) for p, d in store.read_state(FORGOTTEN_STATE).items()}
 
 
-def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), today: date | None = None) -> dict:
-    """Remove a person's evidence, role changes, time-off coverage and levels (by their identities,
+def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), *, today: date) -> dict:
+    """Remove a person's evidence, role changes, time-off coverage, time-off records (notes included,
+    removed ones too) and levels (by their identities,
     github:<login> / linear:<id>) from the current data, and record the forget date so finders never
     bring back anything dated on or before it."""
     idents = {identity_key(i) for i in identities}
     counts = {}
     for key, cls in (("evidence", EvidenceEntry), ("role_changes", RoleChange),
-                     ("time_off_coverage", TimeOffCoverage)):
+                     ("time_off_coverage", TimeOffCoverage), ("time_off", TimeOff)):
         counts[key] = store.delete(cls, [r.id for r in store.load(cls) if r.person == person])
     counts["levels"] = store.delete(LevelEntry, [lv.id for lv in load_levels(store) if lv.identity in idents])
     searched = store.read_state(SEARCHED_STATE)
@@ -211,6 +222,8 @@ def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), today
         del searched[person]
         store.write_state(SEARCHED_STATE, searched)
     marker = store.read_state(FORGOTTEN_STATE)
-    marker[person] = (today or date.today()).isoformat()
+    if person in marker:  # never move the marker back
+        today = max(today, date.fromisoformat(marker[person]))
+    marker[person] = today.isoformat()
     store.write_state(FORGOTTEN_STATE, dict(sorted(marker.items())))
     return {"person": person, **counts, "warning": FORGET_WARNING}

@@ -360,7 +360,8 @@ def register(person_app: typer.Typer) -> None:
         identities += [_identity(i) for i in identity or []]
         out = forget(JsonlStore(data), person, identities, today=today)
         typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
-                   f"{out['time_off_coverage']} time-off coverage, {out['levels']} levels")
+                   f"{out['time_off_coverage']} time-off coverage, {out['time_off']} time-off records, "
+                   f"{out['levels']} levels")
         if match is None and not identity:
             typer.echo("note: not in the team config, so levels (kept by identity) were not matched; "
                        "pass --identity to remove them")

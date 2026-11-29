@@ -25,6 +25,7 @@ from em.people.evidence import (
 )
 from em.people.finders import find_cross_team_reviews, find_evidence, searchable_quarter
 from em.people.roles import LevelEntry, RoleChange
+from em.plan.timeoff import TimeOff
 from em.sources.github import GitHubClient
 from fixtures.peoplefix import people_ctx
 from fixtures.synth import CATALOGUE
@@ -257,6 +258,30 @@ def test_capture_impact_lands_suggested(tmp_path):
     assert added.status == "accepted" and added.source == "manual"
 
 
+def test_two_impact_items_from_one_meeting_import_as_two(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    other = {**ITEM, "title": "Second thing she did"}
+    assert import_entries(store, _write(tmp_path, [ITEM, other]), "manual", NOW)["imported"] == 2
+    assert import_entries(store, _write(tmp_path, [ITEM, other]), "manual", NOW)["imported"] == 0  # idempotent
+    assert len({e.id for e in store.load(EvidenceEntry)}) == 2
+
+
+def test_import_rejects_a_duplicate_person_source_ref_title_row(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    with pytest.raises(ValueError, match="entry 1: duplicate row"):
+        import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "theme": "leadership"}]), "manual", NOW)
+    assert store.load(EvidenceEntry) == []
+
+
+def test_forget_marker_never_moves_back_and_today_is_required():
+    store = people_ctx({}, NOW)[1]
+    forget(store, "ada", today=date(2026, 11, 27))
+    forget(store, "ada", today=date(2026, 11, 1))
+    assert store.read_state(FORGOTTEN_STATE) == {"ada": "2026-11-27"}
+    with pytest.raises(TypeError):
+        forget(store, "ada")
+
+
 def test_forget_then_import_brings_nothing_old_back(tmp_path):
     store = people_ctx({}, NOW)[1]
     forget(store, "ada", today=date(2026, 11, 27))
@@ -302,15 +327,17 @@ def test_forget_removes_person_records_and_warns():
         store.upsert([RoleChange(id=f"{p}:2026-01-01", person=p, on=date(2026, 1, 1), level="L3", recorded_at=NOW),
                       TimeOffCoverage(id=f"hr:{p}:2026-01-01:2026-12-31", person=p, source="hr",
                                       start=date(2026, 1, 1), end=date(2026, 12, 31), recorded_at=NOW),
+                      TimeOff(id=f"to-{p}", person=p, start=date(2026, 2, 1), end=date(2026, 2, 2), source="manual",
+                              note="HR note", recorded_at=NOW),
                       LevelEntry(id=f"github:{p}-synth", identity=f"github:{p}-synth", level="L3")])
     store.upsert([LevelEntry(id="linear:lin-ada", identity="linear:lin-ada", level="L3")])
     store.write_state(SEARCHED_STATE, {"ada": ["2026-Q3"], "bo": ["2026-Q3"]})
-    out = forget(store, "ada", identities=["github:ada-synth", "linear:lin-ada"])
-    assert out == {"person": "ada", "evidence": 1, "role_changes": 1, "time_off_coverage": 1, "levels": 2,
-                   "warning": FORGET_WARNING}
+    out = forget(store, "ada", identities=["github:ada-synth", "linear:lin-ada"], today=date(2026, 11, 27))
+    assert out == {"person": "ada", "evidence": 1, "role_changes": 1, "time_off_coverage": 1, "time_off": 1,
+                   "levels": 2, "warning": FORGET_WARNING}
     assert FORGET_WARNING == ("Old versions remain in the data repo's git history; an admin can purge it "
                               "if retention rules require.")
-    for cls in (EvidenceEntry, RoleChange, TimeOffCoverage):
+    for cls in (EvidenceEntry, RoleChange, TimeOffCoverage, TimeOff):
         assert {r.person for r in store.load(cls)} == {"bo"}
     assert [lv.identity for lv in store.load(LevelEntry)] == ["github:bo-synth"]
     assert store.read_state(SEARCHED_STATE) == {"bo": ["2026-Q3"]}
