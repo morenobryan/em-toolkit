@@ -442,3 +442,19 @@ def test_scheduled_commands_never_echo_config_error_text(tmp_path):
         r = CliRunner().invoke(app, ["compare", *cmd, "--data", str(data)])
         assert r.exit_code != 0, cmd
         assert "Zqx" not in r.output and "bogus_field" not in r.output, (cmd, r.output)
+
+
+@respx.mock
+def test_linear_resume_state_uses_the_neutral_key(tmp_path):
+    """The resume state a failed walk leaves is named by the neutral key, never the real one (C4)."""
+    from test_linear import mock_linear_page_then_429
+    write_compare(tmp_path / "data")
+    mock_linear_page_then_429(respx)
+    mock_github(respx)
+    res = run_sync(tmp_path)
+    assert not res["t1"]["linear"]["ok"]
+    store = compare_store(tmp_path / "data", "t1")
+    assert store.read_state("linear-resume:t1")["end_cursor"] == "cur-1"
+    names = [p.name for p in (tmp_path / "data" / "compare").rglob("*")]
+    assert not any(REAL_KEY.casefold() in n.casefold() for n in names)
+    assert REAL_KEY not in stored_text(tmp_path / "data")

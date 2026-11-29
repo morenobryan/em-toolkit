@@ -153,6 +153,9 @@ class JsonlStore:
         path = self.root / "state" / f"{name}.json"
         atomic_write(path, dumps(data) + "\n")
 
+    def clear_state(self, name: str) -> None:
+        (self.root / "state" / f"{name}.json").unlink(missing_ok=True)
+
     # ---------------------------------------------------------- derived snapshots
 
     def read_partition(self, rel: str) -> dict[str, dict]:

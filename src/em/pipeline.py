@@ -178,6 +178,15 @@ class KeptStore:
     def load(self, cls):
         return self._store.load(cls)
 
+    def read_state(self, name: str) -> dict:
+        return self._store.read_state(name)
+
+    def write_state(self, name: str, data: dict) -> None:
+        self._store.write_state(name, data)
+
+    def clear_state(self, name: str) -> None:
+        self._store.clear_state(name)
+
 
 def _pr_activity(client: GitHubClient, repo: str, cursor: str | None, since: str
                  ) -> tuple[list[PullRequest], list[PrReview]]:

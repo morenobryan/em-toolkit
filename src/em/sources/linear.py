@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import time
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta, timezone
@@ -70,6 +71,12 @@ query History($id: String!, $cursor: String) {
 """ % HISTORY_FIELDS
 
 PAGE = 250
+RESUME_STATE = "linear-resume"
+
+
+def _rejected(e: SourceError) -> bool:
+    """Linear refused the request itself (e.g. a stale page cursor), as opposed to a transient failure."""
+    return str(e).startswith(("Linear GraphQL error", "Linear HTTP 400"))
 # Team sub-connections and their node fields; each is paginated (final finding 4).
 TEAM_CONNECTIONS = {
     "states": "id name type",
@@ -303,15 +310,17 @@ def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
     return nodes
 
 
-def issue_pages(client: LinearClient, team_id: str, since: str
+def issue_pages(client: LinearClient, team_id: str, since: str, after: str | None = None
                 ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment]]]:
-    """Each page of issues updated after `since`, every issue with its full history; errors propagate."""
-    return _pages(client, ISSUES_QUERY, {"teamId": team_id, "since": since})
+    """Each page of issues updated after `since` (from the page after `after`), every issue with
+    its full history; errors propagate."""
+    for issues, events, comments, _ in _pages(client, ISSUES_QUERY, {"teamId": team_id, "since": since}, after):
+        yield issues, events, comments
 
 
-def _pages(client: LinearClient, query: str, variables: dict
-           ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment]]]:
-    after = None
+def _pages(client: LinearClient, query: str, variables: dict, after: str | None = None
+           ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment], str | None]]:
+    """Each page with the cursor of the next one (None on the last page)."""
     while True:
         data = client.query(query, {**variables, "cursor": after})
         conn = data["issues"]
@@ -322,10 +331,10 @@ def _pages(client: LinearClient, query: str, variables: dict
             issues.append(_issue(n))
             events.extend(_events(n["id"], _history(client, n["id"], n["history"])))
             comments.extend(_comments(n["id"], n.get("comments")))
-        yield issues, events, comments
-        if not conn["pageInfo"]["hasNextPage"]:
+        after = conn["pageInfo"]["endCursor"] if conn["pageInfo"]["hasNextPage"] else None
+        yield issues, events, comments, after
+        if after is None:
             break
-        after = conn["pageInfo"]["endCursor"]
 
 
 def fetch_issues(client: LinearClient, team_id: str, since: str
@@ -355,7 +364,7 @@ def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, s
     for start in range(0, len(ids), ISSUE_PAGE):
         batch = ids[start:start + ISSUE_PAGE]
         seen: set[str] = set()
-        for issues, events, comments in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
+        for issues, events, comments, _ in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
             ours = {i.id for i in issues if i.team_id == team_id}
             moved = [open_[i.id].model_copy(update={"team_id": i.team_id}) for i in issues if i.id not in ours]
             store.upsert([*(i for i in issues if i.id in ours), *(e for e in events if e.issue_id in ours),
@@ -379,22 +388,43 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         since = old
     else:
         since = backfill_since(now, team.backfill_months)
-    n_issues = n_events = n_comments = 0
+    # A walk that failed part way resumes after its last stored page. The resume state names the
+    # cursor the walk started from; a backfill's `since` moves with `now`, so the stored one is reused.
+    resume_name = f"{RESUME_STATE}:{team.key}"  # team.key: the neutral key in a comparison store
+    start = {"from": None if full_history else old, "full_history": full_history}
+    resume = store.read_state(resume_name)
+    after: str | None = None
     newest: datetime | None = None
+    if resume.get("end_cursor") and {k: resume.get(k) for k in start} == start:
+        since, after, newest = resume["since"], resume["end_cursor"], _ts(resume.get("newest_so_far"))
+    n_issues = n_events = n_comments = 0
     try:
         team_node = fetch_team(client, team.linear_team_id)
         settings, states, labels, users = parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
         store.upsert([*cycles, *projects, *milestones, settings, *states, *labels, *users])
         fetched: set[str] = set()
-        for issues, events, comments in issue_pages(client, team.linear_team_id, since):
+        pages = _pages(client, ISSUES_QUERY, {"teamId": team.linear_team_id, "since": since}, after)
+        try:
+            first = next(pages)
+        except SourceError as e:
+            if after is None or not _rejected(e):
+                raise
+            after, newest = None, None  # Linear rejected the stored cursor: start over
+            pages = _pages(client, ISSUES_QUERY, {"teamId": team.linear_team_id, "since": since})
+            first = next(pages)
+        for issues, events, comments, next_page in itertools.chain([first], pages):
             store.upsert([*issues, *events, *comments])
             fetched.update(i.id for i in issues)
             n_issues, n_events, n_comments = n_issues + len(issues), n_events + len(events), n_comments + len(comments)
             newest = max([i.updated_at for i in issues] + ([newest] if newest else []), default=None)
+            if next_page is not None:
+                store.write_state(resume_name, {**start, "since": since, "end_cursor": next_page,
+                                                "newest_so_far": _iso(newest) if newest else None})
         recheck_open_issues(client, store, team.linear_team_id, fetched, now)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
+    store.clear_state(resume_name)
 
     new_cursor = _iso(newest) if newest is not None else old
     if new_cursor is None:

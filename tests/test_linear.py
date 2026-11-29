@@ -501,3 +501,59 @@ def test_recheck_of_a_moved_issue_stores_only_its_new_team_id(tmp_path):
     assert after == before.model_copy(update={"team_id": "team-elsewhere"})
     assert {e.id for e in store.load(IssueEvent) if e.issue_id == "iss-001"} == events_before
     assert "c-foreign" not in {c.id for c in store.load(IssueComment)}
+
+
+@respx.mock
+def test_failed_walk_resumes_from_the_last_stored_page(tmp_path):
+    """Review fix: after page 2 fails, the next run resumes at page 2 (same since) instead of
+    refetching page 1; on completion the cursor is set and the resume state cleared."""
+    from datetime import timedelta
+    store = JsonlStore(tmp_path)
+    mock_linear_page_then_429(respx)
+    first = sync_linear(client(), store, example_team(), {}, NOW)
+    assert not first.ok
+    resume = store.read_state("linear-resume:example")
+    assert resume["end_cursor"] == "cur-1" and resume["since"] == "2025-11-24T12:00:00Z"
+    respx.reset()
+    asked = []
+    pages = {None: load("issues_page1.json"), "cur-1": load("issues_page2.json")}
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"])
+        return httpx.Response(200, json=pages[body["variables"]["cursor"]])
+
+    respx.post(URL).mock(side_effect=handler)
+    later = NOW + timedelta(hours=1)  # a new backfill window start, but the walk resumes on its own
+    r = sync_linear(client(), store, example_team(), {}, later)
+    assert r.ok and [(a["cursor"], a["since"]) for a in asked] == [("cur-1", "2025-11-24T12:00:00Z")]
+    assert r.cursor == max(i.updated_at for i in store.load(Issue)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert store.read_state("linear-resume:example") == {}
+
+
+@respx.mock
+def test_rejected_resume_cursor_starts_over(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.write_state("linear-resume:example", {"from": None, "full_history": False, "since": "2025-11-24T12:00:00Z",
+                                            "end_cursor": "stale", "newest_so_far": "2026-11-01T00:00:00Z"})
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"]["cursor"])
+        if body["variables"]["cursor"] == "stale":
+            return httpx.Response(400, json={"errors": [{"message": "Invalid cursor"}]})
+        return httpx.Response(200, json=load("issues_page1.json" if body["variables"]["cursor"] is None
+                                             else "issues_page2.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    assert r.ok and asked == ["stale", None, "cur-1"] and r.records["issues"] == 150
