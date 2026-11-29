@@ -512,7 +512,7 @@ def test_failed_walk_resumes_from_the_last_stored_page(tmp_path):
     mock_linear_page_then_429(respx)
     first = sync_linear(client(), store, example_team(), {}, NOW)
     assert not first.ok
-    resume = store.read_state("linear-resume:example")
+    resume = store.read_state("linear-resume_example")
     assert resume["end_cursor"] == "cur-1" and resume["since"] == "2025-11-24T12:00:00Z"
     respx.reset()
     asked = []
@@ -532,14 +532,15 @@ def test_failed_walk_resumes_from_the_last_stored_page(tmp_path):
     r = sync_linear(client(), store, example_team(), {}, later)
     assert r.ok and [(a["cursor"], a["since"]) for a in asked] == [("cur-1", "2025-11-24T12:00:00Z")]
     assert r.cursor == max(i.updated_at for i in store.load(Issue)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert store.read_state("linear-resume:example") == {}
+    assert store.read_state("linear-resume_example") == {}
 
 
 @respx.mock
 def test_rejected_resume_cursor_starts_over(tmp_path):
     store = JsonlStore(tmp_path)
-    store.write_state("linear-resume:example", {"from": None, "full_history": False, "since": "2025-11-24T12:00:00Z",
-                                            "end_cursor": "stale", "newest_so_far": "2026-11-01T00:00:00Z"})
+    store.write_state("linear-resume_example", {"from": None, "full_history": False, "since": "2025-11-24T12:00:00Z",
+                                            "end_cursor": "stale", "newest_so_far": "2026-11-01T00:00:00Z",
+                                            "written_at": "2026-11-24T11:00:00Z"})
     asked = []
 
     def handler(request):
@@ -574,3 +575,30 @@ def test_settings_queries_size_every_connection():
             assert re.search(r"\bfirst: \d+", args), (name, q)
     assert int(re.search(r"projects\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50
     assert int(re.search(r"projectMilestones\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50
+
+
+@respx.mock
+def test_resume_state_older_than_a_day_is_ignored(tmp_path):
+    from datetime import timedelta
+    store = JsonlStore(tmp_path)
+    mock_linear_page_then_429(respx)
+    sync_linear(client(), store, example_team(), {}, NOW)
+    resume = store.read_state("linear-resume_example")
+    assert resume["written_at"] == "2026-11-24T12:00:00Z"
+    assert not any(":" in p.name for p in (tmp_path / "state").iterdir())  # Windows-safe names
+    respx.reset()
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"]["cursor"])
+        return httpx.Response(200, json=load("issues_page1.json" if body["variables"]["cursor"] is None
+                                             else "issues_page2.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), store, example_team(), {}, NOW + timedelta(hours=25))
+    assert r.ok and asked == [None, "cur-1"]  # started over

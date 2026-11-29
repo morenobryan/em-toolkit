@@ -76,7 +76,8 @@ PAGE = 250
 # MILESTONE_PAGE on one project are not read.
 PROJECT_PAGE = 50
 MILESTONE_PAGE = 50
-RESUME_STATE = "linear-resume"
+RESUME_STATE = "linear-resume"  # state file linear-resume_<team key>.json (no colon: Windows)
+RESUME_MAX_AGE = timedelta(hours=24)  # an older resume point starts the walk over
 
 
 def _rejected(e: SourceError) -> bool:
@@ -400,12 +401,14 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         since = backfill_since(now, team.backfill_months)
     # A walk that failed part way resumes after its last stored page. The resume state names the
     # cursor the walk started from; a backfill's `since` moves with `now`, so the stored one is reused.
-    resume_name = f"{RESUME_STATE}:{team.key}"  # team.key: the neutral key in a comparison store
+    resume_name = f"{RESUME_STATE}_{team.key}"  # team.key: the neutral key in a comparison store
     start = {"from": None if full_history else old, "full_history": full_history}
     resume = store.read_state(resume_name)
     after: str | None = None
     newest: datetime | None = None
-    if resume.get("end_cursor") and {k: resume.get(k) for k in start} == start:
+    written = _ts(resume.get("written_at"))
+    fresh = written is not None and now - written <= RESUME_MAX_AGE
+    if fresh and resume.get("end_cursor") and {k: resume.get(k) for k in start} == start:
         since, after, newest = resume["since"], resume["end_cursor"], _ts(resume.get("newest_so_far"))
     n_issues = n_events = n_comments = 0
     try:
@@ -430,7 +433,8 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
             newest = max([i.updated_at for i in issues] + ([newest] if newest else []), default=None)
             if next_page is not None:
                 store.write_state(resume_name, {**start, "since": since, "end_cursor": next_page,
-                                                "newest_so_far": _iso(newest) if newest else None})
+                                                "newest_so_far": _iso(newest) if newest else None,
+                                                "written_at": _iso(now)})
         recheck_open_issues(client, store, team.linear_team_id, fetched, now)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")

@@ -454,7 +454,7 @@ def test_linear_resume_state_uses_the_neutral_key(tmp_path):
     res = run_sync(tmp_path)
     assert not res["t1"]["linear"]["ok"]
     store = compare_store(tmp_path / "data", "t1")
-    assert store.read_state("linear-resume:t1")["end_cursor"] == "cur-1"
+    assert store.read_state("linear-resume_t1")["end_cursor"] == "cur-1"
     names = [p.name for p in (tmp_path / "data" / "compare").rglob("*")]
     assert not any(REAL_KEY.casefold() in n.casefold() for n in names)
     assert REAL_KEY not in stored_text(tmp_path / "data")
