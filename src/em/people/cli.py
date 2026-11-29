@@ -103,12 +103,14 @@ def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
 
 def _stuck_text(s: dict) -> list[str]:
     basis = "all sizes" if s["usual_basis"] == "all_sizes" else "same size"
+    synced = next((c for c in s["context"] if c.startswith("data last synced")), None)
+    quiet = "quiet days unknown (" + synced + ")" if s["quiet_days"] is None and synced else f"{s['quiet_days']} quiet working days"
     if not s["movement_known"]:
         moved = "last attributable movement unknown"
     elif s["last_movement"] is None:
-        moved = f"no movement by the assignee yet ({s['quiet_days']} quiet working days)"
+        moved = f"no movement by the assignee yet ({quiet})"
     else:
-        moved = f"last movement {s['last_movement']} ({s['quiet_days']} quiet working days)"
+        moved = f"last movement {s['last_movement']} ({quiet})"
     lines = [f"{s['key']}  {s['title']}  [{s['person']}]  {s['level']}",
              f"  in progress {s['calendar_days_in_progress']:.1f} calendar days vs usual {s['usual_days']:.1f} "
              f"calendar days (P85, {basis}); {s['days_in_progress']} working days so far",

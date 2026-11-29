@@ -64,7 +64,7 @@ class StuckIssue:
     usual_days: float  # the P85 cycle time in calendar days
     usual_basis: Literal["size", "all_sizes"]
     last_movement: date | None  # latest day of attributable movement by the assignee
-    quiet_days: int | None  # full working days since, minus time off; None when movement is unknown
+    quiet_days: int | None  # full working days since, minus time off; None when movement is unknown or data is stale
     movement_known: bool
     context: list[str]
     question: str
@@ -356,6 +356,8 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
         unknown_off = level == "long_and_quiet" and not all(_off_known(owner.id, d, coverage, mine) for d in quiet_days)
         if stale or unknown_off:
             level = "long"
+        if stale:
+            quiet = None  # the quiet days up to an old sync say nothing about today: unknown, never a count
 
         context: list[str] = []
         if start != began:

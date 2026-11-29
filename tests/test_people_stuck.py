@@ -106,8 +106,13 @@ def test_stale_sync_is_not_long_and_quiet():
     # Mon 23 is the only quiet day the data can see, and the level stays long.
     stale = {"linear": at(24, 12), "github": at(25, 12)}
     s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])], "data_as_of": stale})
-    assert (s.level, s.quiet_days) == ("long", 1)
+    assert (s.level, s.quiet_days) == ("long", None)  # unknown, not a count the stale data cannot back
     assert "data last synced 2026-11-24" in s.context
+    from em.people.cli import _stuck_dict, _stuck_text
+    assert "quiet days unknown (data last synced 2026-11-24)" in "\n".join(_stuck_text(_stuck_dict(s)))
+    # Stale data and a movement newer than the sync: still unknown, never 0.
+    s = _one({"issues": [_long(comments=[{"at": at(25, 9), "by": "ada"}])], "data_as_of": stale})
+    assert s.quiet_days is None
     # Synced the day before: not stale, and the days before it count as quiet.
     s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])],
               "data_as_of": {"linear": at(26, 12), "github": at(26, 12)}})
