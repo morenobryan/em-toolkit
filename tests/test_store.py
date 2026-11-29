@@ -178,3 +178,15 @@ def test_delete_removes_ids_across_partitions_and_drops_empty_files(tmp_path):
     assert sorted(p.name for p in (tmp_path/"raw/linear/issues").iterdir()) == ["2026-10.jsonl"]
     assert s.delete(Issue, ["a"]) == 0
     assert JsonlStore(tmp_path / "empty").delete(Issue, ["a"]) == 0
+
+
+def test_get_reads_one_record_from_its_partition(tmp_path):
+    store = JsonlStore(tmp_path)
+    a, b = issue("1", created="2026-10-03"), issue("2", created="2026-11-03")
+    store.upsert([a, b])
+    created = datetime(2026, 10, 9, tzinfo=timezone.utc)
+    assert Issue.partition_key(created) == a.partition() == "2026-10"
+    assert store.get(Issue, "1", Issue.partition_key(created)) == a
+    assert store.get(Issue, "2", "2026-10") is None  # it lives in another partition
+    assert store.get(Issue, "3", "2026-10") is None
+    assert store.get(Issue, "1", "1999-01") is None  # no file

@@ -22,10 +22,17 @@ class Record(BaseModel):
     ENTITY: ClassVar[str]
     PARTITION_FIELD: ClassVar[str | None] = None  # None => "static"
 
+    @classmethod
+    def partition_key(cls, value) -> str:
+        """The partition a record whose PARTITION_FIELD holds `value` is stored in."""
+        if cls.PARTITION_FIELD is None:
+            return "static"
+        return value.strftime("%Y-%m")
+
     def partition(self) -> str:
         if self.PARTITION_FIELD is None:
             return "static"
-        return getattr(self, self.PARTITION_FIELD).strftime("%Y-%m")
+        return self.partition_key(getattr(self, self.PARTITION_FIELD))
 
 
 class Relation(BaseModel):

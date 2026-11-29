@@ -718,3 +718,88 @@ def test_vp_page_and_learning_view_reuse_and_match_fresh(reuse_world):
     assert w["count"]["compute"] == 0
     assert vp == fresh_vp and learning == fresh_learning
     assert render_html(vp.model_dump()) == render_html(fresh_vp.model_dump())
+
+
+# ------------------------------------------------------------------ the fingerprint notices config edits
+
+
+def _rebuilds(w, *, team=None, config=CONFIG, holidays=()) -> bool:
+    w["count"]["compute"] = 0
+    build_report(w["store"], w["data"], config, team or w["cfg"], NOW, list(holidays))
+    return w["count"]["compute"] > 0
+
+
+def test_unchanged_config_is_reused_from_a_copied_config_dir(reuse_world, tmp_path):
+    w = reuse_world
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    write_snapshot(w["store"], w["data"], config, w["cfg"], NOW, [])
+    assert not _rebuilds(w, config=config)
+
+
+def test_an_edited_team_config_is_recomputed(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    assert not _rebuilds(w)
+    edited = w["cfg"].model_copy(update={"timezone": "Europe/London"})
+    assert _rebuilds(w, team=edited)
+    rep = build_report(w["store"], w["data"], CONFIG, edited, NOW, [])
+    assert rep == build_report(w["store"], w["data"], CONFIG, edited, NOW, [], reuse=False)
+
+
+def test_edited_holidays_are_recomputed(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    assert _rebuilds(w, holidays=[date(2026, 11, 20)])
+
+
+@pytest.mark.parametrize("edit", ["catalogue", "after_hours"])
+def test_an_edited_config_file_is_recomputed(reuse_world, tmp_path, edit):
+    w = reuse_world
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    write_snapshot(w["store"], w["data"], config, w["cfg"], NOW, [])
+    if edit == "catalogue":
+        p = config / "metrics.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    else:
+        p = config / "health.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "\nafter_hours:\n  start: \"07:00\"\n  end: \"18:00\"\n",
+                     encoding="utf-8")
+    assert _rebuilds(w, config=config)
+
+
+def test_an_edited_comparison_team_yaml_is_recomputed(reuse_world):
+    from em.compare.config import team_config_path
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    key = load_compare(CONFIG, w["data"]).teams[0].key
+    p = team_config_path(w["data"], key)
+    p.write_text(p.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    assert _rebuilds(w)
+
+
+def test_a_new_snapshot_version_is_recomputed(reuse_world, monkeypatch):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    monkeypatch.setattr(report_mod, "SNAPSHOT_VERSION", report_mod.SNAPSHOT_VERSION + 1)
+    assert _rebuilds(w)
+
+
+def test_fingerprint_names_no_team_or_label(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    [snap] = w["store"].load(CompareSnapshot)
+    assert re.fullmatch(r"[0-9a-f]{16}", snap.config_fingerprint)
+
+
+def test_an_unexpected_error_reading_the_snapshot_is_not_swallowed(reuse_world, monkeypatch):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+
+    def broken(*a, **k):
+        raise RuntimeError("a bug, not a bad snapshot")
+
+    monkeypatch.setattr(JsonlStore, "get", broken)
+    with pytest.raises(RuntimeError):
+        build_report(*_args(w), NOW, [])
