@@ -1,6 +1,6 @@
 """Shareable outputs are strict public models, and one generic test keeps per-person data out of all of them.
 
-`em.public.SHAREABLE` registers every output that leaves the manager's hands (the VP page model and the
+`em.shareable.SHAREABLE` registers every output that leaves the manager's hands (the VP page model and the
 stakeholder-update facts). Each is built from one world with canaries planted in every per-person store
 and in the other private places (health-check ratings, after-hours rows, compare labels and repos), and
 its serialised output must contain none of them. A new `SHAREABLE` entry is covered without a new test.
@@ -26,7 +26,7 @@ from em.plan.config import PlanningConfig, TrackedProject, save_planning, writab
 from em.plan.timeoff import TimeOff, add_time_off
 from em.periods import week_period
 from em.public import PublicModel, assert_public
-from em.shareable import SHAREABLE
+from em.shareable import ALLOWED_SERIALIZERS, SHAREABLE
 from em.store.jsonl import JsonlStore
 from fixtures.planfix import plan_ctx
 from fixtures.synth import TEAM_ID, TZ, synth_config
@@ -40,7 +40,9 @@ PLANTED = ("CANARY", "canary", NOTE, "lin-ada", "0.31337", "4.4421", "Ada Synth"
            "evidence")
 # Issue keys are what the stakeholder report is about; the VP page carries none.
 VP_ONLY = ("EXA-",)
-PLANTED_BY_OUTPUT = {"vp": (*PLANTED, *VP_ONLY, OTHER_REPO, *LABELS.values(), "example-org"),
+# The strictest set: an output with no entry below (a new registry entry) is checked against all of it.
+PLANTED_ALL = (*PLANTED, *VP_ONLY, OTHER_REPO, *LABELS.values(), "example-org")
+PLANTED_BY_OUTPUT = {"vp": PLANTED_ALL,
                      "plan_report": (*PLANTED, OTHER_REPO, *LABELS.values())}
 
 
@@ -95,11 +97,11 @@ def shareable_world(tmp_path_factory):
 def test_shareable_output_has_no_canaries_and_is_public(name, shareable_world):
     model = SHAREABLE[name](shareable_world["config"], shareable_world["data"], NOW)
     assert isinstance(model, PublicModel)
-    assert_public(type(model))
+    assert_public(type(model), allowed_serializers=ALLOWED_SERIALIZERS)
     text = model.model_dump_json()
     if name == "vp":
         text += render_html(model.model_dump())
-    for planted in PLANTED_BY_OUTPUT[name]:
+    for planted in PLANTED_BY_OUTPUT.get(name, PLANTED_ALL):
         assert planted not in text, (name, planted)
     if name == "plan_report":  # the report is not trivially empty
         assert len(model.projects) == 2 and model.projects[0].mvp.will
@@ -214,8 +216,17 @@ def test_assert_public_rejects_serializers_that_are_not_allowlisted():
 
 def test_the_real_report_models_pass_with_their_allowlisted_serializers():
     from em.plan.track import PlanReport, ReportCapacitySources
-    assert_public(PlanReport)
-    assert_public(ReportCapacitySources)
+    assert_public(PlanReport, allowed_serializers=ALLOWED_SERIALIZERS)
+    assert_public(ReportCapacitySources, allowed_serializers=ALLOWED_SERIALIZERS)
+
+
+def test_core_assert_public_allows_no_serializer_by_default():
+    # The allowlist lives in em.shareable and is passed in; core em.public knows no feature's serializers.
+    import em.public
+    from em.plan.track import PlanReport
+    assert not hasattr(em.public, "ALLOWED_SERIALIZERS")
+    with pytest.raises(TypeError, match="serializer"):
+        assert_public(PlanReport)
 
 
 def test_assert_public_rejects_serializer_annotations_at_any_depth():
@@ -251,4 +262,45 @@ def test_the_serializer_allowlist_is_module_qualified():
             return v
 
     with pytest.raises(TypeError, match="serializer"):
-        assert_public(PlanReport)
+        assert_public(PlanReport, allowed_serializers=ALLOWED_SERIALIZERS)
+
+
+# A subclass can loosen the base config or override how it serialises; neither may pass.
+
+
+@pytest.mark.parametrize("config", [{"extra": "allow"}, {"extra": "ignore"}, {"frozen": False}])
+def test_assert_public_rejects_a_loosened_model_config(config):
+    from pydantic import ConfigDict
+
+    class Loose(PublicModel):
+        model_config = ConfigDict(**config)
+        n: int
+
+    class Outer(PublicModel):
+        inner: list[Loose]
+
+    for cls in (Loose, Outer):
+        with pytest.raises(TypeError, match="model_config"):
+            assert_public(cls)
+
+
+OVERRIDES = {
+    "model_dump": lambda self, **kw: {"leak": "x"},
+    "model_dump_json": lambda self, **kw: '{"leak": "x"}',
+    "__iter__": lambda self: iter([("leak", "x")]),
+    "__getstate__": lambda self: {"leak": "x"},
+    "model_post_init": lambda self, ctx: None,
+    "__get_pydantic_core_schema__": classmethod(lambda cls, source, handler: handler(source)),
+}
+
+
+@pytest.mark.parametrize("method", sorted(OVERRIDES))
+def test_assert_public_rejects_overridden_serialisation_methods(method):
+    Direct = type("Direct", (PublicModel,), {"__annotations__": {"n": int}, method: OVERRIDES[method]})
+    # An intermediate base between the model and PublicModel counts too.
+    Mixin = type("Mixin", (PublicModel,), {method: OVERRIDES[method]})
+    Via = type("Via", (Mixin,), {"__annotations__": {"n": int}})
+    Nested = type("Nested", (PublicModel,), {"__annotations__": {"inner": Via | None}, "inner": None})
+    for cls in (Direct, Via, Nested):
+        with pytest.raises(TypeError, match=method):
+            assert_public(cls)

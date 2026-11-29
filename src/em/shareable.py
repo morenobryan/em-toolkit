@@ -24,4 +24,9 @@ def _plan_report(config: Path, data: Path, now: datetime) -> PublicModel:
     return report_model(config, data, None, now)
 
 
+# The only custom serialisers a shareable model may have, as (class name, function name); passed to
+# `em.public.assert_public`. Anything else could add or reshape keys the field types do not show.
+ALLOWED_SERIALIZERS = frozenset({("em.plan.track.ReportCapacitySources", "_present_only"),
+                                 ("em.plan.track.PlanReport", "_iso_data_as_of")})
+
 SHAREABLE: dict[str, Callable[[Path, Path, datetime], PublicModel]] = {"vp": _vp, "plan_report": _plan_report}
