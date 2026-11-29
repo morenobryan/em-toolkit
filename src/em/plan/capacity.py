@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from em.ceremonies.workdays import is_working_day
+from em.calendar import is_working_day
 from em.config import TeamConfig
 from em.plan.timeoff import TimeOff
 from em.team import members_on, ramp_weight

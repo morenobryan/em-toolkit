@@ -23,35 +23,28 @@ from em.plan.config import (
     writable_planning_path,
 )
 from em.store.jsonl import JsonlStore
+from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, TeamOpt, add_publish_commands, fail, now_or, pick_team
 from em.compute import build_context
-from em.health.config import load_after_hours
-from em.pipeline import data_as_of, load_config, load_holidays
-from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
+from em.pipeline import data_as_of, load_config
 from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forecast_project
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
-from em.plan.track import plan_report, project_flags, record_snapshots, update_due
+from em.plan.context import plan_context
+from em.plan.track import report_model, project_flags, record_snapshots, update_due
 from em.runlog import last_success
+from em.workweek import load_after_hours, load_holidays
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
 
-ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
-DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
-
-
-def _fail(msg: str, code: int = 1):
-    typer.echo(f"error: {msg}", err=True)
-    raise typer.Exit(code)
 
 
 def _load(config: Path, data: Path) -> PlanningConfig:
     try:
         return load_planning(config, data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
 
 
 def _save(cfg: PlanningConfig, updates: dict, data: Path) -> PlanningConfig:
@@ -60,7 +53,7 @@ def _save(cfg: PlanningConfig, updates: dict, data: Path) -> PlanningConfig:
         new = PlanningConfig.model_validate({**cfg.model_dump(mode="json"), **updates})
         save_planning(new, writable_planning_path(data))
     except (OSError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
-        _fail(str(exc))
+        fail(str(exc))
     return new
 
 
@@ -96,7 +89,7 @@ def plan_track(
             "mvp_milestone": milestone.id if milestone else None,
             "share": share, "unit": unit})
     except (ValueError, ValidationError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     kept = [p for p in cfg.projects if p.linear_project_id != proj.id]
     _save(cfg, {"projects": _dump(kept + [entry])}, data)
     typer.echo(f"tracking: {proj.name} ({proj.id}) as {kind}")
@@ -112,7 +105,7 @@ def plan_untrack(project: Annotated[str, typer.Argument(help="Linear project id 
     except ValueError:
         pid = project  # a project gone from Linear can still be untracked by id
     if pid not in {p.linear_project_id for p in cfg.projects}:
-        _fail(f"project {project!r} is not tracked")
+        fail(f"project {project!r} is not tracked")
     _save(cfg, {"projects": _dump([p for p in cfg.projects if p.linear_project_id != pid])}, data)
     typer.echo(f"untracked: {pid}")
 
@@ -136,21 +129,10 @@ def plan_set_update(
         typer.echo(f"update.{k}: {v}")
 
 
-@plan_app.command("set-url")
-def plan_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record the published artifact URL (data repo only)."""
-    _save(_load(config, data), {"artifact_url": url}, data)
-    typer.echo(f"artifact_url: {url}")
-
-
-@plan_app.command("set-republish")
-def plan_set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
-                       config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
-    if mode not in ("auto", "manual"):
-        _fail("mode must be auto or manual")
-    _save(_load(config, data), {"republish": mode}, data)
-    typer.echo(f"republish: {mode}")
+add_publish_commands(
+    plan_app, load=_load, save=_save,
+    url_doc="Record the published artifact URL (data repo only).",
+    republish_doc="Record whether the sync schedule republishes the page (auto) or Bryan does (manual).")
 
 
 @plan_app.command("show-config")
@@ -183,16 +165,16 @@ def plan_sprint_cmd(
     json_out: JsonOpt = False, now: NowOpt = None,
 ) -> None:
     """Recommend next sprint's commitment: a range (P85 to P50 amount), adjusted for time off."""
-    team_cfg = _team(config, data, team)
+    team_cfg = pick_team(config, data, team)
     try:
         _, catalogue, _ = load_config(config, data)
         store = JsonlStore(data)
-        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
+        ctx = build_context(store, team_cfg, catalogue, now_or(now), data_as_of(last_success(store)),
                             load_holidays(config, data), load_after_hours(config))
         keys = [k.strip() for k in candidates.split(",") if k.strip()] if candidates is not None else None
         plan = plan_sprint(ctx, store, load_holidays(config, data), active_time_off(store), out_days, keys)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     if json_out:
         typer.echo(json.dumps(sprint_json(plan), sort_keys=True, indent=2, ensure_ascii=False))
         return
@@ -225,9 +207,9 @@ def _growth_mult(raw: str) -> float:
     try:
         mult = float(raw)
     except ValueError:
-        _fail("--growth must be learned, none or a number")
+        fail("--growth must be learned, none or a number")
     if mult < 0:
-        _fail("--growth must not be negative")
+        fail("--growth must not be negative")
     return mult
 
 
@@ -237,7 +219,7 @@ def _date_opt(raw: str | None, name: str) -> date | None:
     try:
         return date.fromisoformat(raw)
     except ValueError:
-        _fail(f"{name} must be a date (YYYY-MM-DD)")
+        fail(f"{name} must be a date (YYYY-MM-DD)")
 
 
 def _forecast(project: str, team: str | None, config: Path, data: Path, now: str | None,
@@ -250,21 +232,21 @@ def _forecast(project: str, team: str | None, config: Path, data: Path, now: str
         pid = resolve_project(_projects(data), project).id
     except ValueError as exc:
         if project not in tracked:  # a tracked project gone from Linear still forecasts (with a note)
-            _fail(str(exc))
+            fail(str(exc))
         pid = project
     if pid not in tracked:
-        _fail(f"project {project!r} is not tracked; run em plan track first")
-    team_cfg = _team(config, data, team)
+        fail(f"project {project!r} is not tracked; run em plan track first")
+    team_cfg = pick_team(config, data, team)
     try:
         _, catalogue, _ = load_config(config, data)
         store = JsonlStore(data)
         holidays = load_holidays(config, data)
-        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
+        ctx = build_context(store, team_cfg, catalogue, now_or(now), data_as_of(last_success(store)),
                             holidays, load_after_hours(config))
         return forecast_project(ctx, store, cfg, tracked[pid], holidays, active_time_off(store),
                                 growth_mult, out_days, target)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
 
 
 def _iso(d: date | None) -> str | None:
@@ -316,7 +298,7 @@ def plan_by_date_cmd(
 ) -> None:
     """What fits by the date? Each ranked issue's chance and band; optionally a cut's chance."""
     if cut is not None and cut < 0:
-        _fail("--cut must not be negative")
+        fail("--cut must not be negative")
     fc = _forecast(project, team, config, data, now, target=_date_opt(on, "--date"))
     cut_value = None
     if cut is not None:
@@ -340,17 +322,10 @@ def plan_by_date_cmd(
 
 def _context(config: Path, data: Path, team: str | None, now: str | None):
     """(planning config, store, context, holidays), loaded as `em plan sprint` does."""
-    cfg = _load(config, data)
-    team_cfg = _team(config, data, team)
     try:
-        _, catalogue, _ = load_config(config, data)
-        store = JsonlStore(data)
-        holidays = load_holidays(config, data)
-        ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)),
-                            holidays, load_after_hours(config))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
-    return cfg, store, ctx, holidays
+        return plan_context(config, data, team, lambda: now_or(now))
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
+        fail(str(exc))
 
 
 @plan_app.command("snapshot")
@@ -361,7 +336,7 @@ def plan_snapshot_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), 
     try:
         changed = record_snapshots(store, ctx, cfg, holidays, active_time_off(store))
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     typer.echo(f"{len(cfg.projects)} projects tracked, {changed} rows changed")
 
 
@@ -373,7 +348,7 @@ def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), dat
     try:
         projects = project_flags(store, ctx, cfg, holidays)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     if json_out:
         typer.echo(json.dumps({"projects": projects}, sort_keys=True, indent=2, ensure_ascii=False))
         return
@@ -391,12 +366,10 @@ def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), dat
 def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                     json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint."""
-    cfg, store, ctx, holidays = _context(config, data, team, now)
     try:
-        today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
-        out = plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        out = report_model(config, data, team, lambda: now_or(now)).model_dump(mode="json")
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
+        fail(str(exc))
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
         return
@@ -427,12 +400,12 @@ def plan_update_due_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config")
                         json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Is the weekly stakeholder update due today (team-local)? Also the ISO week id for replacing drafts."""
     cfg = _load(config, data)
-    team_cfg = _team(config, data, team)
+    team_cfg = pick_team(config, data, team)
     try:
-        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+        today = now_or(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         out = update_due(today, cfg.update.weekday, load_holidays(config, data))
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
         return
@@ -450,13 +423,13 @@ def plan_build_cmd(
 ) -> None:
     """Build the self-contained planning page (with --json: print the model, write no file)."""
     if out is None and not json_out:
-        _fail("pass --out FILE (or --json)")
-    team_cfg = _team(config, data, team)
+        fail("pass --out FILE (or --json)")
+    team_cfg = pick_team(config, data, team)
     _load(config, data)  # a broken planning.yaml fails here with a clear message
     try:
-        model = build_planning_model(JsonlStore(data), config, data, team_cfg, _now(now))
+        model = build_planning_model(JsonlStore(data), config, data, team_cfg, now_or(now))
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     if json_out:
         typer.echo(render_planning_json(model), nl=False)
         return

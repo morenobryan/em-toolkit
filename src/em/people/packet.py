@@ -12,14 +12,14 @@ from collections.abc import Iterable
 from datetime import date, timedelta
 
 from em.metrics.rows import ComputeContext
-from em.people.availability import TimeOffCoverage
+from em.model import TimeOffCoverage
 from em.people.config import PeopleConfig
 from em.people.evidence import EvidenceEntry
 from em.people.peers import compare
 from em.people.roles import LevelEntry, RoleChange, baseline_start, ramp_end
 from em.people.slipping import output_series
 from em.plan.timeoff import TimeOff
-from em.stats.summary import _pct
+from em.stats.summary import percentile
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
@@ -63,8 +63,8 @@ def _output(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: s
         vals = [w.value for d, w in mine if d >= ramp and w.known and not w.excluded]
         upto = [(d, w) for d, w in weeks if d <= _quarter_end(*key)]
         base = [w.value for d, w in upto[:-sc.window_weeks] if d >= base_from and not w.excluded]
-        out.append({"quarter": f"{key[0]}-Q{key[1]}", "median_per_available_week": _pct(vals, 50),
-                    "baseline_median": _pct(base, 50) if len(base) >= sc.min_baseline_weeks else None,
+        out.append({"quarter": f"{key[0]}-Q{key[1]}", "median_per_available_week": percentile(vals, 50),
+                    "baseline_median": percentile(base, 50) if len(base) >= sc.min_baseline_weeks else None,
                     "weeks": len(vals), "ramp_weeks": len(in_ramp), "unknown_weeks": len(unknown),
                     "unit": ser.unit})
     return out

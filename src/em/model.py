@@ -22,10 +22,17 @@ class Record(BaseModel):
     ENTITY: ClassVar[str]
     PARTITION_FIELD: ClassVar[str | None] = None  # None => "static"
 
+    @classmethod
+    def partition_key(cls, value) -> str:
+        """The partition a record whose PARTITION_FIELD holds `value` is stored in."""
+        if cls.PARTITION_FIELD is None:
+            return "static"
+        return value.strftime("%Y-%m")
+
     def partition(self) -> str:
         if self.PARTITION_FIELD is None:
             return "static"
-        return getattr(self, self.PARTITION_FIELD).strftime("%Y-%m")
+        return self.partition_key(getattr(self, self.PARTITION_FIELD))
 
 
 class Relation(BaseModel):
@@ -221,3 +228,17 @@ ALL_RECORDS: list[type[Record]] = [
     Issue, IssueEvent, Cycle, Project, State, Label, TeamSettings, LinearUser,
     PullRequest, PrReview, Deploy,
 ]
+
+
+class TimeOffCoverage(Record):
+    """A person's time off was read from `source` for start..end (inclusive), so absence of records means none."""
+
+    SOURCE: ClassVar[str] = "em"
+    ENTITY: ClassVar[str] = "time_off_coverage"
+
+    id: str  # f"{source}:{person}:{start}:{end}"
+    person: str
+    source: str
+    start: date
+    end: date  # inclusive
+    recorded_at: UtcDatetime

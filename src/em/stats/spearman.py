@@ -38,6 +38,23 @@ def spearman(x: Sequence[float], y: Sequence[float]) -> float | None:
     return _rho(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
 
 
+def _avg_ranks_rows(codes: np.ndarray, m: int) -> np.ndarray:
+    """Average 1-based ranks within each row of `codes` (ints in [0, m)); ties share the mean."""
+    rows, _ = codes.shape
+    flat = (codes + (np.arange(rows) * m)[:, None]).ravel()
+    counts = np.bincount(flat, minlength=rows * m).reshape(rows, m)
+    less = np.cumsum(counts, axis=1) - counts
+    return np.take_along_axis(less + (counts + 1) / 2.0, codes, axis=1)
+
+
+def _rho_rows(rx: np.ndarray, ry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    rx = rx - rx.mean(axis=1, keepdims=True)
+    ry = ry - ry.mean(axis=1, keepdims=True)
+    num = (rx * ry).sum(axis=1)
+    den = np.sqrt((rx**2).sum(axis=1) * (ry**2).sum(axis=1))
+    return num, den
+
+
 def spearman_ci(
     x: Sequence[float], y: Sequence[float], resamples: int, seed: int
 ) -> tuple[float | None, float | None, float | None]:
@@ -47,13 +64,19 @@ def spearman_ci(
         return (None, None, None)
     rng = np.random.default_rng(seed)
     n = len(xa)
-    boots: list[float] = []
-    for _ in range(resamples):
-        idx = rng.integers(0, n, size=n)
-        r = _rho(xa[idx], ya[idx])
-        if r is not None:
-            boots.append(r)
-    if not boots:
+    idx = rng.integers(0, n, size=(resamples, n))
+    ux, cx = np.unique(xa, return_inverse=True)
+    uy, cy = np.unique(ya, return_inverse=True)
+    sx, sy = cx[idx], cy[idx]
+    # Resamples where x or y is constant have no rank correlation (as _rho returns None).
+    ok = (sx != sx[:, :1]).any(axis=1) & (sy != sy[:, :1]).any(axis=1)
+    sx, sy = sx[ok], sy[ok]
+    if len(sx) == 0:
+        return (rho, None, None)
+    num, den = _rho_rows(_avg_ranks_rows(sx, len(ux)), _avg_ranks_rows(sy, len(uy)))
+    good = den != 0
+    boots = num[good] / den[good]
+    if len(boots) == 0:
         return (rho, None, None)
     lo, hi = np.percentile(boots, [2.5, 97.5], method="linear")
     return (rho, float(lo), float(hi))

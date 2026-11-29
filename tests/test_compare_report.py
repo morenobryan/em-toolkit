@@ -23,7 +23,7 @@ from em.config import save_team
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world
 from fixtures.synth import REPO, synth_config
-from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config"
@@ -552,3 +552,254 @@ def test_learning_view_without_diverging_says_so(tmp_path):
                                    learning=rep))
     assert "Diverging trends" in html and "None in the window." in html
     assert "excluded" not in html and "Company data as of" not in html
+
+
+# ------------------------------------------------------------------ reusing the day's snapshot
+
+
+@pytest.fixture
+def reuse_world(world, tmp_path, monkeypatch):
+    """A private copy of the world with no snapshots, and a counter on compute_team."""
+    data = tmp_path / "data"
+    shutil.copytree(world["data"], data)
+    shutil.rmtree(data / "raw" / "em" / "compare_snapshots", ignore_errors=True)
+    count = {"compute": 0}
+    real = values_mod.compute_team
+
+    def spy(ctx):
+        count["compute"] += 1
+        return real(ctx)
+
+    monkeypatch.setattr(values_mod, "compute_team", spy)
+    return {**world, "data": data, "store": JsonlStore(data), "count": count}
+
+
+def _args(w):
+    return (w["store"], w["data"], CONFIG, w["cfg"])
+
+
+def test_reuse_computes_no_team_and_equals_fresh(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    w["count"]["compute"] = 0
+    reused = build_report(*_args(w), NOW, [])
+    assert w["count"]["compute"] == 0
+    assert reused == build_report(*_args(w), NOW, [], reuse=False)
+    assert w["count"]["compute"] > 0
+    assert json.dumps(reused, sort_keys=False) == json.dumps(build_report(*_args(w), NOW, [], reuse=False))
+    _assert_clean(json.dumps(reused), w)
+
+
+def test_snapshot_always_computes_and_adds_only_label_free_fields(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    first = w["count"]["compute"]
+    write_snapshot(*_args(w), NOW, [])  # a rerun recomputes, it never reuses
+    assert w["count"]["compute"] == 2 * first > 0
+    [snap] = w["store"].load(CompareSnapshot)
+    assert snap.excluded_teams == 0 and snap.gaps is not None and snap.diverging is not None
+    assert snap.config_fingerprint and not re.search(r"t[0-9]", snap.config_fingerprint.replace("\n", ""))
+    text = "".join(p.read_text() for p in (w["store"].root / "raw" / "em" / "compare_snapshots").glob("*.jsonl"))
+    assert "company_weekly_median" not in text and "weekly" not in text
+    _assert_clean(text, w)
+
+
+def test_yesterdays_snapshot_is_not_reused(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW - timedelta(days=1), [])
+    w["count"]["compute"] = 0
+    build_report(*_args(w), NOW, [])
+    assert w["count"]["compute"] > 0
+
+
+def test_reuse_uses_the_team_local_day(reuse_world):
+    w = reuse_world
+    late = datetime(2026, 11, 23, 23, 30, tzinfo=UTC)  # already the 24th in Europe/Berlin
+    write_snapshot(*_args(w), late, [])
+    w["count"]["compute"] = 0
+    build_report(*_args(w), NOW, [])  # NOW is the 24th as well
+    assert w["count"]["compute"] == 0
+    build_report(*_args(w), datetime(2026, 11, 23, 12, tzinfo=UTC), [])  # the 23rd: no snapshot
+    assert w["count"]["compute"] > 0
+
+
+def test_a_changed_window_is_not_reused(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    cc = load_compare(CONFIG, w["data"])
+    save_compare(cc.model_copy(update={"window_weeks": 8}), writable_compare_path(w["data"]))
+    w["count"]["compute"] = 0
+    assert build_report(*_args(w), NOW, [])["window_weeks"] == 8
+    assert w["count"]["compute"] > 0
+
+
+@pytest.mark.parametrize("change", ["remove_team", "min_teams", "confirmed", "min_weeks", "shared_repos"])
+def test_a_changed_compare_config_is_not_reused(reuse_world, change):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    cc = load_compare(CONFIG, w["data"])
+    if change == "remove_team":
+        cc.teams = cc.teams[:-1]
+    elif change == "min_teams":
+        cc = cc.model_copy(update={"min_teams": 6})
+    elif change == "min_weeks":
+        cc = cc.model_copy(update={"min_weeks_with_data": 5})
+    elif change == "confirmed":
+        cc.teams[0].confirmed = [*cc.teams[0].confirmed, "extra-section"]
+    else:
+        cc.teams[0].shared_repos = [cc.teams[0].repos[0]]
+    save_compare(cc, writable_compare_path(w["data"]))
+    w["count"]["compute"] = 0
+    build_report(*_args(w), NOW, [])
+    assert w["count"]["compute"] > 0
+
+
+def test_a_changed_label_is_still_reused(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    cc = load_compare(CONFIG, w["data"])
+    cc.teams[0].label = "SOMETHING-ELSE"
+    save_compare(cc, writable_compare_path(w["data"]))
+    w["count"]["compute"] = 0
+    build_report(*_args(w), NOW, [])
+    assert w["count"]["compute"] == 0
+
+
+def test_an_old_snapshot_without_the_new_fields_is_not_reused(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    [path] = (w["store"].root / "raw" / "em" / "compare_snapshots").glob("*.jsonl")
+    old = {k: v for k, v in json.loads(path.read_text().strip()).items()
+           if k in {"id", "team", "day", "comparisons", "window_weeks"}}
+    path.write_text(json.dumps(old) + "\n")
+    w["count"]["compute"] = 0
+    rep = build_report(*_args(w), NOW, [])
+    assert rep["status"] == "ok" and w["count"]["compute"] > 0
+    path.write_text("not json\n")  # an unreadable snapshot is not reused either
+    assert build_report(*_args(w), NOW, [])["status"] == "ok"
+
+
+def test_disabled_ignores_a_snapshot_and_reads_no_compare_data(reuse_world, monkeypatch):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    cc = load_compare(CONFIG, w["data"])
+    save_compare(cc.model_copy(update={"enabled": False}), writable_compare_path(w["data"]))
+    boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("compare data was read"))  # noqa: E731
+    monkeypatch.setattr(report_mod, "compare_store", boom)
+    monkeypatch.setattr(report_mod, "_reusable_snapshot", boom)
+    rep = build_report(*_args(w), NOW, [])
+    assert set(rep) == {"status", "reason", "team", "ours"} and rep["status"] == "disabled"
+
+
+def test_cli_fresh_recomputes_and_default_reuses(reuse_world):
+    w = reuse_world
+    assert _cli(w, "snapshot").exit_code == 0
+    w["count"]["compute"] = 0
+    reused = _cli(w, "report", "--json")
+    assert reused.exit_code == 0, reused.output
+    assert w["count"]["compute"] == 0
+    fresh = _cli(w, "report", "--json", "--fresh")
+    assert fresh.exit_code == 0, fresh.output
+    assert w["count"]["compute"] > 0
+    assert fresh.output == reused.output
+    assert _cli(w, "report").output == _cli(w, "report", "--fresh").output
+
+
+def test_vp_page_and_learning_view_reuse_and_match_fresh(reuse_world):
+    from em.compare.report import learning_report
+    from em.compare.vp_page import build_vp, render_html
+    w = reuse_world
+    args = (*_args(w), NOW, [])
+    fresh_vp = build_vp(*args)
+    fresh_learning = learning_report(*args)
+    write_snapshot(*_args(w), NOW, [])
+    w["count"]["compute"] = 0
+    vp, learning = build_vp(*args), learning_report(*args)
+    assert w["count"]["compute"] == 0
+    assert vp == fresh_vp and learning == fresh_learning
+    assert render_html(vp.model_dump()) == render_html(fresh_vp.model_dump())
+
+
+# ------------------------------------------------------------------ the fingerprint notices config edits
+
+
+def _rebuilds(w, *, team=None, config=CONFIG, holidays=()) -> bool:
+    w["count"]["compute"] = 0
+    build_report(w["store"], w["data"], config, team or w["cfg"], NOW, list(holidays))
+    return w["count"]["compute"] > 0
+
+
+def test_unchanged_config_is_reused_from_a_copied_config_dir(reuse_world, tmp_path):
+    w = reuse_world
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    write_snapshot(w["store"], w["data"], config, w["cfg"], NOW, [])
+    assert not _rebuilds(w, config=config)
+
+
+def test_an_edited_team_config_is_recomputed(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    assert not _rebuilds(w)
+    edited = w["cfg"].model_copy(update={"timezone": "Europe/London"})
+    assert _rebuilds(w, team=edited)
+    rep = build_report(w["store"], w["data"], CONFIG, edited, NOW, [])
+    assert rep == build_report(w["store"], w["data"], CONFIG, edited, NOW, [], reuse=False)
+
+
+def test_edited_holidays_are_recomputed(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    assert _rebuilds(w, holidays=[date(2026, 11, 20)])
+
+
+@pytest.mark.parametrize("edit", ["catalogue", "after_hours"])
+def test_an_edited_config_file_is_recomputed(reuse_world, tmp_path, edit):
+    w = reuse_world
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    write_snapshot(w["store"], w["data"], config, w["cfg"], NOW, [])
+    if edit == "catalogue":
+        p = config / "metrics.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    else:
+        p = config / "health.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "\nafter_hours:\n  start: \"07:00\"\n  end: \"18:00\"\n",
+                     encoding="utf-8")
+    assert _rebuilds(w, config=config)
+
+
+def test_an_edited_comparison_team_yaml_is_recomputed(reuse_world):
+    from em.compare.config import team_config_path
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    key = load_compare(CONFIG, w["data"]).teams[0].key
+    p = team_config_path(w["data"], key)
+    p.write_text(p.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    assert _rebuilds(w)
+
+
+def test_a_new_snapshot_version_is_recomputed(reuse_world, monkeypatch):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    monkeypatch.setattr(report_mod, "SNAPSHOT_VERSION", report_mod.SNAPSHOT_VERSION + 1)
+    assert _rebuilds(w)
+
+
+def test_fingerprint_names_no_team_or_label(reuse_world):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+    [snap] = w["store"].load(CompareSnapshot)
+    assert re.fullmatch(r"[0-9a-f]{16}", snap.config_fingerprint)
+
+
+def test_an_unexpected_error_reading_the_snapshot_is_not_swallowed(reuse_world, monkeypatch):
+    w = reuse_world
+    write_snapshot(*_args(w), NOW, [])
+
+    def broken(*a, **k):
+        raise RuntimeError("a bug, not a bad snapshot")
+
+    monkeypatch.setattr(JsonlStore, "get", broken)
+    with pytest.raises(RuntimeError):
+        build_report(*_args(w), NOW, [])

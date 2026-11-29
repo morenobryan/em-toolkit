@@ -15,8 +15,7 @@ from datetime import date, timedelta
 from typer.testing import CliRunner
 
 from em.cli import app
-from em.model import Issue, LinearUser
-from em.people.availability import TimeOffCoverage
+from em.model import Issue, LinearUser, TimeOffCoverage
 from em.people.config import PeopleConfig, StuckConfig, save_people, writable_people_path
 from em.people.evidence import add_manual, new_entry, set_status, upsert_suggestions
 from em.people.peers import level_ranges

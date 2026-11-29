@@ -9,20 +9,26 @@ dropped here even if the report carried it."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from em.compare.config import is_approved, load_compare
+from em.approval import is_approved
+from em.compare.config import load_compare
 from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION_WORDS, excluded_text, fmt_range,
                                 fmt_value, ours_value)
 from em.compare.report import build_report
 from em.config import TeamConfig, load_catalogue
-from em.health.config import load_health
-from em.health.page import CSS, STALE_SCRIPT, _e, _stamp
-from em.health.stale import stale_after, staleness
+from em.dashboard_config import load_health
+from em.pipeline import select_team
+from em.public import Number, PublicModel
+from em.render import CSS, STALE_SCRIPT, escape, stamp
+from em.staleness import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
+from em.workweek import load_holidays
 
 # Fixed text per status: report text is never passed through.
 STATUS_TEXT = {"not_comparable": "not measured the same way", "no_data": "no data in the window"}
@@ -45,7 +51,43 @@ VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse
 _ours = ours_value  # Ruling C14: 3 significant figures
 
 
-def _entry(raw: dict, units: dict[str, str]) -> dict:
+class VpMetric(PublicModel):
+    metric: str
+    label: str
+    unit: str
+    ours: Number | None
+    status: Literal["ok", "not_comparable", "no_data", "not_enough_teams", "ours_only"]
+    range: tuple[Number, Number] | None
+    n_teams: int | None
+    position: str | None
+    text: str
+    trend: str | None
+    company_trend: str | None
+
+
+class VpArea(PublicModel):
+    area: str
+    metrics: list[VpMetric]
+
+
+class VpModel(PublicModel):
+    team: str
+    timezone: str
+    built_at: datetime
+    data_as_of: datetime | None
+    stale: bool
+    stale_reason: str | None
+    stale_after: datetime | None
+    enabled: bool
+    window_weeks: int
+    areas: list[VpArea]
+    focus: list[str]
+    footer_n: int | None
+    company_data_as_of: datetime | None
+    excluded_teams: int
+
+
+def _entry(raw: dict, units: dict[str, str]) -> VpMetric:
     """One metric, copied field by field (never the whole dict) from a report row."""
     mid = raw["metric"]
     status = raw.get("status", "ok")
@@ -55,16 +97,16 @@ def _entry(raw: dict, units: dict[str, str]) -> dict:
         status = "not_enough_teams"
     text = "" if shown else NOT_ENOUGH_TEXT.format(n=raw["min_teams"]) if status == "not_enough_teams" \
         else STATUS_TEXT.get(status, "")
-    return {"metric": mid, "label": LABELS[mid], "unit": units.get(mid, ""), "ours": _ours(raw.get("ours")),
-            "status": status, "range": (raw["p25"], raw["p75"]) if shown else None,
-            "n_teams": raw["n_teams"] if shown else None,
-            "position": POSITION_WORDS[raw["position"]] if shown else None,
-            "text": text, "trend": ARROWS.get(raw.get("our_trend")),
-            "company_trend": ARROWS.get(raw.get("company_trend")) if shown else None}
+    return VpMetric(metric=mid, label=LABELS[mid], unit=units.get(mid, ""), ours=_ours(raw.get("ours")),
+                    status=status, range=(raw["p25"], raw["p75"]) if shown else None,
+                    n_teams=raw["n_teams"] if shown else None,
+                    position=POSITION_WORDS[raw["position"]] if shown else None,
+                    text=text, trend=ARROWS.get(raw.get("our_trend")),
+                    company_trend=ARROWS.get(raw.get("company_trend")) if shown else None)
 
 
-def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
-                   holidays: list[date] | None = None) -> dict:
+def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
+             holidays: list[date] | None = None) -> VpModel:
     holidays = holidays or []
     config_dir, data_dir = Path(config_dir), Path(data_dir)
     cfg = load_compare(config_dir, data_dir)
@@ -73,11 +115,11 @@ def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
     units = {m.id: m.unit for m in catalogue.metrics}
     report = build_report(store, data_dir, config_dir, team, now, holidays)
     enabled = report["status"] == "ok" and is_approved(cfg)
-    areas: list[dict] = []
+    areas: list[VpArea] = []
     if enabled:
         for a in report["areas"]:
             rows = [{**m, "min_teams": cfg.min_teams} for m in a["metrics"]]
-            areas.append({"area": a["area"], "metrics": [_entry(r, units) for r in rows]})
+            areas.append(VpArea(area=a["area"], metrics=[_entry(r, units) for r in rows]))
     else:  # our values only
         by_area: dict[str, list[dict]] = {}
         for o in report["ours"]:
@@ -85,19 +127,31 @@ def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
                 {"metric": o["metric"], "ours": o["ours"], "status": "ok" if o["ours"] is not None else "no_data",
                  "min_teams": cfg.min_teams})
         for area, rows in by_area.items():
-            areas.append({"area": area, "metrics": [{**_entry(r, units), "status": "ours_only"} for r in rows]})
+            areas.append(VpArea(area=area, metrics=[_entry(r, units).model_copy(update={"status": "ours_only"})
+                                                    for r in rows]))
     succ = last_success(store)
     st = staleness(read_runs(store), now, team.timezone, health, holidays)
     after = stale_after(now, team.timezone, health, holidays)
-    sizes = [m["n_teams"] for a in areas for m in a["metrics"] if m["n_teams"]]
+    sizes = [m.n_teams for a in areas for m in a.metrics if m.n_teams]
     company_as_of = report.get("company_data_as_of") if enabled else None
-    return {"team": team.name, "timezone": team.timezone, "built_at": now,
-            "data_as_of": min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
-            "stale": st.stale, "stale_reason": st.reason, "stale_after": after, "enabled": enabled,
-            "window_weeks": cfg.window_weeks, "areas": areas, "focus": [line.strip() for line in cfg.vp_page.focus if line.strip()],
-            "footer_n": max(sizes) if sizes else None,
-            "company_data_as_of": datetime.fromisoformat(company_as_of) if company_as_of else None,
-            "excluded_teams": int(report.get("excluded_teams") or 0) if enabled else 0}
+    return VpModel(
+        team=team.name, timezone=team.timezone, built_at=now,
+        data_as_of=min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
+        stale=st.stale, stale_reason=st.reason, stale_after=after, enabled=enabled,
+        window_weeks=cfg.window_weeks, areas=areas, focus=[line.strip() for line in cfg.vp_page.focus if line.strip()],
+        footer_n=max(sizes) if sizes else None,
+        company_data_as_of=datetime.fromisoformat(company_as_of) if company_as_of else None,
+        excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0)
+
+
+def vp_model(config_dir: Path, data_dir: Path, team: str | None,
+             now: datetime | Callable[[], datetime]) -> VpModel:
+    """The VP page model for the one configured team, as `em compare build-vp` builds it. Raises
+    `TeamSelectionError`, `ValueError` or `OSError`; the CLI turns them into its fixed error text. `now` may
+    be a callable, called after the team loads, so a bad team is reported before a bad --now."""
+    team_cfg = select_team(config_dir, data_dir, team)
+    when = now() if callable(now) else now
+    return build_vp(JsonlStore(data_dir), data_dir, config_dir, team_cfg, when, load_holidays(config_dir, data_dir))
 
 
 # --------------------------------------------------------------------------- html
@@ -110,7 +164,7 @@ def _ours_text(m: dict) -> str:
 def _arrow(symbol: str | None, whose: str) -> str:
     if not symbol:
         return ""
-    return f'<span class="arrow" role="img" aria-label="{whose} trend: {ARROW_WORDS[symbol]}">{_e(symbol)}</span>'
+    return f'<span class="arrow" role="img" aria-label="{whose} trend: {ARROW_WORDS[symbol]}">{escape(symbol)}</span>'
 
 
 def _row(m: dict) -> str:
@@ -119,47 +173,47 @@ def _row(m: dict) -> str:
     if m.get("company_trend"):  # spec §7.3: the company median's direction next to ours
         arrow += f' <span class="sub">/</span> {_arrow(m["company_trend"], "Company")}'
     cycle = ' <span class="sub">per cycle</span>' if m["metric"] in PER_CYCLE else ""
-    head = f'<tr><th scope="row">{_e(m["label"])}{cycle}</th><td>{ours}{arrow}</td>'
+    head = f'<tr><th scope="row">{escape(m["label"])}{cycle}</th><td>{ours}{arrow}</td>'
     if m["status"] == "ours_only":
         return head + "</tr>"
     if m["range"] is None:
-        return head + f'<td colspan="3" class="why">{_e(m["text"])}</td></tr>'
+        return head + f'<td colspan="3" class="why">{escape(m["text"])}</td></tr>'
     cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
     return (head + f'<td>{fmt_range(*m["range"], m["metric"], m["unit"])}</td><td>{m["n_teams"]}</td>'
-            f'<td{cls}>{_e(m["position"])}</td></tr>')
+            f'<td{cls}>{escape(m["position"])}</td></tr>')
 
 
 def _table(a: dict, ours_only: bool) -> str:
     cols = "<th>Metric</th><th>Ours</th>" + ("" if ours_only else "<th>Company range</th><th>Teams</th><th>Position</th>")
     rows = "".join(_row(m) for m in a["metrics"])
-    return (f'<div class="tw"><table class="vp"><caption>{_e(a["area"])}</caption><thead><tr>{cols}</tr></thead>'
+    return (f'<div class="tw"><table class="vp"><caption>{escape(a["area"])}</caption><thead><tr>{cols}</tr></thead>'
             f"<tbody>{rows}</tbody></table></div>")
 
 
 def render_html(model: dict) -> str:
     tz = model["timezone"]
-    asof = (f"Data as of {_stamp(model['data_as_of'], tz)}" if model["data_as_of"]
+    asof = (f"Data as of {stamp(model['data_as_of'], tz)}" if model["data_as_of"]
             else "Data as of: no successful sync yet")
     banner = ""
     if model["stale"]:
-        banner = f'<p class="banner" role="alert">Data may be out of date: {_e(model["stale_reason"])}</p>'
+        banner = f'<p class="banner" role="alert">Data may be out of date: {escape(model["stale_reason"])}</p>'
     elif model["stale_after"] is not None:
         after = model["stale_after"].astimezone(ZoneInfo(tz)).isoformat()
-        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{_e(after)}" '
-                  f'data-built="{_e(_stamp(model["built_at"], tz))}"></p>')
+        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
+                  f'data-built="{escape(stamp(model["built_at"], tz))}"></p>')
     ours_only = not model["enabled"]
-    note = f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only else f'<p class="meta">{_e(LEGEND)}</p>\n'
+    note = f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only else f'<p class="meta">{escape(LEGEND)}</p>\n'
     if not ours_only and model.get("excluded_teams"):
-        note += f'<p class="meta">{_e(excluded_text(model["excluded_teams"]))}</p>\n'
+        note += f'<p class="meta">{escape(excluded_text(model["excluded_teams"]))}</p>\n'
     company = ""
     if not ours_only and model.get("company_data_as_of"):
-        company = f" · Company data as of {_e(_stamp(model['company_data_as_of'], tz))}"
+        company = f" · Company data as of {escape(stamp(model['company_data_as_of'], tz))}"
     focus = ""
     if model["focus"]:
-        items = "".join(f"<li>{_e(line)}</li>" for line in model["focus"])
-        focus = f'<section class="focus"><h2>{_e(FOCUS_TITLE)}</h2><ul>{items}</ul></section>\n'
+        items = "".join(f"<li>{escape(line)}</li>" for line in model["focus"])
+        focus = f'<section class="focus"><h2>{escape(FOCUS_TITLE)}</h2><ul>{items}</ul></section>\n'
     tables = "\n".join(_table(a, ours_only) for a in model["areas"])
-    footer = (f'<p class="meta">{_e(FOOTER.format(n=model["footer_n"]))}</p>\n'
+    footer = (f'<p class="meta">{escape(FOOTER.format(n=model["footer_n"]))}</p>\n'
               if model["footer_n"] and not ours_only else "")
     return (
         "<!doctype html>\n"
@@ -167,10 +221,10 @@ def render_html(model: dict) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<title>Team comparison</title>"
         f"<style>{CSS}\n{VP_CSS}</style></head><body><main>\n"
-        f"<h1>{_e(model['team'])}</h1>\n"
+        f"<h1>{escape(model['team'])}</h1>\n"
         '<p class="subtitle">Team comparison</p>\n'
-        f'<p class="meta">{_e(asof)}{company} · Last {model["window_weeks"]} weeks · '
-        f"Built {_e(_stamp(model['built_at'], tz))}</p>\n"
+        f'<p class="meta">{escape(asof)}{company} · Last {model["window_weeks"]} weeks · '
+        f"Built {escape(stamp(model['built_at'], tz))}</p>\n"
         f"{banner}\n{note}{focus}{tables}\n{footer}"
         f"</main>{STALE_SCRIPT}</body></html>\n"
     )

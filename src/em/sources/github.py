@@ -122,7 +122,7 @@ class GitHubClient:
         return items, complete
 
 
-def _ts(s: str | None) -> datetime | None:
+def parse_ts(s: str | None) -> datetime | None:
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
 
@@ -142,7 +142,7 @@ def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | 
         files = list(client.paginate(f"/repos/{repo}/pulls/{n}/files", {"per_page": 100}))
         commits = list(client.paginate(f"/repos/{repo}/pulls/{n}/commits", {"per_page": 100}))
         revs = list(client.paginate(f"/repos/{repo}/pulls/{n}/reviews", {"per_page": 100}))
-        dates = [_ts(c["commit"]["author"]["date"]) for c in commits if (c.get("commit") or {}).get("author")]
+        dates = [parse_ts(c["commit"]["author"]["date"]) for c in commits if (c.get("commit") or {}).get("author")]
         title, body = p["title"], p.get("body") or ""
         head_ref = p["head"]["ref"]
         shas, rpr = parse_revert(title, body)
@@ -150,13 +150,13 @@ def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | 
             id=pr_id, repo=repo, number=n, author=(p.get("user") or {}).get("login") or "unknown",
             title=title, body=body, head_ref=head_ref,
             labels=[l["name"] for l in p.get("labels") or []],
-            created_at=_ts(p["created_at"]), merged_at=_ts(p.get("merged_at")),
+            created_at=parse_ts(p["created_at"]), merged_at=parse_ts(p.get("merged_at")),
             merge_commit_sha=p.get("merge_commit_sha") if p.get("merged_at") else None,
             first_commit_at=min(dates) if dates else None,
             additions=sum(f.get("additions", 0) for f in files),
             deletions=sum(f.get("deletions", 0) for f in files),
             linear_keys=extract_linear_keys(f"{head_ref}\n{title}\n{body}", [team.linear_team_key]),
-            reverts_shas=shas, reverts_pr=rpr, updated_at=_ts(updated),
+            reverts_shas=shas, reverts_pr=rpr, updated_at=parse_ts(updated),
             files=[f["filename"] for f in files],
         ))
         for r in revs:
@@ -165,7 +165,7 @@ def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | 
             reviews.append(PrReview(
                 id=f"{pr_id}:rev-{r['id']}", pr_id=pr_id,
                 author=(r.get("user") or {}).get("login") or "unknown",
-                state=r["state"], submitted_at=_ts(r["submitted_at"]),
+                state=r["state"], submitted_at=parse_ts(r["submitted_at"]),
             ))
     return prs, reviews
 
@@ -220,7 +220,7 @@ def _fetch_deploys(client: GitHubClient, rc: RepoConfig, since: str, stored: lis
     404s/422s stores the deploy with `commits_unknown=True`; it is never retried."""
     env = rc.environment or "production"
     last = max(stored, key=lambda d: (d.at, d.id), default=None)
-    raw = sorted(((id_, sha, _ts(at), src) for id_, sha, at, src
+    raw = sorted(((id_, sha, parse_ts(at), src) for id_, sha, at, src
                   in _raw_deploys(client, rc, since, frozenset(d.id for d in stored))),
                  key=lambda t: (t[2], t[0]))
     if last is not None:  # an unseen deploy older than the cursor cannot join the stored chain

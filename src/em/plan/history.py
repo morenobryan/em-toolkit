@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from em.compute import SNAPSHOT_DIR
 from em.config import CatalogueParams
-from em.metrics.forecast import Unit, _closed_weeks, weekly_series
+from em.metrics.forecast import Unit, closed_weeks, weekly_series
 from em.metrics.rows import ComputeContext, MetricRow
 from em.metrics.timeline import IssueTimeline
 from em.model import Issue, IssueEvent, Project
@@ -231,7 +231,7 @@ def update_milestone_seen(store: JsonlStore, issues: Iterable[Issue], today: dat
 
 def history_weeks(ctx: ComputeContext) -> list[Period]:
     """The last `mc_window_weeks` closed weeks: the one window for throughput samples and capacity ratios."""
-    return _closed_weeks(ctx)[-ctx.catalogue.params.mc_window_weeks:]
+    return closed_weeks(ctx)[-ctx.catalogue.params.mc_window_weeks:]
 
 
 def team_weekly(ctx: ComputeContext, unit: Unit) -> list[float]:

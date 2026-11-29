@@ -135,6 +135,12 @@ class JsonlStore:
                     out[rec.id] = rec
         return list(out.values())
 
+    def get(self, model_cls: type[R], rec_id: str, partition: str) -> R | None:
+        """One record by id from one partition (`model_cls.partition_key(...)`), or None. A malformed
+        line raises (ValueError for bad JSON or a failed validation, KeyError for a line with no id)."""
+        line = self._read_lines(self._dir(model_cls) / f"{partition}.jsonl").get(rec_id)
+        return model_cls.model_validate_json(line) if line is not None else None
+
     def read_state(self, name: str) -> dict:
         path = self.root / "state" / f"{name}.json"
         if not path.exists():

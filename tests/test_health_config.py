@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 from em.cli import app
 from em.config import load_catalogue
-from em.health.config import load_health, topic_slug
+from em.dashboard_config import load_health, topic_slug
 
 ROOT = Path(__file__).resolve().parent.parent
 HEALTH = ROOT / "config" / "health.yaml"
@@ -122,7 +122,7 @@ def test_set_republish_rejects_other_values(tmp_path):
 def test_load_after_hours_defaults_and_config(tmp_path):
     from datetime import time
 
-    from em.health.config import load_after_hours
+    from em.workweek import load_after_hours
     assert load_after_hours(tmp_path) == (time(8), time(19))  # no health.yaml
     shifted = mutated(tmp_path, lambda r: r.update(after_hours={"start": "07:30", "end": "18:00"}))
     assert load_after_hours(shifted.parent) == (time(7, 30), time(18))

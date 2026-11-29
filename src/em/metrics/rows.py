@@ -5,13 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from em.config import Catalogue, MetricDef, TeamConfig
 from em.metrics.timeline import IssueTimeline
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, State
-from em.periods import Period
+from em.periods import Period, week_id, week_period
 
 Status = Literal["ok", "low_n", "not_configured", "insufficient_data", "source_stale"]
 
@@ -132,3 +133,14 @@ def make_row(
         status=status,
         extras=out_extras,
     )
+
+
+def point_in_time_row(metric_id: str, team: TeamConfig, on: date, value: int, n: int, now: datetime,
+                      extras: dict[str, float | str | bool | None] | None = None) -> MetricRow:
+    """An `ok` team-scope weekly row for the week containing `on` (team timezone), no open_period."""
+    wid = week_id(datetime.combine(on, time(12), tzinfo=ZoneInfo(team.timezone)), team.timezone)
+    return MetricRow(
+        metric_id=metric_id, team=team.key, period_kind="week", period=wid,
+        period_start=week_period(wid, team.timezone).start, value=value, n=n,
+        coverage=1.0, method_version=1, data_as_of=now, computed_at=now, status="ok",
+        extras=extras or {})

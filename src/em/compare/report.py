@@ -10,12 +10,18 @@ team. A team without either is measured as GitHub-only (so shared-repo PR and DO
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
+from zoneinfo import ZoneInfo
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
+import yaml
+
+from em.approval import is_approved
+from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
 from em.compare.practices import PRACTICES
 from em.compare.ranges import (AREAS, MetricComparison, Trend, company_weekly_median, compare_metric,
                                direction_of, gap_size)
@@ -24,11 +30,12 @@ from em.compare.values import (COMPARED, TeamValue, comparison_headcount, our_va
                                window_periods)
 from em.compute import build_context
 from em.config import TeamConfig, load_catalogue, load_team
-from em.health.config import load_health
+from em.dashboard_config import load_health
 from em.model import Record
-from em.pipeline import data_as_of, load_after_hours
+from em.pipeline import data_as_of
 from em.runlog import last_success
 from em.store.jsonl import JsonlStore
+from em.workweek import load_after_hours
 
 MAX_GAPS = 5
 WORSE_TREND: dict[str, Trend] = {"lower_better": "up", "higher_better": "down"}
@@ -46,6 +53,15 @@ class CompareSnapshot(Record):
     day: date
     comparisons: list[dict]
     window_weeks: int
+    # Everything below lets `build_report` rebuild its output from the snapshot alone. All of it is
+    # already label-free and rounded in the report. Snapshots written before these fields existed
+    # have None here and are never reused.
+    excluded_teams: int | None = None
+    data_as_of: str | None = None
+    company_data_as_of: str | None = None
+    gaps: list[dict] | None = None
+    diverging: list[dict] | None = None
+    config_fingerprint: str | None = None
 
 
 def _sorted(o):
@@ -172,6 +188,82 @@ def _compare(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConf
                      min(stamps) if stamps else None, len(results) - len(included))
 
 
+# Bump when the snapshot's content or the computation behind it changes, so older snapshots are not reused.
+SNAPSHOT_VERSION = 1
+
+
+def _file_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _after_hours_or_none(config_dir: Path) -> list[str] | None:
+    # An invalid window gives None, which no snapshot carries (one is written only after a successful
+    # computation), so the report recomputes and fails exactly where a fresh computation fails.
+    try:
+        return [t.isoformat() for t in load_after_hours(config_dir)]
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+def config_fingerprint(cfg: CompareConfig, team: TeamConfig, data_dir: Path, config_dir: Path,
+                       holidays: list[date]) -> str:
+    """Short digest of every input besides the stored data that changes the report: SNAPSHOT_VERSION;
+    the label-free compare settings (min_teams, the window, min weeks and each team's key, Linear id,
+    repos, shared repos and confirmed sections, never the labels); our team config; the catalogue
+    (metrics.yaml) and health.yaml (metric directions) bytes; the after-hours window; the holidays;
+    and a hash of each comparison team's team.yaml bytes. Only the digest is stored, so it names
+    nothing. A snapshot is reused only while this matches."""
+    parts = {"version": SNAPSHOT_VERSION,
+             "min_teams": cfg.min_teams, "window_weeks": cfg.window_weeks,
+             "min_weeks_with_data": cfg.min_weeks_with_data,
+             "teams": [[t.key, t.linear_team_id, sorted(t.repos), sorted(t.shared_repos), sorted(t.confirmed),
+                        _file_digest(team_config_path(data_dir, t.key))]
+                       for t in sorted(cfg.teams, key=lambda t: t.key)],
+             "our_team": team.model_dump_json(),
+             "catalogue": _file_digest(Path(config_dir) / "metrics.yaml"),
+             "health": _file_digest(Path(config_dir) / "health.yaml"),
+             "after_hours": _after_hours_or_none(Path(config_dir)),
+             "holidays": [d.isoformat() for d in holidays]}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _iso(at: datetime | None) -> str | None:
+    return at.isoformat() if at else None
+
+
+def _ok_report(team_key: str, window_weeks: int, comparisons: list[dict], data_as_of: str | None,
+               company_data_as_of: str | None, excluded_teams: int, gap_list: list[dict],
+               diverging_list: list[dict]) -> dict:
+    areas: dict[str, list[dict]] = {}
+    for c in comparisons:
+        areas.setdefault(c["area"], []).append(c)
+    return _sorted({
+        "status": "ok", "team": team_key, "data_as_of": data_as_of, "company_data_as_of": company_data_as_of,
+        "excluded_teams": excluded_teams, "window_weeks": window_weeks,
+        "areas": [{"area": a, "metrics": m} for a, m in areas.items()],
+        "gaps": gap_list, "diverging": diverging_list})
+
+
+def _reusable_snapshot(store: JsonlStore, team: TeamConfig, now: datetime,
+                       fingerprint: str) -> CompareSnapshot | None:
+    """Today's snapshot (team-local day) when it was written with this config fingerprint (which
+    covers the window) and carries every field a rebuild needs; otherwise None. Reads only our own
+    store."""
+    day = now.astimezone(ZoneInfo(team.timezone)).date()
+    try:
+        snap = store.get(CompareSnapshot, f"{team.key}:{day}", CompareSnapshot.partition_key(day))
+    except (OSError, ValueError, KeyError, TypeError):  # an unreadable or invalid snapshot is not reused
+        return None
+    if (snap is None or snap.team != team.key or snap.day != day
+            or snap.config_fingerprint != fingerprint
+            or snap.gaps is None or snap.diverging is None or snap.excluded_teams is None):
+        return None
+    return snap
+
+
 def _ours_only(store: JsonlStore, config_dir: Path, team: TeamConfig, now: datetime, holidays: list[date],
                cfg: CompareConfig) -> list[dict]:
     catalogue = load_catalogue(Path(config_dir) / "metrics.yaml")
@@ -188,37 +280,41 @@ def _disabled(store, config_dir, team, now, holidays, cfg) -> dict:
 
 
 def build_report(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
-                 holidays: list[date]) -> dict:
+                 holidays: list[date], reuse: bool = True) -> dict:
     """The comparison report for `team`. Disabled (off, unapproved or no config) returns our values
-    only and reads nothing under <data>/compare."""
+    only and reads nothing under <data>/compare. With `reuse`, today's matching snapshot in `store`
+    is used instead of computing any team; the output is identical to a fresh computation over the
+    data as of that snapshot."""
     cfg = load_compare(config_dir, data_dir)
     if not is_approved(cfg):
         return _disabled(store, config_dir, team, now, holidays, cfg)
+    if reuse and (snap := _reusable_snapshot(
+            store, team, now, config_fingerprint(cfg, team, data_dir, config_dir, holidays))) is not None:
+        return _ok_report(team.key, snap.window_weeks, snap.comparisons, snap.data_as_of,
+                          snap.company_data_as_of, snap.excluded_teams, snap.gaps, snap.diverging)
     res = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
     comps = res.comparisons
-    areas: dict[str, list[dict]] = {}
-    for c in comps:
-        areas.setdefault(c.area, []).append(asdict(c))
-    return _sorted({
-        "status": "ok", "team": team.key, "data_as_of": res.data_as_of.isoformat() if res.data_as_of else None,
-        "company_data_as_of": res.company_data_as_of.isoformat() if res.company_data_as_of else None,
-        "excluded_teams": res.excluded_teams, "window_weeks": cfg.window_weeks,
-        "areas": [{"area": a, "metrics": m} for a, m in areas.items()],
-        "gaps": gaps(comps), "diverging": diverging(comps)})
+    return _ok_report(team.key, cfg.window_weeks, [asdict(c) for c in comps], _iso(res.data_as_of),
+                      _iso(res.company_data_as_of), res.excluded_teams, gaps(comps), diverging(comps))
 
 
 def write_snapshot(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
                    holidays: list[date]) -> dict:
-    """Store today's comparison in `store` (a same-day rerun replaces it). Disabled writes nothing."""
+    """Store today's comparison in `store` (a same-day rerun replaces it). Always computed fresh.
+    Disabled writes nothing."""
     cfg = load_compare(config_dir, data_dir)
     if not is_approved(cfg):
         return {"status": "disabled", "reason": DISABLED_REASON}
-    comps = _compare(store, data_dir, config_dir, team, now, holidays, cfg).comparisons
-    from zoneinfo import ZoneInfo
+    res = _compare(store, data_dir, config_dir, team, now, holidays, cfg)
+    comps = res.comparisons
     day = now.astimezone(ZoneInfo(team.timezone)).date()
     store.upsert([CompareSnapshot(id=f"{team.key}:{day}", team=team.key, day=day,
                                   comparisons=[_sorted(asdict(c)) for c in comps],
-                                  window_weeks=cfg.window_weeks)])
+                                  window_weeks=cfg.window_weeks, excluded_teams=res.excluded_teams,
+                                  data_as_of=_iso(res.data_as_of), company_data_as_of=_iso(res.company_data_as_of),
+                                  gaps=_sorted(gaps(comps)), diverging=_sorted(diverging(comps)),
+                                  config_fingerprint=config_fingerprint(cfg, team, data_dir, config_dir,
+                                                                        holidays))])
     return {"status": "ok", "team": team.key, "day": day.isoformat(), "metrics": len(comps)}
 
 

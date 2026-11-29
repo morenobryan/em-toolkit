@@ -16,7 +16,7 @@ from em.compare.config import load_compare, save_compare, writable_compare_path
 from em.compare.report import build_report
 from em.compare.sync import DISABLED_REASON
 from em.compare.values import COMPARED
-from em.compare.vp_page import POSITION_WORDS, build_vp_model, render_html
+from em.compare.vp_page import POSITION_WORDS, build_vp, render_html
 from em.compute import write_snapshots
 from em.config import save_team
 from em.metrics.rows import MetricRow
@@ -24,15 +24,14 @@ from em.people.evidence import EvidenceEntry
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world, write_compare
 from fixtures.synth import REPO, synth_config
-from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+from fixtures.vpworld import LABELS, OTHER_REPO, build_vp_world
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config"
 EXPECTED = ROOT / "tests" / "fixtures" / "compare" / "expected_vp.html"
 runner = CliRunner()
 BUILT = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
-LABELS = {"t1": "CANARY-LABEL-ALPHA", "t3": "CANARY-LABEL-GAMMA"}
-OTHER_REPO = "canary-org/secret-service"
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 KEYS = {"metric", "label", "unit", "ours", "status", "range", "n_teams", "position", "text", "trend",
@@ -80,7 +79,7 @@ def model_for(cdata, monkeypatch, report, focus=(), team=None):
     save_compare(cc.model_copy(update={"vp_page": cc.vp_page.model_copy(update={"focus": list(focus)})}),
                  writable_compare_path(cdata))
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: report)
-    return build_vp_model(JsonlStore(cdata), cdata, CONFIG, team or synth_config(), BUILT, [])
+    return build_vp(JsonlStore(cdata), cdata, CONFIG, team or synth_config(), BUILT, []).model_dump()
 
 
 def all_metrics(model):
@@ -212,7 +211,7 @@ def test_vp_disabled_ours_only(cdata, monkeypatch):
                 "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.23456},
                          {"metric": "commitment.say_do", "area": "Planning", "direction": "higher_better", "ours": None}]}
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
-    model = build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, [])
+    model = build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump()
     assert model["enabled"] is False and model["footer_n"] is None
     ms = all_metrics(model)
     assert set(ms) == {"flow.cycle_time", "commitment.say_do"}
@@ -227,35 +226,11 @@ def test_vp_disabled_ours_only(cdata, monkeypatch):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    root = tmp_path_factory.mktemp("vp")
-    ours, cfg, _ = compare_world(6, NOW, {"t2": {"shared": True}, "t3": {"weeks": 8}, "t4": {"weeks": 9},
-                                          "t5": {"weeks": 7}}, root=root)
-    data = root / "data"
-    cc = load_compare(CONFIG, data)
-    for t in cc.teams:
-        t.label = LABELS.get(t.key)
-        t.repos = [OTHER_REPO if r == REPO else r for r in t.repos] if t.key == "t4" else t.repos
-    cc.vp_page.focus = ["Cut PR review time"]
-    save_compare(cc, writable_compare_path(data))
-    shutil.copytree(root / "ours", data, dirs_exist_ok=True)
-    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
-    store = JsonlStore(data)
-    t = datetime(2026, 11, 20, tzinfo=UTC)
-
-    def planted(mid, value, **extras):
-        return MetricRow(metric_id=mid, team="EXA", period_kind="week", period="W47", period_start=t, value=value,
-                         n=1, coverage=1.0, method_version=1, data_as_of=t, computed_at=t, status="ok",
-                         extras=extras, signals=["CANARY-SIGNAL"])
-    write_snapshots(store, [planted("health_check.fun", 4.4421), planted("wellbeing.after_hours_share", 0.31337),
-                  planted("people.stuck", 1.0, note="CANARY-PACKET")])
-    store.upsert([EvidenceEntry(id="e1", person="alex", date=date(2026, 11, 20), theme="delivery", kind="pr",
-                                title="CANARY-EVIDENCE", link="https://x/CANARY-EVIDENCE", source="manual",
-                                source_ref="r1", status="accepted", found_at=t)])
-    return {"root": root, "data": data, "store": store, "cfg": cfg}
+    return build_vp_world(tmp_path_factory.mktemp("vp"))
 
 
 def test_vp_excludes_forbidden(world):
-    model = build_vp_model(world["store"], world["data"], CONFIG, world["cfg"], NOW, [])
+    model = build_vp(world["store"], world["data"], CONFIG, world["cfg"], NOW, []).model_dump()
     html = render_html(model)
     text = html + json.dumps(model, default=str)
     for canary in (*LABELS.values(), OTHER_REPO, REPO, "example-org", "EXA-", "CANARY", "Synth ", "4.4421",
@@ -278,7 +253,7 @@ def test_vp_world_disabled_drops_ranges(world, tmp_path):
     shutil.copytree(world["data"], data)
     cc = load_compare(CONFIG, data)
     save_compare(cc.model_copy(update={"enabled": False}), writable_compare_path(data))
-    model = build_vp_model(JsonlStore(data), data, CONFIG, world["cfg"], NOW, [])
+    model = build_vp(JsonlStore(data), data, CONFIG, world["cfg"], NOW, []).model_dump()
     assert model["enabled"] is False
     assert all(m["range"] is None and m["position"] is None for m in all_metrics(model).values())
     assert "Company comparison not enabled" in render_html(model)
@@ -295,6 +270,14 @@ def test_cli_build_vp(world, tmp_path):
     assert j.exit_code == 0, j.output
     assert json.loads(j.output)["areas"] and j.output == json.dumps(json.loads(j.output), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     assert runner.invoke(app, ["compare", "build-vp", *args]).exit_code != 0  # needs --out or --json
+
+
+def test_cli_build_vp_reports_a_bad_team_before_a_bad_now(world):
+    args = ["compare", "build-vp", "--json", "--config", str(CONFIG), "--data", str(world["data"])]
+    both = runner.invoke(app, [*args, "--team", "nope", "--now", "garbage"])
+    assert both.exit_code == 1 and both.output.strip() == "error: unknown team: nope"
+    bad_now = runner.invoke(app, [*args, "--now", "garbage"])
+    assert bad_now.exit_code == 1 and bad_now.output.startswith("error: comparison failed (ValueError)")
 
 
 # ------------------------------------------------------------------ fix round 1
@@ -409,7 +392,7 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
     disabled = {"status": "disabled", "reason": DISABLED_REASON, "team": "EXA",
                 "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.2}]}
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
-    out = render_html(build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []))
+    out = render_html(build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump())
     assert "colspan" not in out and "Arrows = our" not in out
     assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
 

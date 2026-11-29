@@ -23,19 +23,19 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import is_working_day
+from em.calendar import is_working_day
 from em.compute import SNAPSHOT_DIR
 from em.config import Person
 from em.metrics.attribution import same_login
 from em.metrics.flow import cycle_days
 from em.metrics.rows import ComputeContext
-from em.model import Issue, IssueComment, PrReview, PullRequest
-from em.people.availability import TimeOffCoverage, week_known
+from em.model import Issue, IssueComment, PrReview, PullRequest, TimeOffCoverage
+from em.people.availability import week_known
 from em.people.config import PeopleConfig
 from em.people.questions import STUCK_QUESTIONS, pick
 from em.people.roles import ramp_end
 from em.plan.timeoff import TimeOff
-from em.stats.summary import _pct
+from em.stats.summary import percentile
 from em.store.jsonl import JsonlStore
 from em.team import members_on
 
@@ -83,7 +83,7 @@ class WaitingIssue:
     days_in_progress: int
 
 
-def _find(ctx: ComputeContext, person_id: str) -> Person:
+def find_person(ctx: ComputeContext, person_id: str) -> Person:
     for p in ctx.team.people:
         if p.id == person_id:
             return p
@@ -109,7 +109,7 @@ def synced_on(ctx: ComputeContext) -> str:
 def person_status(ctx: ComputeContext, person_id: str) -> Status:
     """Whether a person can get a signal today. Raises KeyError for a person not in the team config."""
     team = ctx.team
-    person = _find(ctx, person_id)
+    person = find_person(ctx, person_id)
     if team.section_status("people") == "needs_review" or not person.linear_id or not person.github:
         return "not_configured"
     today = _local(ctx.now, team.timezone)
@@ -203,7 +203,7 @@ def _usual(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig) -> _Usual:
              else ctx.now - timedelta(weeks=ctx.catalogue.params.estimation_window_weeks))
     pairs = [(t.points, cycle_days(t)) for t in ctx.timelines.values()
              if t.done_at is not None and start <= t.done_at <= ctx.now and cycle_days(t) is not None]
-    overall = _pct([c for _, c in pairs], q) if len(pairs) >= min_n else None
+    overall = percentile([c for _, c in pairs], q) if len(pairs) >= min_n else None
     if q == ROW_PERCENTILE:
         by_size = {r["segment"]: (float(r["extras"]["p85"]), int(r["n"])) for r in rows
                    if r.get("segment") is not None and r.get("extras", {}).get("p85") is not None}
@@ -212,7 +212,7 @@ def _usual(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig) -> _Usual:
         for p, c in pairs:
             if p is not None:
                 groups.setdefault(f"{p:g}", []).append(c)
-        by_size = {s: (_pct(cs, q), len(cs)) for s, cs in groups.items()}
+        by_size = {s: (percentile(cs, q), len(cs)) for s, cs in groups.items()}
     return _Usual(by_size=by_size, overall=overall)
 
 

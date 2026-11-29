@@ -11,7 +11,7 @@ from em.ceremonies.config import CeremoniesConfig
 from em.ceremonies.items import ActionItem
 from em.cli import app
 from em.config import load_catalogue, save_team
-from em.health.config import HealthConfig, load_health
+from em.dashboard_config import HealthConfig, load_health
 from em.health.followthrough import LinearTicket, followthrough_rows
 from em.health.healthcheck import health_check_rows
 from em.health.rows import latest_rows
@@ -127,7 +127,7 @@ def test_capture_accepts_and_canonicalises_topic():
 
 
 def test_health_yaml_loads_without_pending_ids():
-    import em.health.config as config
+    import em.dashboard_config as config
     assert not hasattr(config, "PENDING_IDS")
     cat = load_catalogue(ROOT / "config" / "metrics.yaml")
     health = load_health(ROOT / "config" / "health.yaml", cat)

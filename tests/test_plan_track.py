@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.config import load_catalogue, save_team
 from em.compute import write_snapshots
-from em.health.config import load_health
+from em.dashboard_config import load_health
 from em.health.page import build_model
 from em.model import Issue
 from em.plan.config import PlanFlags, PlanningConfig, TrackedProject, save_planning, writable_planning_path
@@ -432,3 +432,22 @@ def test_report_tracked_chance_fixed_scope(tmp_path):
     r = runner.invoke(app, ["plan", "report", "--json", *_base(data)])
     p = json.loads(r.output)["projects"][0]
     assert p["mvp"] is None and p["tracked_chance"] == p["chance"]
+
+
+def test_plan_commands_report_a_bad_team_before_a_bad_now(tmp_path):
+    data, _ = _data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_date")])
+    for cmd in ("snapshot", "flags", "report"):
+        args = ["plan", cmd, "--config", str(ROOT / "config"), "--data", str(data)]
+        both = runner.invoke(app, [*args, "--team", "nope", "--now", "garbage"])
+        assert both.exit_code == 1 and both.output.strip() == "error: unknown team: nope", cmd
+        bad_now = runner.invoke(app, [*args, "--now", "garbage"])
+        assert bad_now.exit_code == 1 and "garbage" in bad_now.output, cmd
+
+
+def test_plan_commands_report_a_bad_config_before_a_bad_now(tmp_path):
+    data, _ = _data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_date")])
+    writable_planning_path(data).write_text("projects: [not-a-project]\n", encoding="utf-8")
+    for cmd in ("snapshot", "flags", "report"):
+        r = runner.invoke(app, ["plan", cmd, "--config", str(ROOT / "config"), "--data", str(data),
+                                "--now", "garbage"])
+        assert r.exit_code == 1 and "garbage" not in r.output and r.output.startswith("error: "), cmd

@@ -11,12 +11,13 @@ from typing import Annotated, Optional
 import typer
 import yaml
 
+from em.approval import is_approved
+from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, fail, now_or, one_team, parse_date, team_files, tokens
 from em.compare.config import (
     KEY_RE,
     MAX_FOCUS_LINE,
     CompareConfig,
     CompareTeam,
-    is_approved,
     load_compare,
     save_compare,
     team_config_path,
@@ -25,40 +26,22 @@ from em.compare.config import (
 )
 from em.compare.sync import DISABLED_REASON, CompareDisabled, compare_sync, resolve_team_key
 from em.config import SECTIONS, RepoConfig, Review, load_team, save_team
-from em.plan.capacity_cli import NowOpt, _now
 
 compare_app = typer.Typer(help="Cross-team comparison (off until approved; other teams are never named).",
                           no_args_is_help=True)
-
-ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
-DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
-
-
-
-def _fail(msg: str, code: int = 1):
-    typer.echo(f"error: {msg}", err=True)
-    raise typer.Exit(code)
-
-
-def _date(raw: str) -> date:
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        _fail(f"not a date (YYYY-MM-DD): {raw!r}")
 
 
 def _quiet_fail(exc: BaseException):
     """Fixed text for commands the unattended schedule runs: error messages (e.g. pydantic's) can
     quote a private label or a repo name. `em compare show-config` shows the detail to Bryan."""
-    _fail(f"comparison failed ({type(exc).__name__}); run `em compare show-config` to check the config")
+    fail(f"comparison failed ({type(exc).__name__}); run `em compare show-config` to check the config")
 
 
 def _load(config: Path, data: Path, quiet: bool = False) -> CompareConfig:
     try:
         return load_compare(config, data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _quiet_fail(exc) if quiet else _fail(str(exc))
+        _quiet_fail(exc) if quiet else fail(str(exc))
 
 
 def _save(cfg: CompareConfig, updates: dict, data: Path) -> CompareConfig:
@@ -67,13 +50,13 @@ def _save(cfg: CompareConfig, updates: dict, data: Path) -> CompareConfig:
         new = CompareConfig.model_validate({**cfg.model_dump(mode="json"), **updates})
         save_compare(new, writable_compare_path(data))
     except (OSError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
-        _fail(str(exc))
+        fail(str(exc))
     return new
 
 
 def _check_key(key: str) -> str:
     if not KEY_RE.fullmatch(key):
-        _fail(f"not a comparison team key (t1, t2, ...): {key!r}")
+        fail(f"not a comparison team key (t1, t2, ...): {key!r}")
     return key
 
 
@@ -95,9 +78,9 @@ def enable(approved_on: Annotated[Optional[str], typer.Option("--approved-on", h
            config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
     """Turn cross-team comparison on. Needs the approval date and a note."""
     if not approved_on or not note or not note.strip():
-        _fail("--approved-on and --note are both required")
+        fail("--approved-on and --note are both required")
     cfg = _load(config, data)
-    _save(cfg, {"enabled": True, "approved_on": str(_date(approved_on)), "approval_note": note.strip()}, data)
+    _save(cfg, {"enabled": True, "approved_on": str(parse_date(approved_on)), "approval_note": note.strip()}, data)
     typer.echo("compare: enabled")
 
 
@@ -129,7 +112,7 @@ def _our_linear_ids(config: Path, data: Path) -> set[str]:
             if (t := load_team(p)).linear_team_id:
                 out.add(t.linear_team_id)
         except (OSError, ValueError, yaml.YAMLError) as exc:
-            _fail(f"{p}: {exc}")
+            fail(f"{p}: {exc}")
     return out
 
 
@@ -141,7 +124,6 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
              label: Annotated[Optional[str], typer.Option("--label", help="Your own note; shown only by show-config.")] = None,
              config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None) -> None:
     """Add a comparison team under the next neutral key (t1, t2, ...) and draft its team config."""
-    from em.cli import _tokens
     from em.detect import detect_team, review_items
     from em.sources import SourceError
 
@@ -150,21 +132,21 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     all_repos = repos + [r for r in shared if r not in repos]
     cfg = _load(config, data)
     if not is_approved(cfg):
-        _fail("cross-team comparison is off until approval is recorded (em compare enable)")
+        fail("cross-team comparison is off until approval is recorded (em compare enable)")
     ours = _our_linear_ids(config, data)
     if linear_team in ours:
-        _fail("that is our own team: it is never a comparison team")
+        fail("that is our own team: it is never a comparison team")
     key = _next_key(cfg)
-    linear, github = _tokens({"linear", "github"})
+    linear, github = tokens({"linear", "github"})
     if linear is None or github is None:
-        _fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
+        fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
     try:
-        team_cfg, _ = detect_team(linear, github, resolve_team_key(linear, linear_team), _now(now))
+        team_cfg, _ = detect_team(linear, github, resolve_team_key(linear, linear_team), now_or(now))
     except SourceError as e:
-        _fail(str(e))
+        fail(str(e))
     team_id = team_cfg.linear_team_id or linear_team  # M-2: the resolved UUID, not the typed string
     if team_id in ours:
-        _fail("that is our own team: it is never a comparison team")
+        fail("that is our own team: it is never a comparison team")
     # Nothing in the data tree carries the team's real name: only the neutral key.
     # Sync must call resolve_team_key(linear_team_id) at runtime whenever it needs the real key
     # (e.g. Linear-key attribution on shared repos); the real key is never persisted.
@@ -175,7 +157,7 @@ def add_team(linear_team: Annotated[str, typer.Option("--linear-team", help="Lin
     try:
         save_team(team_cfg, team_config_path(data, key))
     except OSError as exc:
-        _fail(str(exc))
+        fail(str(exc))
     entry = CompareTeam(key=key, label=label, linear_team_id=team_id, repos=all_repos, shared_repos=shared)
     _save(cfg, {"teams": [*_team_dicts(cfg), entry.model_dump(mode="json")]}, data)
     typer.echo(f"added {key}")
@@ -191,15 +173,15 @@ def confirm(key: Annotated[str, typer.Argument(help="Comparison team key, e.g. t
     """Mark a section of a comparison team's config as confirmed."""
     _check_key(key)
     if section not in (*SECTIONS, "timezone"):
-        _fail(f"unknown section: {section}")
+        fail(f"unknown section: {section}")
     cfg = _load(config, data)
     if key not in {t.key for t in cfg.teams}:
-        _fail(f"unknown comparison team: {key}")
+        fail(f"unknown comparison team: {key}")
     path = team_config_path(data, key)
     try:
         team_cfg = load_team(path)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     if section == "timezone":
         team_cfg.timezone_review.status = "confirmed"
     else:
@@ -222,13 +204,13 @@ def remove_team(key: Annotated[str, typer.Argument(help="Comparison team key, e.
     _check_key(key)  # only <data>/compare/t<N> can ever be deleted
     cfg = _load(config, data)
     if key not in {t.key for t in cfg.teams}:
-        _fail(f"unknown comparison team: {key}")
+        fail(f"unknown comparison team: {key}")
     try:
         shutil.rmtree(team_dir(data, key))
     except FileNotFoundError:
         pass
     except OSError as exc:
-        _fail(f"could not delete the stored data for {key}: {exc}")
+        fail(f"could not delete the stored data for {key}: {exc}")
     _save(cfg, {"teams": [t for t in _team_dicts(cfg) if t["key"] != key]}, data)
     typer.echo(f"removed {key}")
 
@@ -243,9 +225,9 @@ def set_focus(line: Annotated[Optional[str], typer.Argument(help="One focus line
     if clear:
         page["focus"] = []
     elif line is None or not line.strip():
-        _fail("give a focus line or --clear")
+        fail("give a focus line or --clear")
     elif len(line.strip()) > MAX_FOCUS_LINE:
-        _fail(f"a focus line is at most {MAX_FOCUS_LINE} characters")
+        fail(f"a focus line is at most {MAX_FOCUS_LINE} characters")
     else:
         page["focus"] = [*page["focus"], line.strip()]
     _save(cfg, {"vp_page": page}, data)
@@ -303,12 +285,11 @@ def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: 
              "--full-history", help="Ignore the stored cursors and refetch the whole backfill window.")] = False) -> None:
     """Sync the comparison teams (read-only) into the separate, minimised comparison stores.
     Errors are shown as fixed categories only, unless --detail is given."""
-    from em.cli import _tokens
 
     _load(config, data, quiet=True)  # a broken config fails loudly
-    linear, github = _tokens({"linear", "github"})
+    linear, github = tokens({"linear", "github"})
     try:
-        res = compare_sync(config, data, _now(now), linear, github, full_history=full_history)
+        res = compare_sync(config, data, now_or(now), linear, github, full_history=full_history)
     except CompareDisabled:
         typer.echo(json.dumps({"status": "disabled", "reason": DISABLED_REASON}, sort_keys=True)
                    if json_out else DISABLED_REASON)
@@ -328,9 +309,8 @@ def sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: 
 
 
 def _our_team(config: Path, data: Path, team: str | None):
-    from em.cli import _one_team, _team_files
-    teams = _team_files(config, data, team)
-    _one_team(teams)
+    teams = team_files(config, data, team)
+    one_team(teams)
     return teams[0][1]
 
 
@@ -342,12 +322,12 @@ def snapshot(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: Dat
              now: NowOpt = None, json_out: JsonOpt = False) -> None:
     """Store today's comparison (rounded company values only). A rerun on the same day replaces it."""
     from em.compare.report import write_snapshot
-    from em.pipeline import load_holidays
+    from em.workweek import load_holidays
     from em.store.jsonl import JsonlStore
 
     _load(config, data, quiet=True)
     try:
-        out = write_snapshot(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
+        out = write_snapshot(JsonlStore(data), data, config, _our_team(config, data, team), now_or(now),
                              load_holidays(config, data))
     except (OSError, ValueError) as exc:
         _quiet_fail(exc)
@@ -365,16 +345,18 @@ def _fmt(x) -> str:
 
 @compare_app.command("report")
 def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
-           now: NowOpt = None, json_out: JsonOpt = False) -> None:
+           now: NowOpt = None, json_out: JsonOpt = False,
+           fresh: Annotated[bool, typer.Option("--fresh", help="Recompute instead of reusing today's snapshot.")] = False,
+           ) -> None:
     """Where we stand against the company range, and what to learn from it. No team is named."""
     from em.compare.report import build_report
-    from em.pipeline import load_holidays
+    from em.workweek import load_holidays
     from em.store.jsonl import JsonlStore
 
     _load(config, data, quiet=True)
     try:
-        rep = build_report(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
-                           load_holidays(config, data))
+        rep = build_report(JsonlStore(data), data, config, _our_team(config, data, team), now_or(now),
+                           load_holidays(config, data), reuse=not fresh)
     except (OSError, ValueError) as exc:
         _quiet_fail(exc)
     if json_out:
@@ -403,16 +385,16 @@ def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write th
              team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
              now: NowOpt = None, json_out: JsonOpt = False) -> None:
     """Build the VP comparison page (with --json: print the model, write no file)."""
-    from em.compare.vp_page import build_vp_model, render_html
-    from em.pipeline import load_holidays
-    from em.store.jsonl import JsonlStore
+    from em.compare.vp_page import render_html, vp_model
+    from em.pipeline import TeamSelectionError
 
     if out is None and not json_out:
-        _fail("pass --out FILE (or --json)")
+        fail("pass --out FILE (or --json)")
     _load(config, data, quiet=True)
     try:
-        model = build_vp_model(JsonlStore(data), data, config, _our_team(config, data, team), _now(now),
-                               load_holidays(config, data))
+        model = vp_model(config, data, team, lambda: now_or(now)).model_dump()
+    except TeamSelectionError as exc:
+        fail(str(exc))
     except (OSError, ValueError) as exc:
         _quiet_fail(exc)
     if json_out:

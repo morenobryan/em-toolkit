@@ -9,29 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
-from em.ceremonies.workdays import is_working_day
+from em.calendar import is_working_day
 from em.config import TeamConfig
-from em.model import Record, UtcDatetime
+from em.model import TimeOffCoverage
 from em.people.roles import RoleChange, allocation_on
 
 if TYPE_CHECKING:
     from em.plan.timeoff import TimeOff
-
-
-class TimeOffCoverage(Record):
-    """A person's time off was read from `source` for start..end (inclusive), so absence of records means none."""
-
-    SOURCE: ClassVar[str] = "em"
-    ENTITY: ClassVar[str] = "time_off_coverage"
-
-    id: str  # f"{source}:{person}:{start}:{end}"
-    person: str
-    source: str
-    start: date
-    end: date  # inclusive
-    recorded_at: UtcDatetime
 
 
 def _days(week: tuple[date, date]) -> Iterable[date]:

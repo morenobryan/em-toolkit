@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 
-from em.people.availability import TimeOffCoverage, week_availability, week_known
+from em.model import TimeOffCoverage
+from em.people.availability import week_availability, week_known
 from em.people.roles import RoleChange
 from em.plan.timeoff import TimeOff, TimeOffEntry, add_time_off, import_time_off
 from em.store.jsonl import JsonlStore
@@ -71,3 +72,13 @@ def test_week_known_from_coverage_or_manual(tmp_path):
 
 def test_no_coverage_is_unknown():
     assert not week_known("ada", WEEK, [], [])
+
+
+def test_time_off_coverage_keeps_its_storage_path(tmp_path):
+    """The record moved to em.model; stored files must stay where they were."""
+    assert (TimeOffCoverage.SOURCE, TimeOffCoverage.ENTITY, TimeOffCoverage.PARTITION_FIELD) == (
+        "em", "time_off_coverage", None)
+    JsonlStore(tmp_path).upsert([_cov("ada", D(2026, 1, 1), D(2026, 1, 31))])
+    path = tmp_path / "raw" / "em" / "time_off_coverage" / "static.jsonl"
+    assert path.is_file()
+    assert "ada:2026-01-01:2026-01-31" in path.read_text()

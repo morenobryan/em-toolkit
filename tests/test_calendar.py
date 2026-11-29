@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from em.ceremonies.workdays import (
+from em.calendar import (
     add_working_days,
     is_working_day,
     next_working_day,

@@ -17,8 +17,9 @@ import typer
 import yaml
 from pydantic import TypeAdapter
 
+from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, TeamOpt, fail, now_or, parse_date, pick_team
 from em.compute import build_context
-from em.people.availability import TimeOffCoverage
+from em.model import TimeOffCoverage
 from em.people.config import PeopleConfig, load_people, save_people, writable_people_path
 from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, import_entries, set_status
 from em.people.finders import find_evidence
@@ -27,38 +28,24 @@ from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, 
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
-from em.pipeline import data_as_of, load_config, load_holidays
-from em.plan.capacity_cli import NowOpt, TeamOpt, _now, _team
+from em.pipeline import data_as_of, load_config
 from em.plan.timeoff import active_time_off
 from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
 from em.team import members_on
+from em.yamlio import safe_load
+from em.workweek import load_holidays
 
-ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
-DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
 EVIDENCE_STATUSES = get_args(Status)
-
-
-def _fail(msg: str, code: int = 1):
-    typer.echo(f"error: {msg}", err=True)
-    raise typer.Exit(code)
-
-
-def _date(raw: str) -> date:
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        _fail(f"not a date (YYYY-MM-DD): {raw!r}")
 
 
 def _load(config: Path, data: Path) -> PeopleConfig:
     try:
         return load_people(config, data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
 
 
 def _save(cfg: PeopleConfig, updates: dict, data: Path) -> PeopleConfig:
@@ -67,7 +54,7 @@ def _save(cfg: PeopleConfig, updates: dict, data: Path) -> PeopleConfig:
         new = PeopleConfig.model_validate({**cfg.model_dump(mode="json"), **updates})
         save_people(new, writable_people_path(data))
     except (OSError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
-        _fail(str(exc))
+        fail(str(exc))
     return new
 
 
@@ -75,7 +62,7 @@ def _parse_value(raw: str):
     if raw.strip().lower() in ("on", "off"):  # YAML would turn these into booleans
         return raw.strip().lower()
     try:
-        return yaml.safe_load(raw)
+        return safe_load(raw)
     except yaml.YAMLError:
         return raw
 
@@ -86,10 +73,10 @@ def _set_path(tree: dict, key: str, value) -> None:
     for part in parts[:-1]:
         nxt = node.get(part)
         if not isinstance(nxt, dict):
-            _fail(f"unknown setting: {key}")
+            fail(f"unknown setting: {key}")
         node = nxt
     if parts[-1] not in node:
-        _fail(f"unknown setting: {key}")
+        fail(f"unknown setting: {key}")
     node[parts[-1]] = value
 
 
@@ -104,7 +91,7 @@ def _identity(raw: str) -> str:
     identity = raw.strip()
     kind, _, ref = identity.partition(":")
     if kind.lower() not in ("github", "linear") or not ref:
-        _fail(f"identity must be github:<login> or linear:<id>: {raw!r}")
+        fail(f"identity must be github:<login> or linear:<id>: {raw!r}")
     return identity.lower() if kind.lower() == "github" else f"linear:{ref}"
 
 
@@ -112,9 +99,9 @@ def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
     identity = identity.strip()
     kind, _, ref = identity.partition(":")
     if kind not in ("github", "linear") or not ref:
-        _fail(f"identity must be github:<login> or linear:<id>: {identity!r}")
+        fail(f"identity must be github:<login> or linear:<id>: {identity!r}")
     if not level.strip():
-        _fail("level must not be empty")
+        fail("level must not be empty")
     return LevelEntry(id=identity, identity=identity, level=level.strip(), since=since)
 
 
@@ -145,17 +132,17 @@ def _stuck_dict(s: StuckIssue) -> dict:
 
 def _inputs(config: Path, data: Path, team: str | None, person: str | None, now: str | None):
     """(ctx, store, people config, holidays, time off) for the signal commands; fails on an unknown person."""
-    team_cfg = _team(config, data, team)
+    team_cfg = pick_team(config, data, team)
     if person is not None and person not in {p.id for p in team_cfg.people}:
-        _fail(f"unknown person: {person!r}")
+        fail(f"unknown person: {person!r}")
     cfg = _load(config, data)
     try:
         _, catalogue, _ = load_config(config, data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     store = JsonlStore(data)
     holidays = load_holidays(config, data)
-    ctx = build_context(store, team_cfg, catalogue, _now(now), data_as_of(last_success(store)), holidays)
+    ctx = build_context(store, team_cfg, catalogue, now_or(now), data_as_of(last_success(store)), holidays)
     return ctx, store, cfg, holidays, active_time_off(store)
 
 
@@ -187,11 +174,11 @@ def _review(data: Path, entry_id: str, status: str | None, now: str | None, them
     store = JsonlStore(data)
     try:
         current = get(store, entry_id)
-        return set_status(store, entry_id, status or current.status, _now(now), theme=theme, note=note)
+        return set_status(store, entry_id, status or current.status, now_or(now), theme=theme, note=note)
     except KeyError:
-        _fail(f"no evidence entry {entry_id!r}")
+        fail(f"no evidence entry {entry_id!r}")
     except ValueError as exc:
-        _fail(str(exc))
+        fail(str(exc))
 
 
 def _evidence_text(e: EvidenceEntry) -> str:
@@ -278,7 +265,7 @@ def register(person_app: typer.Typer) -> None:
                       data: DataOpt = Path("data"), json_out: JsonOpt = False) -> None:
         """List evidence entries, by person then date."""
         if status is not None and status not in EVIDENCE_STATUSES:
-            _fail(f"--status must be one of {', '.join(EVIDENCE_STATUSES)}")
+            fail(f"--status must be one of {', '.join(EVIDENCE_STATUSES)}")
         rows = [e for e in JsonlStore(data).load(EvidenceEntry)
                 if (person is None or e.person == person) and (status is None or e.status == status)]
         rows.sort(key=lambda e: (e.person, e.date, e.id))
@@ -310,7 +297,7 @@ def register(person_app: typer.Typer) -> None:
                       data: DataOpt = Path("data"), now: NowOpt = None) -> None:
         """Change an entry's theme or note (its status is kept)."""
         if theme is None and note is None:
-            _fail("pass --theme and/or --note")
+            fail("pass --theme and/or --note")
         e = _review(data, entry_id, None, now, theme=theme, note=note)
         typer.echo(_evidence_text(e))
 
@@ -323,13 +310,13 @@ def register(person_app: typer.Typer) -> None:
                      team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                      now: NowOpt = None) -> None:
         """Record evidence Bryan states himself; it lands accepted."""
-        day = _date(on)
-        if person not in {p.id for p in _team(config, data, team).people}:
-            _fail(f"unknown person: {person!r}")
+        day = parse_date(on)
+        if person not in {p.id for p in pick_team(config, data, team).people}:
+            fail(f"unknown person: {person!r}")
         try:
-            e = add_manual(JsonlStore(data), person, day, theme, title, link, accepted=True, now=_now(now))
+            e = add_manual(JsonlStore(data), person, day, theme, title, link, accepted=True, now=now_or(now))
         except ValueError as exc:
-            _fail(str(exc))
+            fail(str(exc))
         typer.echo(f"accepted: {e.id}")
 
     @evidence_app.command("import")
@@ -339,18 +326,18 @@ def register(person_app: typer.Typer) -> None:
                         now: NowOpt = None) -> None:
         """Import entries as suggestions (no quotes: title, theme and link only)."""
         if source not in ("design_docs", "manual"):
-            _fail("--source must be design_docs or manual")
+            fail("--source must be design_docs or manual")
         if _load(config, data).evidence.sources.get(source) != "on":
-            _fail(f"evidence source {source} is off")
-        team_cfg = _team(config, data, team)
-        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+            fail(f"evidence source {source} is off")
+        team_cfg = pick_team(config, data, team)
+        today = now_or(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         people = {p.id for p in team_cfg.people}
         members = {p.id for p in members_on(team_cfg, today)}
         try:
-            out = import_entries(JsonlStore(data), file, source, _now(now), people=people,  # type: ignore[arg-type]
+            out = import_entries(JsonlStore(data), file, source, now_or(now), people=people,  # type: ignore[arg-type]
                                  members=members)
         except ValueError as exc:
-            _fail(str(exc))
+            fail(str(exc))
         typer.echo(f"imported {out['imported']} new suggestions")
         if out["skipped_forgotten"]:
             typer.echo(f"{out['skipped_forgotten']} skipped (dated on or before a forget date)")
@@ -367,9 +354,9 @@ def register(person_app: typer.Typer) -> None:
                       now: NowOpt = None) -> None:
         """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
         if not yes:
-            _fail("this deletes the person's records; pass --yes to confirm")
-        team_cfg = _team(config, data, team)
-        today = _now(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
+            fail("this deletes the person's records; pass --yes to confirm")
+        team_cfg = pick_team(config, data, team)
+        today = now_or(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         match = next((p for p in team_cfg.people if p.id == person), None)
         identities = [] if match is None else [
             *([f"github:{match.github}"] if match.github else []),
@@ -476,9 +463,9 @@ def register(person_app: typer.Typer) -> None:
                       team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                       now: NowOpt = None, json_out: JsonOpt = False) -> None:
         """Facts for one person's private calibration packet: accepted evidence, output, peers, context."""
-        first, last = _date(start), _date(end)
+        first, last = parse_date(start), parse_date(end)
         if last < first:
-            _fail("--to is before --from")
+            fail("--to is before --from")
         ctx, store, cfg, holidays, time_off = _inputs(config, data, team, person, now)
         out = packet(ctx, store, cfg, person, first, last, peers_store(data), holidays, time_off,
                      store.load(TimeOffCoverage), store.load(RoleChange))
@@ -496,16 +483,16 @@ def register(person_app: typer.Typer) -> None:
                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                            team: TeamOpt = None, now: NowOpt = None) -> None:
         """Record a change of allocation and/or level (data repo only)."""
-        day = _date(on)
+        day = parse_date(on)
         if allocation is None and level is None:
-            _fail("pass --allocation and/or --level")
+            fail("pass --allocation and/or --level")
         if allocation is not None and not 0 < allocation <= 1:
-            _fail("allocation must be above 0 and at most 1")
-        cfg = _team(config, data, team)
+            fail("allocation must be above 0 and at most 1")
+        cfg = pick_team(config, data, team)
         if person not in {p.id for p in cfg.people}:
-            _fail(f"unknown person: {person!r}")
+            fail(f"unknown person: {person!r}")
         rec = RoleChange(id=f"{person}:{day}", person=person, on=day, allocation=allocation, level=level,
-                         note=note, recorded_at=_now(now))
+                         note=note, recorded_at=now_or(now))
         JsonlStore(data).upsert([rec])
         typer.echo(f"role change recorded for {person} on {day}")
 
@@ -515,7 +502,7 @@ def register(person_app: typer.Typer) -> None:
                    since: Annotated[Optional[str], typer.Option("--since", help="Since (YYYY-MM-DD).")] = None,
                    data: DataOpt = Path("data")) -> None:
         """Record one engineer's level by identity."""
-        entry = _entry(identity, level, _date(since) if since else None)
+        entry = _entry(identity, level, parse_date(since) if since else None)
         JsonlStore(data).upsert([entry])
         typer.echo(f"{entry.identity}: {entry.level}")
 
@@ -526,7 +513,7 @@ def register(person_app: typer.Typer) -> None:
         ident = _identity(identity)
         store = JsonlStore(data)
         if not store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity == ident]):
-            _fail(f"no level recorded for {ident}")
+            fail(f"no level recorded for {ident}")
         typer.echo(f"{ident}: removed")
 
     @levels_app.command("import")
@@ -534,19 +521,19 @@ def register(person_app: typer.Typer) -> None:
                       data: DataOpt = Path("data")) -> None:
         """Import levels from a file; existing identities are replaced."""
         try:
-            raw = yaml.safe_load(Path(file).read_text(encoding="utf-8"))
+            raw = safe_load(Path(file).read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
-            _fail(str(exc))
+            fail(str(exc))
         if not isinstance(raw, list):
-            _fail("the file must hold a list of {identity, level, since?}")
+            fail("the file must hold a list of {identity, level, since?}")
         entries = []
         for item in raw:
             if not isinstance(item, dict) or "identity" not in item or "level" not in item:
-                _fail(f"each entry needs identity and level: {item!r}")
+                fail(f"each entry needs identity and level: {item!r}")
             try:
                 since = TypeAdapter(date | None).validate_python(item.get("since"))
             except ValueError as exc:
-                _fail(str(exc))
+                fail(str(exc))
             entries.append(_entry(str(item["identity"]), str(item["level"]), since))
         JsonlStore(data).upsert(entries)
         typer.echo(f"imported {len(entries)} levels")
@@ -557,10 +544,10 @@ def register(person_app: typer.Typer) -> None:
                      config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
         """Turn peer ranges on. Needs the approval date and a note."""
         if not approved_on or not note or not note.strip():
-            _fail("--approved-on and --note are both required")
+            fail("--approved-on and --note are both required")
         cfg = _load(config, data)
         peers = {**cfg.peers.model_dump(mode="json"), "enabled": True,
-                 "approved_on": str(_date(approved_on)), "approval_note": note.strip()}
+                 "approved_on": str(parse_date(approved_on)), "approval_note": note.strip()}
         _save(cfg, {"peers": peers}, data)
         typer.echo("peers: enabled")
 
@@ -573,7 +560,7 @@ def register(person_app: typer.Typer) -> None:
             return
         linear, github = os.environ.get("LINEAR_API_KEY"), os.environ.get("GITHUB_TOKEN")
         try:
-            out = peer_sync(config, data, _now(now), LinearClient(linear) if linear else None,
+            out = peer_sync(config, data, now_or(now), LinearClient(linear) if linear else None,
                             GitHubClient(github) if github else None)
         except PeersDisabled:
             _disabled(None, json_out)
@@ -595,11 +582,11 @@ def register(person_app: typer.Typer) -> None:
         if not cfg.peers.enabled:
             _disabled(person, json_out)
             return
-        team_cfg = _team(config, data, team)
+        team_cfg = pick_team(config, data, team)
         if person not in {p.id for p in team_cfg.people}:
-            _fail(f"unknown person: {person!r}")
+            fail(f"unknown person: {person!r}")
         store = JsonlStore(data)
-        out = compare(person, peers_store(data), store, team_cfg, cfg, store.load(LevelEntry), _now(now),
+        out = compare(person, peers_store(data), store, team_cfg, cfg, store.load(LevelEntry), now_or(now),
                       load_holidays(config, data))
         if json_out:
             typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))

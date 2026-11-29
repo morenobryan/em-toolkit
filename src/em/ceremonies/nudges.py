@@ -7,7 +7,7 @@ from typing import Literal
 
 from em.ceremonies.config import CeremoniesConfig, Channel
 from em.ceremonies.items import ActionItem
-from em.ceremonies.workdays import working_days_overdue
+from em.calendar import working_days_overdue
 from em.config import ConfigModel, TeamConfig
 
 

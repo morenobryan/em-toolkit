@@ -8,7 +8,7 @@ from em.cli import app
 from em.compute import write_snapshots
 from em.config import save_team
 from em.metrics.rows import MetricRow
-from em.people.availability import TimeOffCoverage
+from em.model import TimeOffCoverage
 from em.people.config import PeopleConfig
 from em.people.questions import SLIPPING_QUESTIONS, pick
 from em.people.roles import RoleChange

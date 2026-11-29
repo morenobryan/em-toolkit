@@ -88,6 +88,10 @@ When comparison is on and has data, `em dashboard build` adds a section to the p
 
 If the comparison config is broken or invalid, or anything else in the comparison fails, `em dashboard build` still succeeds. It leaves the learning section out and prints one warning line to stderr. The dashboard is a core output and comparison is optional.
 
+## Reuse of the day's snapshot
+
+`em compare snapshot` always computes every team fresh and stores the result with fixed words only: our values, the rounded company range, the number of excluded teams, the two data dates, the gaps and diverging lists, and a short digest of the inputs. `em compare report`, `em compare build-vp` and the dashboard's learning view reuse that snapshot instead of computing any team, as long as it is from today in the team's timezone, comparison is on and approved, and the digest still matches. The digest covers the label-free compare settings (`window_weeks`, `min_teams`, `min_weeks_with_data`, and each team's key, Linear team, repos, shared repos and confirmed sections, never the labels), our team config, `metrics.yaml` and `health.yaml`, the after-hours window, the holidays, each comparison team's `team.yaml`, and a snapshot format version. Only the digest is stored. Otherwise they compute as before. A reused report is identical to a fresh computation over the data as of the snapshot; data synced since then shows up at the next snapshot, which the schedule writes every run. `em compare report --fresh` forces a recomputation. Snapshots written before this existed are not reused.
+
 ## The approval gate
 
 Comparison reads other teams' Linear and GitHub data, so it stays off until access and approval from HR and, where one applies, the works council (Betriebsrat) are confirmed.

@@ -15,11 +15,12 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
+from em.approval import is_approved
+from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
 from em.config import CatalogueParams, RepoConfig, TeamConfig, load_catalogue, load_team
 from em.metrics.attribution import is_bot
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, Record, State, TeamSettings
-from em.pipeline import CURSORS_STATE, _KeptStore
+from em.pipeline import CURSORS_STATE, KeptStore
 from em.sources import SourceError, SyncResult
 from em.sources.github import GitHubClient, sync_github
 from em.sources.linear import LinearClient, sync_linear
@@ -223,7 +224,7 @@ def _sync_team(entry: CompareTeam, cfg: CompareConfig, data_dir: Path, now: date
         "backfill_months": comparison_backfill_months(cfg.window_weeks, params, team.cycles.length_weeks)})
     keep = compare_keep(entry, team.incidents.hotfix_branch_prefixes, team.incidents.hotfix_labels,
                         _config_labels(team))
-    target = _KeptStore(store, keep)
+    target = KeptStore(store, keep)
     stored = {} if full_history else dict(store.read_state(CURSORS_STATE))  # full history: refetch all
     cursors = {(f"linear:{real}" if k == f"linear:{entry.key}" else k): v for k, v in stored.items()}
 

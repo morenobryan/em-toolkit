@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import time
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field
 
 from em.config import Catalogue, ConfigModel
+from em.publish import PublishSettings
 from em.store.jsonl import atomic_write
+from em.workweek import AfterHours
+from em.yamlio import safe_load
 
 Role = Literal["signal", "band", "threshold", "health_check"]
 Direction = Literal["higher_better", "lower_better"]
@@ -39,30 +41,6 @@ class Area(ConfigModel):
     metrics: list[MetricRef]
 
 
-class AfterHours(ConfigModel):
-    """Working window [start, end) in the team timezone; events outside it count as after hours."""
-    start: str = "08:00"
-    end: str = "19:00"
-
-    @field_validator("start", "end")
-    @classmethod
-    def _hhmm(cls, v: str) -> str:
-        try:
-            time.fromisoformat(v)
-        except ValueError:
-            raise ValueError(f"after_hours time must be HH:MM, got {v!r}") from None
-        return v
-
-    @model_validator(mode="after")
-    def _ordered(self) -> AfterHours:
-        if time.fromisoformat(self.start) >= time.fromisoformat(self.end):
-            raise ValueError(f"after_hours start {self.start} must be before end {self.end}")
-        return self
-
-    def window(self) -> tuple[time, time]:
-        return time.fromisoformat(self.start), time.fromisoformat(self.end)
-
-
 class HealthConfig(ConfigModel):
     areas: list[Area]
     health_check_topics: list[str]
@@ -73,7 +51,7 @@ class HealthConfig(ConfigModel):
 
 
 def load_health(path: Path, catalogue: Catalogue) -> HealthConfig:
-    cfg = HealthConfig.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
+    cfg = HealthConfig.model_validate(safe_load(Path(path).read_text(encoding="utf-8")) or {})
     orders = [a.order for a in cfg.areas]
     if len(set(orders)) != len(orders):
         raise ValueError(f"duplicate area order in {path}: {sorted(orders)}")
@@ -106,21 +84,11 @@ def load_health_topics(config_dir: Path) -> list[str] | None:
     path = Path(config_dir) / "health.yaml"
     if not path.exists():
         return None
-    return HealthConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).health_check_topics
+    return HealthConfig.model_validate(safe_load(path.read_text(encoding="utf-8")) or {}).health_check_topics
 
 
-def load_after_hours(config_dir: Path) -> tuple[time, time]:
-    """The working window from <config>/health.yaml `after_hours`; 08:00-19:00 when the file or the
-    section is absent. Only that section is read, so the metric pipeline does not depend on the
-    dashboard areas being valid; an invalid window still fails loudly."""
-    path = Path(config_dir) / "health.yaml"
-    raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
-    return AfterHours.model_validate(raw.get("after_hours") or {}).window()
-
-
-class DashboardConfig(ConfigModel):
-    artifact_url: str | None = None
-    republish: Literal["auto", "manual"] = "auto"
+class DashboardConfig(PublishSettings):
+    pass
 
 
 def dashboard_path(config_dir: Path, data_dir: Path) -> Path | None:
@@ -138,7 +106,7 @@ def load_dashboard(config_dir: Path, data_dir: Path) -> DashboardConfig:
     p = dashboard_path(config_dir, data_dir)
     if p is None:
         return DashboardConfig()
-    return DashboardConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+    return DashboardConfig.model_validate(safe_load(p.read_text(encoding="utf-8")) or {})
 
 
 def save_dashboard(cfg: DashboardConfig, path: Path) -> None:

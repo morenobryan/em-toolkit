@@ -12,7 +12,7 @@ from em.people.config import PeopleConfig, PeersConfig, save_people, writable_pe
 from em.people.peers import (
     CAVEAT, DISABLED_REASON, MEASURES, PeersDisabled, compare, level_ranges, peer_sync, peers_store,
 )
-from em.people.availability import TimeOffCoverage
+from em.model import TimeOffCoverage
 from em.people.roles import LevelEntry, RoleChange
 from em.store.jsonl import JsonlStore
 from fixtures.peoplefix import PEER_REPO, PEER_TEAM_ID, activity, people_ctx

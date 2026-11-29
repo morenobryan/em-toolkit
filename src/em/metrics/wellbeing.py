@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import is_working_day
+from em.calendar import is_working_day
 from em.metrics.attribution import is_bot, same_login, team_prs
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.periods import week_id

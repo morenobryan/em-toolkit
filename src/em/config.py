@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from em.store.jsonl import atomic_write
+from em.yamlio import safe_load
 
 ReviewStatus = Literal["detected", "confirmed", "needs_review"]
 Category = Literal["backlog", "todo", "active", "waiting", "done", "canceled"]
@@ -195,7 +196,7 @@ class Catalogue(ConfigModel):
 
 def _read_yaml(path: Path) -> dict:
     with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+        return safe_load(f) or {}
 
 
 def load_team(path: Path) -> TeamConfig:

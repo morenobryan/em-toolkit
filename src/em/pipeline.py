@@ -6,17 +6,16 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from em.ceremonies.config import ceremonies_path, load_ceremonies
 from em.compute import BANDS_FILE, compute_all
-from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
-from em.health.config import load_after_hours
+from em.config import Catalogue, TeamConfig, load_catalogue, load_team, load_teams
 from em.model import PrReview, PullRequest, Record
 from em.runlog import RunRecord, append_run, last_success
 from em.sources import SourceError, SyncResult, backfill_since, iso
-from em.sources.github import GitHubClient, _ts, sync_github
+from em.sources.github import GitHubClient, parse_ts, sync_github
 from em.sources.linear import LinearClient, sync_linear
 from em.store.jsonl import JsonlStore
 from em.store.sqlite import rebuild
+from em.workweek import load_after_hours, load_holidays
 
 SOURCES = ("linear", "github")
 CURSORS_STATE = "cursors"
@@ -36,18 +35,39 @@ def teams_dir(config_dir: Path, data_dir: Path | None = None) -> Path:
     return Path(config_dir) / "teams"
 
 
+class TeamSelectionError(ValueError):
+    """No team, several teams, or an unknown --team: the message is what the CLI prints."""
+
+
+def team_files(config_dir: Path, data_dir: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
+    """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10), else
+    <config>/teams; only `team` when given (`TeamSelectionError` if it is not configured)."""
+    out = [(p, load_team(p)) for p in sorted(teams_dir(config_dir, data_dir).glob("*.yaml"))]
+    if team is not None:
+        out = [(p, t) for p, t in out if t.key == team]
+        if not out:
+            raise TeamSelectionError(f"unknown team: {team}")
+    return out
+
+
+def only_team(teams: list[TeamConfig]) -> TeamConfig:
+    """The one team of `teams`; `TeamSelectionError` when there is none or several."""
+    if not teams:
+        raise TeamSelectionError("no team configured: add a team with em-setup first")
+    if len(teams) > 1:
+        raise TeamSelectionError("several teams configured; pass --team " + " | ".join(t.key for t in teams))
+    return teams[0]
+
+
+def select_team(config_dir: Path, data_dir: Path, team: str | None) -> TeamConfig:
+    """The one team a command works on: `team` when given, else the only configured team."""
+    return only_team([t for _, t in team_files(config_dir, data_dir, team)])
+
+
 def load_config(config_dir: Path, data_dir: Path | None = None) -> tuple[list[TeamConfig], Catalogue, Path]:
     config_dir = Path(config_dir)
     return (load_teams(teams_dir(config_dir, data_dir)), load_catalogue(config_dir / "metrics.yaml"),
             config_dir / BANDS_FILE)
-
-
-def load_holidays(config_dir: Path, data_dir: Path) -> list[date]:
-    """Holidays from the ceremonies config when it loads (Ruling Q3); otherwise none."""
-    try:
-        return list(load_ceremonies(ceremonies_path(Path(config_dir), Path(data_dir))).holidays)
-    except Exception:  # missing or invalid config: after-hours then counts weekends only
-        return []
 
 
 def data_as_of(last: dict[str, datetime]) -> dict[str, datetime]:
@@ -139,7 +159,7 @@ def run(
 # ------------------------------------------------------------------ explicit sync (peer store)
 
 
-class _KeptStore:
+class KeptStore:
     """Hands records to `store` after `keep` maps each to what may be stored (None drops it)."""
 
     def __init__(self, store: JsonlStore, keep: Callable[[Record], Record | None]):
@@ -166,13 +186,13 @@ def _pr_activity(client: GitHubClient, repo: str, cursor: str | None, since: str
         pr_id = f"{repo}#{p['number']}"
         prs.append(PullRequest(id=pr_id, repo=repo, number=p["number"],
                                author=(p.get("user") or {}).get("login") or "unknown", title="", body="",
-                               head_ref="", created_at=_ts(p["created_at"]), merged_at=_ts(p.get("merged_at")),
-                               additions=0, deletions=0, updated_at=_ts(updated)))
+                               head_ref="", created_at=parse_ts(p["created_at"]), merged_at=parse_ts(p.get("merged_at")),
+                               additions=0, deletions=0, updated_at=parse_ts(updated)))
         for r in client.paginate(f"/repos/{repo}/pulls/{p['number']}/reviews", {"per_page": 100}):
             if r.get("submitted_at"):  # pending reviews have none
                 reviews.append(PrReview(id=f"{pr_id}:rev-{r['id']}", pr_id=pr_id,
                                         author=(r.get("user") or {}).get("login") or "unknown",
-                                        state=r["state"], submitted_at=_ts(r["submitted_at"])))
+                                        state=r["state"], submitted_at=parse_ts(r["submitted_at"])))
     return prs, reviews
 
 
@@ -183,7 +203,7 @@ def sync_explicit(store: JsonlStore, linear_team_ids: list[str], repos: list[str
     cursors in that store's own state. `keep` decides what of each record is stored. GitHub reads
     PRs and their reviews only. Used for the peer store; never touches the team store."""
     cursors = dict(store.read_state(CURSORS_STATE))
-    target = _KeptStore(store, keep)
+    target = KeptStore(store, keep)
     since = backfill_since(now, backfill_months)
     results: dict[str, SyncResult] = {}
 

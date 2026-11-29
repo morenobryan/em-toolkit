@@ -12,13 +12,13 @@ from em.stats.montecarlo import Forecast, backtest, how_many, when_done
 Unit = Literal["items", "points"]
 
 
-def _closed_weeks(ctx: ComputeContext) -> list[Period]:
+def closed_weeks(ctx: ComputeContext) -> list[Period]:
     return [w for w in ctx.area_weeks("forecast") if w.end <= ctx.now]  # R5: open weeks excluded
 
 
 def weekly_series(ctx: ComputeContext, unit: Unit, weeks: list[Period] | None = None) -> list[float]:
     out: list[float] = []
-    for wk in weeks if weeks is not None else _closed_weeks(ctx):
+    for wk in weeks if weeks is not None else closed_weeks(ctx):
         done = done_between(ctx, wk.start, wk.end)
         if unit == "items":
             out.append(float(len(done)))
@@ -42,7 +42,7 @@ def forecast_when(ctx: ComputeContext, unit: Unit, target: float) -> Forecast:
 
 
 def compute_forecast_rows(ctx: ComputeContext) -> list[MetricRow]:
-    closed = _closed_weeks(ctx)
+    closed = closed_weeks(ctx)
     if not closed:
         return []
     p = ctx.catalogue.params

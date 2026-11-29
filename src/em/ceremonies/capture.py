@@ -11,7 +11,7 @@ from pydantic import field_validator
 
 from em.ceremonies.items import ActionItem, normalize_id
 from em.config import ConfigModel
-from em.health.config import topic_slug
+from em.dashboard_config import topic_slug
 
 OwnerKind = Literal["bryan", "report", "manager", "team_member", "other"]
 

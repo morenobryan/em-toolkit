@@ -1,0 +1,4608 @@
+{
+ "<root>": {
+  "help": "Engineering-manager toolkit: sync GitHub/Linear, compute metrics.",
+  "params": []
+ },
+ "baseline": {
+  "help": "XmR baselines.",
+  "params": []
+ },
+ "baseline reset": {
+  "help": "Record a process change so XmR limits restart at --from.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Metric id, or all.",
+    "name": "metric",
+    "opts": [
+     "--metric"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "First date of the new regime (YYYY-MM-DD).",
+    "name": "from_",
+    "opts": [
+     "--from"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Why the process changed.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Also move the persisted series start of all areas of the team to the ISO week of --from, so no rows are emitted before it (Ruling R7).",
+    "name": "series_start",
+    "opts": [
+     "--series-start"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "capacity": {
+  "help": "Team capacity and time off.",
+  "params": []
+ },
+ "capacity pto": {
+  "help": "Per-person time off (private data store).",
+  "params": []
+ },
+ "capacity pto add": {
+  "help": "Record time off for one person.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "START..END (inclusive), or one date.",
+    "name": "span",
+    "opts": [
+     "span"
+    ],
+    "req": true
+   },
+   {
+    "default": "False",
+    "help": "Half day.",
+    "name": "half",
+    "opts": [
+     "--half"
+    ],
+    "req": false
+   },
+   {
+    "default": "''",
+    "help": "Free-text note.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "capacity pto import": {
+  "help": "Sync calendar or HR time off for a window (never touches manual records). Only the\n`--people` given have their records replaced; the others' are kept.",
+  "params": [
+   {
+    "default": "None",
+    "help": "JSON array of {person, start, end, half_day}.",
+    "name": "file",
+    "opts": [
+     "--file"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "calendar | hr",
+    "name": "source",
+    "opts": [
+     "--source"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Window start, YYYY-MM-DD.",
+    "name": "from_",
+    "opts": [
+     "--from"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Window end, YYYY-MM-DD.",
+    "name": "to",
+    "opts": [
+     "--to"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Comma-separated team-config ids whose calendars were read (required for calendar).",
+    "name": "people",
+    "opts": [
+     "--people"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "capacity pto list": {
+  "help": "List active time-off records (local use only: shows person ids).",
+  "params": [
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "capacity pto remove": {
+  "help": "Remove a time-off record (kept as a tombstone).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Record id, as shown by `pto list`.",
+    "name": "id",
+    "opts": [
+     "id"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "capacity show": {
+  "help": "Show person-days, people out and sources for [from, to). Names never appear.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Range start, YYYY-MM-DD.",
+    "name": "from_",
+    "opts": [
+     "--from"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Range end (exclusive), YYYY-MM-DD.",
+    "name": "to",
+    "opts": [
+     "--to"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies": {
+  "help": "Ceremonies (1:1s, retros, dailies).",
+  "params": []
+ },
+ "ceremonies capture-window": {
+  "help": "Start (00:00 local) of the previous working day before --now: fetch events ended since then.",
+  "params": [
+   {
+    "default": "None",
+    "help": "ISO datetime.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies check": {
+  "help": "Fail if the data repo still holds synthetic seed values (@example.com, team exa).",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies is-past": {
+  "help": "Whether --at has been reached (now >= at). Naive datetimes are read in the team timezone.",
+  "params": [
+   {
+    "default": "None",
+    "help": "ISO datetime to check.",
+    "name": "at",
+    "opts": [
+     "--at"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "ISO datetime (default: now).",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies local-date": {
+  "help": "The team-local date of a timestamp (UTC timestamps may fall on another local day).",
+  "params": [
+   {
+    "default": "None",
+    "help": "ISO datetime, e.g. a Notion created_time.",
+    "name": "at",
+    "opts": [
+     "--at"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies next-working-day": {
+  "help": "The next working day after --date, skipping weekends and configured holidays.",
+  "params": [
+   {
+    "default": "None",
+    "help": "YYYY-MM-DD.",
+    "name": "date_",
+    "opts": [
+     "--date"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies notes-cutoff": {
+  "help": "first_try_at = ended + capture.first_try_minutes; cutoff = 07:00 local on the next working\nday after the meeting's local end date. Both in the team timezone.",
+  "params": [
+   {
+    "default": "None",
+    "help": "ISO datetime the meeting ended.",
+    "name": "ended",
+    "opts": [
+     "--ended"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies previous-working-day": {
+  "help": "The working day before --date (Monday -> Friday), skipping weekends and configured holidays.",
+  "params": [
+   {
+    "default": "None",
+    "help": "YYYY-MM-DD.",
+    "name": "date_",
+    "opts": [
+     "--date"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies set": {
+  "help": "Set bryan_email, manager_email, timezone, team, notes.default, notes.by_type.<type> or notes.by_person.<id>.\n\n--unset clears manager_email or removes a notes.by_type / notes.by_person entry.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": null,
+    "name": "value",
+    "opts": [
+     "value"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Clear an optional value.",
+    "name": "unset",
+    "opts": [
+     "--unset"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies set-capability": {
+  "help": "Record a connector capability: ok, missing or unknown.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": null,
+    "name": "value",
+    "opts": [
+     "value"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies set-notion": {
+  "help": "Record a Notion database id (or the template id) in the data-repo config.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": null,
+    "name": "value",
+    "opts": [
+     "value"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies set-one-on-one-db": {
+  "help": "Record a person's inline 1:1 Pages database (created inside their parent page).",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "person",
+    "opts": [
+     "person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": null,
+    "name": "db_id",
+    "opts": [
+     "db_id"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies set-parent": {
+  "help": "Record the Notion parent page of a person's shared 1:1 pages.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "person",
+    "opts": [
+     "person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": null,
+    "name": "page_id",
+    "opts": [
+     "page_id"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies show": {
+  "help": "Print the resolved ceremonies config.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "as_json",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies today": {
+  "help": "Today's date in the team timezone.",
+  "params": [
+   {
+    "default": "None",
+    "help": "ISO datetime (default: now).",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies validate-capture": {
+  "help": "Strictly validate an extracted capture before anything is written.",
+  "params": [
+   {
+    "default": "None",
+    "help": "CaptureResult JSON.",
+    "name": "file",
+    "opts": [
+     "--file"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "JSON array of open action items.",
+    "name": "items",
+    "opts": [
+     "--items"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ceremonies working-days-between": {
+  "help": "Working days after --from up to and including --to (0 if --to is not later); holidays skipped.",
+  "params": [
+   {
+    "default": "None",
+    "help": "YYYY-MM-DD.",
+    "name": "from_",
+    "opts": [
+     "--from"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "YYYY-MM-DD.",
+    "name": "to",
+    "opts": [
+     "--to"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare": {
+  "help": "Cross-team comparison (off until approved; other teams are never named).",
+  "params": []
+ },
+ "compare add-team": {
+  "help": "Add a comparison team under the next neutral key (t1, t2, ...) and draft its team config.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear team id.",
+    "name": "linear_team",
+    "opts": [
+     "--linear-team"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "owner/repo (repeatable).",
+    "name": "repo",
+    "opts": [
+     "--repo"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "owner/repo the team doesn't own alone (repeatable).",
+    "name": "shared_repo",
+    "opts": [
+     "--shared-repo"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Your own note; shown only by show-config.",
+    "name": "label",
+    "opts": [
+     "--label"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare build-vp": {
+  "help": "Build the VP comparison page (with --json: print the model, write no file).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Write the HTML page here.",
+    "name": "out",
+    "opts": [
+     "--out"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (needed when several are configured).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare confirm": {
+  "help": "Mark a section of a comparison team's config as confirmed.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Comparison team key, e.g. t1.",
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "One of: estimates, cycles, workflow, work_types, incidents, repos, people, timezone.",
+    "name": "section",
+    "opts": [
+     "section"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare disable": {
+  "help": "Turn comparison off. The approval stays on record and stored data is kept.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare enable": {
+  "help": "Turn cross-team comparison on. Needs the approval date and a note.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Approval date (YYYY-MM-DD).",
+    "name": "approved_on",
+    "opts": [
+     "--approved-on"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Who approved it and how.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare remove-team": {
+  "help": "Remove a comparison team and delete its stored data.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Comparison team key, e.g. t1.",
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare report": {
+  "help": "Where we stand against the company range, and what to learn from it. No team is named.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (needed when several are configured).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Recompute instead of reusing today's snapshot.",
+    "name": "fresh",
+    "opts": [
+     "--fresh"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare set-focus": {
+  "help": "Add a focus line to the VP page, or clear them all.",
+  "params": [
+   {
+    "default": "None",
+    "help": "One focus line for the VP page.",
+    "name": "line",
+    "opts": [
+     "line"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Remove all focus lines.",
+    "name": "clear",
+    "opts": [
+     "--clear"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare set-republish": {
+  "help": "Choose whether the VP page republishes itself after a sync.",
+  "params": [
+   {
+    "default": "None",
+    "help": "auto or manual.",
+    "name": "mode",
+    "opts": [
+     "mode"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare set-url": {
+  "help": "Record the URL of the published VP page.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Published VP page URL.",
+    "name": "url",
+    "opts": [
+     "url"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare show-config": {
+  "help": "Show the comparison config (your own view: the only place labels appear).",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare snapshot": {
+  "help": "Store today's comparison (rounded company values only). A rerun on the same day replaces it.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (needed when several are configured).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare status": {
+  "help": "Label-free status for schedules and skills: enabled, approval date, VP page settings, team count.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compare sync": {
+  "help": "Sync the comparison teams (read-only) into the separate, minimised comparison stores.\nErrors are shown as fixed categories only, unless --detail is given.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Also show the raw error text (it can name repos; for em-compare-setup only).",
+    "name": "detail",
+    "opts": [
+     "--detail"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Ignore the stored cursors and refetch the whole backfill window.",
+    "name": "full_history",
+    "opts": [
+     "--full-history"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "compute": {
+  "help": "Compute metrics from the stored data and rebuild the query cache.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "config": {
+  "help": "Team configuration review status.",
+  "params": []
+ },
+ "config set-status": {
+  "help": "Set a section's (or one repo's/person's) review status.",
+  "params": [
+   {
+    "default": "None",
+    "help": "One of: estimates, cycles, workflow, work_types, incidents, repos, people, timezone.",
+    "name": "section",
+    "opts": [
+     "section"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "detected, confirmed or needs_review.",
+    "name": "status",
+    "opts": [
+     "status"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Repo name or person id (list sections).",
+    "name": "entry",
+    "opts": [
+     "--entry"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "config status": {
+  "help": "Review status of each config section.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard": {
+  "help": "Team-health dashboard.",
+  "params": []
+ },
+ "dashboard build": {
+  "help": "Build the self-contained team-health page (with --json: print the model, write no file).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Write the HTML page here.",
+    "name": "out",
+    "opts": [
+     "--out"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard followthrough": {
+  "help": "Write the follow-through counts as point-in-time snapshots (idempotent).",
+  "params": [
+   {
+    "default": "None",
+    "help": "JSON array of action items.",
+    "name": "items",
+    "opts": [
+     "--items"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "JSON array of retro tickets.",
+    "name": "tickets",
+    "opts": [
+     "--tickets"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Local date, YYYY-MM-DD.",
+    "name": "today",
+    "opts": [
+     "--today"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard health-check": {
+  "help": "Validate the retro health check against the configured topics, then write its snapshots.",
+  "params": [
+   {
+    "default": "None",
+    "help": "CaptureResult JSON from a retro.",
+    "name": "file",
+    "opts": [
+     "--file"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Retro date, YYYY-MM-DD.",
+    "name": "rated_on",
+    "opts": [
+     "--rated-on"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard set-republish": {
+  "help": "Record whether the sync schedule republishes the page (auto) or Bryan does (manual).",
+  "params": [
+   {
+    "default": "None",
+    "help": "auto | manual",
+    "name": "mode",
+    "opts": [
+     "mode"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard set-url": {
+  "help": "Record the published artifact URL (data repo only).",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "url",
+    "opts": [
+     "url"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "dashboard show-config": {
+  "help": "Show the health config and the dashboard settings.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "data": {
+  "help": "Sync the data directory with its git data branch.",
+  "params": []
+ },
+ "data pull": {
+  "help": "Clone or update the data branch into the data directory.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "data push": {
+  "help": "Commit everything in the data directory and push it.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Commit message.",
+    "name": "message",
+    "opts": [
+     "-m",
+     "--message"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "detect": {
+  "help": "Draft a team config from Linear and GitHub; confirmed sections are never overwritten.\n\nTeam files hold per-person data, so by default they are written to the DATA repo\n(Ruling R10); publish them with `em data push`.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear team key, e.g. ENG.",
+    "name": "team_key",
+    "opts": [
+     "--team-key"
+    ],
+    "req": true
+   },
+   {
+    "default": "False",
+    "help": "Write/merge the draft into <data>/config/teams/<key>.yaml (or --out).",
+    "name": "write",
+    "opts": [
+     "--write"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team YAML to write instead of the default (implies --write).",
+    "name": "out",
+    "opts": [
+     "--out"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "forecast": {
+  "help": "Monte Carlo forecasts from weekly throughput.",
+  "params": []
+ },
+ "forecast how-many": {
+  "help": "How much will be done in N weeks (P85 = reached in 85% of trials).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Horizon in weeks.",
+    "name": "weeks",
+    "opts": [
+     "--weeks"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "items or points.",
+    "name": "unit",
+    "opts": [
+     "--unit"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "forecast when": {
+  "help": "How many weeks until TARGET is done.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Amount of work to finish.",
+    "name": "target",
+    "opts": [
+     "--target"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "items or points.",
+    "name": "unit",
+    "opts": [
+     "--unit"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "meetings": {
+  "help": "Calendar meeting classification.",
+  "params": []
+ },
+ "meetings classify": {
+  "help": "Classify saved calendar events as report 1:1, manager 1:1, retro or daily.",
+  "params": [
+   {
+    "default": "None",
+    "help": "JSON array of calendar events.",
+    "name": "events",
+    "opts": [
+     "--events"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "nudges": {
+  "help": "Action item nudge selection.",
+  "params": []
+ },
+ "nudges due": {
+  "help": "Decide which overdue action items get a nudge draft and which are only listed for Bryan.",
+  "params": [
+   {
+    "default": "None",
+    "help": "JSON array of open action items.",
+    "name": "items",
+    "opts": [
+     "--items"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Today, YYYY-MM-DD.",
+    "name": "today",
+    "opts": [
+     "--today"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person": {
+  "help": "Plain per-person facts for 1:1 prep.",
+  "params": []
+ },
+ "person evidence": {
+  "help": "Private evidence log for calibration (data repo only).",
+  "params": []
+ },
+ "person evidence accept": {
+  "help": "Accept a suggested entry.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "entry_id",
+    "opts": [
+     "entry_id"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence add": {
+  "help": "Record evidence Bryan states himself; it lands accepted.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Date (YYYY-MM-DD).",
+    "name": "on",
+    "opts": [
+     "--date"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "delivery, leadership, collaboration or growth.",
+    "name": "theme",
+    "opts": [
+     "--theme"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "One line, at most 120 characters.",
+    "name": "title",
+    "opts": [
+     "--title"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Link to the work or the private note.",
+    "name": "link",
+    "opts": [
+     "--link"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence dismiss": {
+  "help": "Dismiss an entry; finders never bring it back.",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "entry_id",
+    "opts": [
+     "entry_id"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence edit": {
+  "help": "Change an entry's theme or note (its status is kept).",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "entry_id",
+    "opts": [
+     "entry_id"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "delivery, leadership, collaboration or growth.",
+    "name": "theme",
+    "opts": [
+     "--theme"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Bryan's note.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence find": {
+  "help": "Run the enabled evidence finders; new items land as suggestions.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence import": {
+  "help": "Import entries as suggestions (no quotes: title, theme and link only).",
+  "params": [
+   {
+    "default": "None",
+    "help": "JSON list of {person, date, theme, title, link, source_ref}.",
+    "name": "file",
+    "opts": [
+     "--file"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "design_docs or manual.",
+    "name": "source",
+    "opts": [
+     "--source"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person evidence list": {
+  "help": "List evidence entries, by person then date.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "suggested, accepted or dismissed.",
+    "name": "status",
+    "opts": [
+     "--status"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person facts": {
+  "help": "Last N closed weeks vs the person's own previous M weeks (plain facts, no signals).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person forget": {
+  "help": "Delete a person's evidence, role changes, time-off coverage and levels from the current data.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id.",
+    "name": "person",
+    "opts": [
+     "person"
+    ],
+    "req": true
+   },
+   {
+    "default": "False",
+    "help": "Confirm the deletion.",
+    "name": "yes",
+    "opts": [
+     "--yes"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Extra github:<login> or linear:<id> whose levels to remove (repeatable; for people no longer in the team config).",
+    "name": "identity",
+    "opts": [
+     "--identity"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person levels": {
+  "help": "Engineer levels by identity (private data store).",
+  "params": []
+ },
+ "person levels import": {
+  "help": "Import levels from a file; existing identities are replaced.",
+  "params": [
+   {
+    "default": "None",
+    "help": "YAML or JSON list of {identity, level, since?}.",
+    "name": "file",
+    "opts": [
+     "--file"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person levels remove": {
+  "help": "Remove one engineer's level by identity (also for people no longer in the team config).",
+  "params": [
+   {
+    "default": "None",
+    "help": "github:<login> or linear:<id>.",
+    "name": "identity",
+    "opts": [
+     "identity"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person levels set": {
+  "help": "Record one engineer's level by identity.",
+  "params": [
+   {
+    "default": "None",
+    "help": "github:<login> or linear:<id>.",
+    "name": "identity",
+    "opts": [
+     "identity"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Level name.",
+    "name": "level",
+    "opts": [
+     "level"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Since (YYYY-MM-DD).",
+    "name": "since",
+    "opts": [
+     "--since"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person packet": {
+  "help": "Facts for one person's private calibration packet: accepted evidence, output, peers, context.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "First day (YYYY-MM-DD).",
+    "name": "start",
+    "opts": [
+     "--from"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Last day (YYYY-MM-DD).",
+    "name": "end",
+    "opts": [
+     "--to"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person peers": {
+  "help": "Peer-level ranges for calibration (off until approved).",
+  "params": []
+ },
+ "person peers compare": {
+  "help": "Where a report sits against their level's usual range: within, above or below (no peer names or values).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person peers disable": {
+  "help": "Turn peer ranges off (the approval record is kept).",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person peers enable": {
+  "help": "Turn peer ranges on. Needs the approval date and a note.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Approval date (YYYY-MM-DD).",
+    "name": "approved_on",
+    "opts": [
+     "--approved-on"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Who approved it and how.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person peers sync": {
+  "help": "Sync the approved peer teams and repos (read-only) into the separate peer store.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person role-change": {
+  "help": "Record a change of allocation and/or level (data repo only).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Effective date (YYYY-MM-DD).",
+    "name": "on",
+    "opts": [
+     "--on"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "New allocation (0-1].",
+    "name": "allocation",
+    "opts": [
+     "--allocation"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "New level.",
+    "name": "level",
+    "opts": [
+     "--level"
+    ],
+    "req": false
+   },
+   {
+    "default": "''",
+    "help": "Free-text note.",
+    "name": "note",
+    "opts": [
+     "--note"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person set": {
+  "help": "Set one people-signals setting (data repo only).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Dotted key, e.g. slipping.window_weeks.",
+    "name": "key",
+    "opts": [
+     "key"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "New value (YAML syntax for lists).",
+    "name": "value",
+    "opts": [
+     "value"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person show-config": {
+  "help": "Show the people-signals settings.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person signals": {
+  "help": "Stuck work, waiting work and slipping output for one person (private 1:1 prep).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person slipping": {
+  "help": "A sustained drop in output against the person's own normal (private 1:1 prep).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "person stuck": {
+  "help": "Open issues in progress much longer than usual for their size (private 1:1 prep).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Person id from the team config.",
+    "name": "person",
+    "opts": [
+     "--person"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan": {
+  "help": "Sprint and project planning.",
+  "params": []
+ },
+ "plan build": {
+  "help": "Build the self-contained planning page (with --json: print the model, write no file).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Write the HTML page here.",
+    "name": "out",
+    "opts": [
+     "--out"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan by-date": {
+  "help": "What fits by the date? Each ranked issue's chance and band; optionally a cut's chance.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear project id or exact name (tracked).",
+    "name": "project",
+    "opts": [
+     "project"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "The date (YYYY-MM-DD).",
+    "name": "on",
+    "opts": [
+     "--date"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Chance that the top N issues are all done.",
+    "name": "cut",
+    "opts": [
+     "--cut"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan flags": {
+  "help": "Early-warning flags and status per tracked project, from the stored snapshots.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan project": {
+  "help": "When will the project be done? P50/P85/P95 finish and the chance by the target, with scope growth.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear project id or exact name (tracked).",
+    "name": "project",
+    "opts": [
+     "project"
+    ],
+    "req": true
+   },
+   {
+    "default": "'learned'",
+    "help": "learned | none | a multiplier.",
+    "name": "growth",
+    "opts": [
+     "--growth"
+    ],
+    "req": false
+   },
+   {
+    "default": "0.0",
+    "help": "Extra person-days out before the target.",
+    "name": "out_days",
+    "opts": [
+     "--out-days"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Target date override (YYYY-MM-DD).",
+    "name": "target",
+    "opts": [
+     "--target"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan report": {
+  "help": "Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan set-republish": {
+  "help": "Record whether the sync schedule republishes the page (auto) or Bryan does (manual).",
+  "params": [
+   {
+    "default": "None",
+    "help": "auto | manual",
+    "name": "mode",
+    "opts": [
+     "mode"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan set-update": {
+  "help": "Set the stakeholder-update settings (only the given options change).",
+  "params": [
+   {
+    "default": "None",
+    "help": "slack | notion",
+    "name": "channel",
+    "opts": [
+     "--channel"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Slack channel id.",
+    "name": "slack_channel",
+    "opts": [
+     "--slack-channel"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Notion page id.",
+    "name": "notion_page",
+    "opts": [
+     "--notion-page"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "mon..fri",
+    "name": "weekday",
+    "opts": [
+     "--weekday"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Draft expiry in working days.",
+    "name": "expiry",
+    "opts": [
+     "--expiry"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan set-url": {
+  "help": "Record the published artifact URL (data repo only).",
+  "params": [
+   {
+    "default": "None",
+    "help": null,
+    "name": "url",
+    "opts": [
+     "url"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan show-config": {
+  "help": "Show the planning settings.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan snapshot": {
+  "help": "Record today's forecast snapshot per tracked project, the at-risk count and the backtests (idempotent).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan sprint": {
+  "help": "Recommend next sprint's commitment: a range (P85 to P50 amount), adjusted for time off.",
+  "params": [
+   {
+    "default": "0.0",
+    "help": "Extra person-days out this sprint.",
+    "name": "out_days",
+    "opts": [
+     "--out-days"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Comma-separated issue keys.",
+    "name": "candidates",
+    "opts": [
+     "--candidates"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan track": {
+  "help": "Track a Linear project for planning; replaces any existing entry for it.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear project id or exact name.",
+    "name": "project",
+    "opts": [
+     "project"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "fixed_scope | fixed_date",
+    "name": "kind",
+    "opts": [
+     "--kind"
+    ],
+    "req": true
+   },
+   {
+    "default": "None",
+    "help": "Target date (YYYY-MM-DD).",
+    "name": "target",
+    "opts": [
+     "--target"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Milestone id or name.",
+    "name": "mvp_milestone",
+    "opts": [
+     "--mvp-milestone"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team share of the project, (0, 1].",
+    "name": "share",
+    "opts": [
+     "--share"
+    ],
+    "req": false
+   },
+   {
+    "default": "'auto'",
+    "help": "auto | items | points",
+    "name": "unit",
+    "opts": [
+     "--unit"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan untrack": {
+  "help": "Stop tracking a project.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Linear project id or exact name.",
+    "name": "project",
+    "opts": [
+     "project"
+    ],
+    "req": true
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "plan update-due": {
+  "help": "Is the weekly stakeholder update due today (team-local)? Also the ISO week id for replacing drafts.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (required with several teams).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "query": {
+  "help": "Query computed metric rows, or describe/list catalogue metrics.",
+  "params": [
+   {
+    "default": "None",
+    "help": "Metric id, e.g. flow.throughput.",
+    "name": "metric",
+    "opts": [
+     "metric"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "12",
+    "help": "Number of most recent periods.",
+    "name": "last",
+    "opts": [
+     "--last"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Show the metric's definition.",
+    "name": "describe_",
+    "opts": [
+     "--describe"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "List catalogue metrics.",
+    "name": "list_",
+    "opts": [
+     "--list"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "ramp": {
+  "help": "Ramp-up curve.",
+  "params": []
+ },
+ "ramp fit": {
+  "help": "Fit the ramp-up curve from joiners' completions (needs >= 4 joiners with 6 months of data).",
+  "params": [
+   {
+    "default": "None",
+    "help": "Team key (default: every team).",
+    "name": "team",
+    "opts": [
+     "--team"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Write ramp.fitted and curve: fitted to the team YAML.",
+    "name": "write",
+    "opts": [
+     "--write"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "run": {
+  "help": "Sync, compute, rebuild the cache and log the run. Exit code: 0 ok, 2 partial, 1 failed.",
+  "params": [
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   }
+  ]
+ },
+ "sync": {
+  "help": "Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed.",
+  "params": [
+   {
+    "default": "None",
+    "help": "linear or github (default: both).",
+    "name": "source",
+    "opts": [
+     "--source"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory.",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('data')",
+    "help": "Data directory.",
+    "name": "data",
+    "opts": [
+     "--data"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Machine-readable output (sorted keys).",
+    "name": "json_out",
+    "opts": [
+     "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "Override the current time (ISO 8601); for tests.",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).",
+    "name": "full_history",
+    "opts": [
+     "--full-history"
+    ],
+    "req": false
+   }
+  ]
+ }
+}
