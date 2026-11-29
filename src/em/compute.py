@@ -98,7 +98,8 @@ def build_context(
     ids = {i.id for i in issues}
     events = [e for e in store.load(IssueEvent) if e.issue_id in ids]
     cycles = [c for c in store.load(Cycle) if c.team_id == team.linear_team_id]
-    states = [s for s in store.load(State) if s.team_id == team.linear_team_id]
+    all_states = store.load(State)
+    states = [s for s in all_states if s.team_id == team.linear_team_id]
     repos = {r.name.lower() for r in team.repos}
     prs = [p for p in store.load(PullRequest) if p.repo.lower() in repos]
     pr_ids = {p.id for p in prs}
@@ -107,7 +108,7 @@ def build_context(
     ctx = ComputeContext(
         team=team, catalogue=catalogue, issues=issues, events=events, cycles=cycles,
         states=states, prs=prs, reviews=reviews, deploys=deploys,
-        timelines=build_timelines(issues, events, team, now=now),
+        timelines=build_timelines(issues, events, team, now=now, states=all_states),
         weeks=[],
         cycle_periods=cycle_periods(cycles) if team.cycles.enabled else [],
         now=now, data_as_of=dict(data_as_of), holidays=tuple(holidays),

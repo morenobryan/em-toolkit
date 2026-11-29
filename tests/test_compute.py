@@ -133,9 +133,9 @@ def test_build_context_passes_ctx_now_to_timelines(tmp_path, monkeypatch):
     seen = {}
     real = compute.build_timelines
 
-    def spy(issues, events, team, now=None):
+    def spy(issues, events, team, now=None, **kw):
         seen["now"] = now
-        return real(issues, events, team, now=now)
+        return real(issues, events, team, now=now, **kw)
 
     monkeypatch.setattr(compute, "build_timelines", spy)
     build_context(synth_store(tmp_path), synth_team().config, cat(), NOW, AS_OF)
@@ -396,3 +396,50 @@ def test_completed_then_trashed_issue_still_counts_in_past_throughput(tmp_path):
     tl = ctx.timelines["d"]
     assert tl.done_at == done and not tl.canceled and tl.category_at(NOW) == "done"
     assert sum(_rows(ctx, "flow.throughput").values()) == 1.0
+
+
+def _moved_issue_records(team, extra_events=()):
+    from em.model import Issue, IssueEvent, State
+    t0 = NOW - timedelta(days=20)
+    states = [State(id="a-todo", team_id="team-a", name="Todo", type="unstarted"),
+              State(id="a-doing", team_id="team-a", name="Doing", type="started")]
+    issue = Issue(id="m", key="EXA-5", team_id=team.linear_team_id, title="x", state_id="state-in-progress",
+                  created_at=t0, started_at=t0 + timedelta(days=1), updated_at=t0 + timedelta(days=5))
+    evs = [IssueEvent(id="h1:state", issue_id="m", at=t0 + timedelta(days=1), kind="state",
+                      from_value="a-todo", to_value="a-doing"),
+           IssueEvent(id="h2:state", issue_id="m", at=t0 + timedelta(days=5), kind="state",
+                      from_value="a-doing", to_value="state-in-progress"),  # moved to our team
+           *extra_events]
+    done = Issue(id="e", key="EXA-9", team_id=team.linear_team_id, title="x", state_id="state-done",
+                 created_at=t0 - timedelta(days=10), started_at=t0 - timedelta(days=9),
+                 completed_at=t0 - timedelta(days=8), updated_at=t0)  # starts the weekly series
+    return [*states, issue, done, *evs], t0
+
+
+def test_issue_moved_from_another_team_uses_that_teams_state_types(tmp_path):
+    """Ruling S7: a moved issue's history holds the old team's state ids; they are categorised by
+    the stored State's type instead of crashing the new team's compute."""
+    from em.model import IssueEvent
+    team = synth_team().config
+    ghost = IssueEvent(id="h0:state", issue_id="m", at=NOW - timedelta(days=19), kind="state",
+                       from_value="gone-state", to_value="a-todo")  # no State record: ignored
+    records, t0 = _moved_issue_records(team, [ghost])
+    ctx = _gone_ctx(tmp_path, records)
+    tl = ctx.timelines["m"]
+    assert tl.first_active_at == t0 + timedelta(days=1)
+    assert tl.category_at(t0 + timedelta(days=2)) == "active" and tl.category_at(NOW) == "active"
+    wip = _rows(ctx, "flow.wip")
+    assert wip[max(wip)] == 1.0
+
+
+def test_unknown_state_of_our_own_team_still_raises(tmp_path):
+    import pytest
+
+    from em.model import IssueEvent, State
+    team = synth_team().config
+    ours = State(id="state-unmapped", team_id=team.linear_team_id, name="New", type="started")
+    ev = IssueEvent(id="h9:state", issue_id="m", at=NOW - timedelta(days=2), kind="state",
+                    from_value="state-in-progress", to_value="state-unmapped")
+    records, _ = _moved_issue_records(team, [ev])
+    with pytest.raises(KeyError, match="state-unmapped"):
+        _gone_ctx(tmp_path, [*records, ours])

@@ -14,9 +14,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from em.config import Category, Estimates, TeamConfig, WorkType
-from em.model import Issue, IssueEvent
+from em.model import Issue, IssueEvent, State
 
 _WORKING: frozenset[str] = frozenset({"active", "waiting"})
+# Category of a Linear state type: how a state of another team is read (Ruling S7) and how
+# `em detect` drafts a workflow (it leaves `started` for review between active and waiting).
+STATE_TYPE_CATEGORY: dict[str, Category] = {"triage": "backlog", "backlog": "backlog", "unstarted": "todo",
+                                            "started": "active", "completed": "done", "canceled": "canceled"}
 
 
 def points(raw: float | None, estimates: Estimates) -> float | None:
@@ -66,11 +70,20 @@ class IssueTimeline:
         return _value_at(self.point_values, t)
 
 
-def _category(team: TeamConfig, state_id: str) -> Category:
-    try:
+def _category(team: TeamConfig, state_id: str, issue: Issue | None = None,
+              states: dict[str, State] | None = None) -> Category | None:
+    """The workflow category of a state. A state of another team (a moved issue's history, Ruling
+    S7) is read by its Linear type; one with no stored State record is unknown (None: the event
+    is ignored). A state of our own team missing from the workflow config raises."""
+    if state_id in team.workflow.states:
         return team.workflow.states[state_id]
-    except KeyError:
-        raise KeyError(f"state {state_id!r} is not in the team workflow config") from None
+    if issue is not None and states is not None:
+        rec = states.get(state_id)
+        if rec is None:
+            return None
+        if rec.team_id != issue.team_id:
+            return STATE_TYPE_CATEGORY.get(rec.type)
+    raise KeyError(f"state {state_id!r} is not in the team workflow config")
 
 
 def _num(v) -> float | None:
@@ -97,8 +110,9 @@ def _merge_runs(series: list[tuple[datetime, Category]]) -> list[tuple[datetime,
     return out
 
 
-def _category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:
-    return _merge_runs(_end_at_gone(issue, _raw_category_series(issue, evs, team)))
+def _category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig,
+                     states: dict[str, State] | None = None) -> list[tuple[datetime, Category]]:
+    return _merge_runs(_end_at_gone(issue, _raw_category_series(issue, evs, team, states)))
 
 
 def _end_at_gone(issue: Issue, series: list[tuple[datetime, Category]]) -> list[tuple[datetime, Category]]:
@@ -111,14 +125,20 @@ def _end_at_gone(issue: Issue, series: list[tuple[datetime, Category]]) -> list[
     return kept + [(gone, "canceled")] if kept else [(series[0][0], "canceled")]
 
 
-def _raw_category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:
+def _raw_category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig,
+                         states: dict[str, State] | None = None) -> list[tuple[datetime, Category]]:
+    def cat(state_id) -> Category | None:
+        return _category(team, str(state_id), issue, states)
+
+    # A current state with no stored record (moved away to a team we don't sync) reads as todo.
+    current = cat(issue.state_id) or "todo"
+    evs = [e for e in evs if (e.from_value is None or cat(e.from_value) is not None)
+           and (e.to_value is None or cat(e.to_value) is not None)]  # unknown foreign states: ignored
     if evs:
-        initial = _category(team, str(evs[0].from_value)) if evs[0].from_value is not None \
-            else _category(team, issue.state_id)
-        changes = [(e.at, _category(team, str(e.to_value))) for e in evs if e.to_value is not None]
+        initial = cat(evs[0].from_value) if evs[0].from_value is not None else current
+        changes = [(e.at, cat(e.to_value)) for e in evs if e.to_value is not None]
         return _series(issue.created_at, initial, changes)
     # No history: reconstruct from the current state and Linear's started/completed stamps.
-    current = _category(team, issue.state_id)
     if current in ("backlog", "todo"):
         return [(issue.created_at, current)]
     changes: list[tuple[datetime, Category]] = []
@@ -153,13 +173,14 @@ def _work_type(issue: Issue, team: TeamConfig) -> WorkType | None:
     return team.work_types.default
 
 
-def build_timeline(issue: Issue, events: list[IssueEvent], team: TeamConfig, now: datetime) -> IssueTimeline:
+def build_timeline(issue: Issue, events: list[IssueEvent], team: TeamConfig, now: datetime,
+                   states: dict[str, State] | None = None) -> IssueTimeline:
     evs = sorted(events, key=lambda e: (e.at, e.id))
     by_kind: dict[str, list[IssueEvent]] = defaultdict(list)
     for e in evs:
         by_kind[e.kind].append(e)
 
-    cats = _category_series(issue, by_kind["state"], team)
+    cats = _category_series(issue, by_kind["state"], team, states)
     first_active = next((at for at, c in cats if c in _WORKING), None)
     final = cats[-1][1]
     done_at = cats[-1][0] if final == "done" else None  # last entry into done
@@ -197,12 +218,16 @@ def build_timeline(issue: Issue, events: list[IssueEvent], team: TeamConfig, now
 
 
 def build_timelines(
-    issues: Iterable[Issue], events: Iterable[IssueEvent], team: TeamConfig, now: datetime | None = None
+    issues: Iterable[Issue], events: Iterable[IssueEvent], team: TeamConfig, now: datetime | None = None,
+    states: Iterable[State] | None = None,
 ) -> dict[str, IssueTimeline]:
     """Timelines keyed by issue id. `now` bounds open items' active/waiting time
-    (defaults to the current time; metric code passes the compute context's `now`)."""
+    (defaults to the current time; metric code passes the compute context's `now`). `states`, every
+    stored State of any team, reads the other team's states in a moved issue's history (S7);
+    without it any state missing from the workflow config raises."""
+    known = {s.id: s for s in states} if states is not None else None
     now = now or datetime.now(UTC)
     by_issue: dict[str, list[IssueEvent]] = defaultdict(list)
     for e in events:
         by_issue[e.issue_id].append(e)
-    return {i.id: build_timeline(i, by_issue.get(i.id, []), team, now) for i in issues}
+    return {i.id: build_timeline(i, by_issue.get(i.id, []), team, now, known) for i in issues}

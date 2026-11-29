@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from em.config import (
     SECTIONS, Cycles, Estimates, Incidents, Person, RepoConfig, Review, TeamConfig, WorkTypes, Workflow,
 )
+from em.metrics.timeline import STATE_TYPE_CATEGORY
 from em.model import Issue, LinearUser
 from em.sources import SourceError, backfill_since
 from em.sources.github import GitHubClient
@@ -32,8 +33,8 @@ CENSOR_DAYS = 28
 
 ESTIMATE_SCALES = {"notUsed": "none", "exponential": "exponential", "fibonacci": "fibonacci",
                    "linear": "linear", "tShirt": "tshirt"}
-STATE_CATEGORY = {"triage": "backlog", "backlog": "backlog", "unstarted": "todo",
-                  "completed": "done", "canceled": "canceled"}
+# `started` is left for review (active or waiting)
+STATE_CATEGORY = {k: v for k, v in STATE_TYPE_CATEGORY.items() if k != "started"}
 WAITING_RE = re.compile(r"review|qa|test|block|wait|hold|deploy", re.IGNORECASE)
 WORK_TYPE_RES = (
     ("defect", re.compile(r"bug|defect|fix", re.IGNORECASE)),

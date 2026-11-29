@@ -396,11 +396,14 @@ def six(tmp_path_factory):
 
 def _poison(data: Path, how: str) -> None:
     from em.compare.config import compare_store, team_config_path
-    from em.model import Issue, IssueEvent
+    from em.model import Issue, IssueEvent, State
     if how == "unknown_state":
         st = compare_store(data, "t3")
         iss = st.load(Issue)[0]
-        st.upsert([IssueEvent(id="ev-new", issue_id=iss.id, at=iss.created_at + timedelta(hours=1), kind="state",
+        # a state of the team's own that its config does not map (S7: one with no State record,
+        # e.g. another team's, is ignored instead)
+        st.upsert([State(id="st-brand-new", team_id=iss.team_id, name="New", type="started"),
+                   IssueEvent(id="ev-new", issue_id=iss.id, at=iss.created_at + timedelta(hours=1), kind="state",
                               from_value="st-brand-new", to_value=iss.state_id)])
     else:
         team_config_path(data, "t3").write_text("key: [unclosed\n", encoding="utf-8")
