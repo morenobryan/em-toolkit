@@ -6,7 +6,7 @@ import json
 import os
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Any, Callable, Optional
 
 import typer
 import yaml
@@ -96,3 +96,30 @@ def team_contexts(config: Path, data: Path, now: datetime, team: str | None):
     hours = load_after_hours(config)
     return store, [(t, build_context(store, t, catalogue, now, freshness, holidays, hours))
                    for _, t in team_files(config, data, team)]
+
+
+def add_publish_commands(app: typer.Typer, load: Callable[[Path, Path], Any],
+                         save: Callable[[Any, dict, Path], Any], url_doc: str, republish_doc: str) -> None:
+    """Register `set-url` and `set-republish` on `app` (the dashboard and plan pages).
+
+    `load(config, data)` returns the feature's config, failing in the feature's own way.
+    `save(cfg, updates, data)` writes `updates` (publish-settings keys only) into the data repo.
+    `url_doc` and `republish_doc` are the commands' help text.
+    """
+
+    def set_url(url: Annotated[str, typer.Argument()],
+                config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+        save(load(config, data), {"artifact_url": url}, data)
+        typer.echo(f"artifact_url: {url}")
+
+    def set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
+                      config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+        if mode not in ("auto", "manual"):
+            fail("mode must be auto or manual")
+        save(load(config, data), {"republish": mode}, data)
+        typer.echo(f"republish: {mode}")
+
+    set_url.__doc__ = url_doc
+    set_republish.__doc__ = republish_doc
+    app.command("set-url")(set_url)
+    app.command("set-republish")(set_republish)

@@ -56,3 +56,23 @@ def test_compare_commands_keep_their_own_behaviour(tmp_path):
     assert raw["vp_page"] == {"artifact_url": "https://x.test/a", "republish": "manual", "focus": []}
     out = json.loads(_run(tmp_path, "compare", "status", "--json").output)
     assert out["vp_page"] == {"artifact_url": "https://x.test/a", "republish": "manual"}
+
+
+def test_publish_settings_module_has_no_cli():
+    import ast
+    import inspect
+
+    import em.publish
+    tree = ast.parse(inspect.getsource(em.publish))
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "typer" not in imported
+    assert not hasattr(em.publish, "add_publish_commands")
+
+
+def test_the_command_factory_takes_only_the_shared_knobs():
+    import inspect
+
+    from em.cliutil import add_publish_commands
+    assert list(inspect.signature(add_publish_commands).parameters) == [
+        "app", "load", "save", "url_doc", "republish_doc"]

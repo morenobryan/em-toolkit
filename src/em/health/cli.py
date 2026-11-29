@@ -19,6 +19,7 @@ from em.cliutil import (
     DataOpt,
     JsonOpt,
     NowOpt,
+    add_publish_commands,
     emit,
     fail,
     now_or,
@@ -28,7 +29,6 @@ from em.cliutil import (
 from em.compute import write_snapshots
 from em.config import load_catalogue
 from em.workweek import load_holidays
-from em.publish import add_publish_commands
 from em.store.jsonl import JsonlStore
 
 dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)

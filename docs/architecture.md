@@ -32,7 +32,7 @@ What protects it:
 
 - Config loading, teams and holidays: `config`, `pipeline` (teams), `workweek` (holidays, after-hours).
 - Command plumbing (options, errors, team selection): `cliutil`.
-- Publish commands and approval gates: `publish`, `approval`.
+- Publish settings, publish commands and approval gates: `publish` (`PublishSettings`), `cliutil` (`add_publish_commands`), `approval`.
 - HTML helpers and styles: `render`.
 - Dates and working days: `periods`, `calendar`.
 
@@ -48,5 +48,5 @@ A helper two packages need goes into core. Do not import another package's `_pri
 ## Add a published page
 
 1. Make the feature's config extend `PublishSettings` (`em.publish`): `artifact_url` and `republish`.
-2. In the feature's CLI call `add_publish_commands(app, load=..., save=..., url_doc=..., republish_doc=...)`. It registers `set-url` and `set-republish`; the keyword arguments keep each feature's own help text.
+2. In the feature's CLI call `add_publish_commands(app, load=..., save=..., url_doc=..., republish_doc=...)` from `em.cliutil`. It registers `set-url` and `set-republish` with the shared behaviour (the URL as given, the mode checked); `url_doc` and `republish_doc` are their help text. A page whose commands behave differently writes its own two commands, as `em compare` does.
 3. Write only through the data repo's `writable_*` paths.

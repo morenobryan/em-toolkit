@@ -26,7 +26,6 @@ from em.compare.config import (
 )
 from em.compare.sync import DISABLED_REASON, CompareDisabled, compare_sync, resolve_team_key
 from em.config import SECTIONS, RepoConfig, Review, load_team, save_team
-from em.publish import add_publish_commands
 
 compare_app = typer.Typer(help="Cross-team comparison (off until approved; other teams are never named).",
                           no_args_is_help=True)
@@ -235,16 +234,22 @@ def set_focus(line: Annotated[Optional[str], typer.Argument(help="One focus line
     typer.echo(f"focus: {len(page['focus'])} line(s)")
 
 
-def _save_vp_page(cfg: CompareConfig, updates: dict, data: Path) -> None:
-    _save(cfg, {"vp_page": {**cfg.vp_page.model_dump(mode="json"), **updates}}, data)
+@compare_app.command("set-url")
+def set_url(url: Annotated[str, typer.Argument(help="Published VP page URL.")],
+            config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Record the URL of the published VP page."""
+    cfg = _load(config, data)
+    _save(cfg, {"vp_page": {**cfg.vp_page.model_dump(mode="json"), "artifact_url": url.strip()}}, data)
+    typer.echo("vp page url set")
 
 
-add_publish_commands(
-    compare_app, load=_load, save=_save_vp_page,
-    url_doc="Record the URL of the published VP page.",
-    republish_doc="Choose whether the VP page republishes itself after a sync.",
-    url_help="Published VP page URL.", mode_help="auto or manual.",
-    url_message="vp page url set", strip_url=True, check_mode=False)
+@compare_app.command("set-republish")
+def set_republish(mode: Annotated[str, typer.Argument(help="auto or manual.")],
+                  config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
+    """Choose whether the VP page republishes itself after a sync."""
+    cfg = _load(config, data)
+    _save(cfg, {"vp_page": {**cfg.vp_page.model_dump(mode="json"), "republish": mode}}, data)
+    typer.echo(f"republish: {mode}")
 
 
 @compare_app.command("status")
