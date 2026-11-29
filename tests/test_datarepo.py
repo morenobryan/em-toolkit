@@ -211,3 +211,24 @@ def test_interrupted_temp_files_are_never_committed(tmp_path):
     assert push(storage_at(a), "m") is True
     files = remote_files(remote)
     assert "state/cursors.json" in files and not any(f.endswith(".tmp") for f in files)
+
+
+def test_pull_failure_without_a_conflict_is_reported_generically(tmp_path, monkeypatch):
+    """A failed rebase that leaves no rebase in progress is not called a conflict."""
+    import em.datarepo as datarepo
+    remote = bare_repo(tmp_path)
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    real = datarepo._git
+    calls = []
+
+    def failing(cwd, *args, **kw):
+        calls.append(args)
+        if args and args[0] == "rebase" and "--abort" not in args:
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="fatal: something else")
+        return real(cwd, *args, **kw)
+
+    monkeypatch.setattr(datarepo, "_git", failing)
+    with pytest.raises(DataRepoError) as err:
+        pull(storage_at(path), remote_url=str(remote))
+    assert "conflict" not in str(err.value) and "could not update the data repo" in str(err.value)
+    assert ("rebase", f"origin/{BRANCH}") in calls  # rebased onto the fetched branch

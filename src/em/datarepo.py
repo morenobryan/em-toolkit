@@ -52,11 +52,15 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
             # lost and no conflict marker is left for the next push to publish.
             _commit_local(path, "Local data before pull", storage.sign_commits)
             try:
-                _git(path, "pull", "--rebase", "origin", branch, sign=storage.sign_commits)
+                _git(path, "rebase", f"origin/{branch}", sign=storage.sign_commits)  # fetched above
             except subprocess.CalledProcessError as e:
-                _git(path, "rebase", "--abort", check=False)
-                raise DataRepoError(f"data repo has local changes that conflict with the remote; "
-                                    f"resolve them in {path} and retry") from e
+                git_dir = path / ".git"
+                if (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists():
+                    _git(path, "rebase", "--abort", check=False)
+                    raise DataRepoError(f"data repo has local changes that conflict with the remote; "
+                                        f"resolve them in {path} and retry") from e
+                raise DataRepoError(f"could not update the data repo in {path} from the remote; "
+                                    f"local data is kept; retry") from e
         else:
             _git(path, "checkout", "-b", branch, "--track", f"origin/{branch}")
     elif _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
