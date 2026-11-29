@@ -457,3 +457,40 @@ def test_unknown_state_of_our_own_team_still_raises(tmp_path):
     records, _ = _moved_issue_records(team, [ev])
     with pytest.raises(KeyError, match="state-unmapped"):
         _gone_ctx(tmp_path, [*records, ours])
+
+
+def test_window_rows_are_stored_once_after_the_series_start_moves(tmp_path):
+    """Sweep I4 / Ruling S11: a window row's partition is its week's start, not its (moving) period_start."""
+    from collections import Counter
+
+    from em.metrics.estimation import compute_estimation
+    from em.store.jsonl import JsonlStore
+
+    store = JsonlStore(tmp_path)
+    ctx = synth_ctx()
+    ids = [w.id for w in ctx.weeks]
+
+    def stored():
+        keys = Counter()
+        for p in sorted((tmp_path / "snapshots" / "metrics").glob("*.jsonl")):
+            for obj in store.read_partition(f"snapshots/metrics/{p.name}").values():
+                keys[(obj["metric_id"], obj["segment"], obj["period"], obj["period_kind"])] += 1
+        return keys
+
+    ctx.series_start = {"estimation": ids[0]}
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    ctx.series_start = {"estimation": ids[6]}
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    assert stored() and max(stored().values()) == 1
+    # A store already holding the old copy in another partition heals on the next write.
+    stale = next(r for r in compute_estimation(ctx) if r.period_kind == "window")
+    old = stale.model_copy(update={"period_start": stale.period_start - timedelta(days=60)})
+    part = f"snapshots/metrics/{old.period_start.astimezone(UTC).strftime('%Y-%m')}.jsonl"
+    cur = store.read_partition(part)
+    from em.compute import snapshot_id
+
+    cur[snapshot_id(old)] = {"id": snapshot_id(old), **old.model_dump(mode="json")}
+    store.write_partition(part, cur)
+    assert max(stored().values()) == 2
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    assert max(stored().values()) == 1
