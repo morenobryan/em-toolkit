@@ -210,7 +210,7 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
     out: list[tuple[str, str, str, str]] = []
     if rc.deploy_source == "deployments":
         for d in client.paginate(f"/repos/{repo}/deployments",
-                                 {"environment": rc.environment, "per_page": 100}):
+                                 {"environment": rc.environment or "production", "per_page": 100}):
             if d["created_at"] < since or f"{repo}:dep-{d['id']}" in known:
                 continue
             statuses = client.get(f"/repos/{repo}/deployments/{d['id']}/statuses", {"per_page": 100})

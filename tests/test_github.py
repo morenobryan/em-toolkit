@@ -424,3 +424,16 @@ def test_peer_pr_activity_rereads_the_cursor_second():
     mock_github(respx)
     prs, _ = _pr_activity(gh(), "example-org/app", "2026-11-12T10:00:00Z", "2026-01-01T00:00:00Z")
     assert [p.number for p in prs] == [43]
+
+
+@respx.mock
+def test_deployments_without_an_environment_ask_for_production(tmp_path):
+    """M5: a null environment sent `environment=` (no deployment matches it) instead of the
+    production default the stored deploys use."""
+    seen = []
+    mock_github(respx, seen=seen)
+    team = example_team()
+    team.repos[0] = team.repos[0].model_copy(update={"deploy_source": "deployments", "environment": None})
+    assert sync_github(gh(), JsonlStore(tmp_path), team, {}, NOW).ok
+    asked = [u for u in seen if "/deployments?" in u]
+    assert asked and all("environment=production" in u for u in asked)
