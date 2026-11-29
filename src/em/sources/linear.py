@@ -17,18 +17,25 @@ from em.store.jsonl import JsonlStore
 
 BACKOFF = (1, 2, 4, 8, 16)
 
-# Comments use last: 50 so a long thread keeps its newest comments; otherwise the assignee would look quiet.
+# Linear refuses a query over 10,000 complexity points: a connection multiplies its nodes' cost by
+# its size, and an unsized one counts as 50 (I5). So every connection is sized and a page holds
+# ISSUE_PAGE issues: about 25 x 335 points. Relations and attachments beyond RELATION_PAGE are not
+# read; history beyond its inline page is fetched issue by issue (HISTORY_QUERY). Comments use
+# last: 50 so a long thread keeps its newest comments; otherwise the assignee would look quiet.
+ISSUE_PAGE = 25
+INLINE_HISTORY = 25
+RELATION_PAGE = 25
 ISSUES_QUERY = """
 query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
-  issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: 100, after: $cursor, orderBy: updatedAt) {
+  issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: %(page)d, after: $cursor, orderBy: updatedAt) {
     nodes {
       id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
-      labels { nodes { name } }
+      labels(first: 50) { nodes { name } }
       comments(last: 50) { nodes { id createdAt user { id } } }
-      relations { nodes { type relatedIssue { id } } }
-      attachments { nodes { url sourceType } }
-      history(first: 100) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
+      relations(first: %(relations)d) { nodes { type relatedIssue { id } } }
+      attachments(first: %(relations)d) { nodes { url sourceType } }
+      history(first: %(inline_history)d) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -37,7 +44,8 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
 
 HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
                   "fromAssigneeId toAssigneeId fromProjectId toProjectId actor { id }")
-ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS}
+ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS, "page": ISSUE_PAGE, "relations": RELATION_PAGE,
+                               "inline_history": INLINE_HISTORY}
 
 HISTORY_QUERY = """
 query History($id: String!, $cursor: String) {

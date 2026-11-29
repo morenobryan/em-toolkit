@@ -378,3 +378,16 @@ def test_sync_without_comments_or_actor_still_works(tmp_path):
     _planning_route(respx, page, settings)
     assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
     assert JsonlStore(tmp_path).load(IssueComment) == []
+
+
+def test_issues_query_sizes_every_connection():
+    """I5: Linear counts an unsized connection as 50 nodes and refuses a query over 10,000 points,
+    so every connection is sized and an issues page is at most 25."""
+    import re
+
+    from em.sources.linear import ISSUES_QUERY
+    conns = re.findall(r"(\w+)(\([^)]*\))?\s*\{\s*nodes", ISSUES_QUERY)
+    assert {c for c, _ in conns} >= {"issues", "labels", "comments", "relations", "attachments", "history"}
+    for name, args in conns:
+        assert re.search(r"\b(first|last): \d+", args), name
+    assert int(re.search(r"issues\([^)]*\bfirst: (\d+)", ISSUES_QUERY).group(1)) <= 25
