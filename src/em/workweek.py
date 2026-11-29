@@ -1,7 +1,7 @@
 """The team's working week: holidays and the after-hours window, read from config files.
 
 Core metrics need both, but the files are owned by the private tier (ceremonies.yaml, health.yaml),
-so this module reads only the one key it needs and never imports those packages.
+so this module reads only the keys it needs and never imports those packages.
 """
 
 from __future__ import annotations
@@ -51,14 +51,23 @@ def load_after_hours(config_dir: Path) -> tuple[time, time]:
     return AfterHours.model_validate(raw.get("after_hours") or {}).window()
 
 
+# The keys CeremoniesConfig requires (tests/test_workweek.py checks the two agree). Holidays count only
+# from a file that has them, as when the whole ceremonies config had to load.
+CEREMONIES_REQUIRED = ("team", "bryan_email", "timezone")
+
+
 def load_holidays(config_dir: Path, data_dir: Path) -> list[date]:
-    """Holidays from the ceremonies config (Ruling Q3): <data>/config/ceremonies.yaml, else the
-    synthetic example in the code repo. Only the `holidays` key is read; a missing or unreadable file
-    or an invalid list gives none, so after-hours then counts weekends only."""
+    """Holidays from the ceremonies config (Ruling Q3, A4): <data>/config/ceremonies.yaml, else the
+    synthetic example in the code repo. The `holidays` key counts only when the file also has the
+    required ceremonies keys (`CEREMONIES_REQUIRED`, as strings); a missing or unreadable file, one
+    without those keys or an invalid list gives none, so after-hours then counts weekends only. The
+    rest of the file is not validated here."""
     real = Path(data_dir) / DATA_CEREMONIES
     path = real if real.exists() else Path(config_dir) / EXAMPLE_FILE
     try:
         raw = safe_load(path.read_text()) or {}
+        if not all(isinstance(raw.get(k), str) for k in CEREMONIES_REQUIRED):
+            return []
         return list(TypeAdapter(list[date]).validate_python(raw.get("holidays") or []))
     except Exception:
         return []

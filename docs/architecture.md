@@ -20,7 +20,7 @@ What protects it:
 - They do not keep per-person values out on their own. Core and feature records hold some (`TimeOffCoverage` and `LinearUser` in `em.model`, `TimeOff` in `plan.timeoff`). Shareable modules may not name those classes (`PER_PERSON_RECORDS` in `tests/test_architecture.py`); they reach them only through aggregate helpers such as the capacity and forecast totals, and any remaining reference carries a one-line reason there.
 - `PublicModel` and the canary run keep per-person values out of what is shared: a shareable payload can only hold primitives, dates and other public models, and `tests/test_public_outputs.py` plants canaries in every per-person store and checks that none reaches any registered output.
 
-`workweek` (holidays and the after-hours window), `dashboard_config` (areas, metric roles, refresh slots) and `staleness` live in core because the metric pipeline and the shareable pages need them. `workweek` reads only the key it needs from `ceremonies.yaml` or `health.yaml`; `dashboard_config` loads and validates the whole `health.yaml` and `dashboard.yaml`. None of them holds per-person data.
+`workweek` (holidays and the after-hours window), `dashboard_config` (areas, metric roles, refresh slots) and `staleness` live in core because the metric pipeline and the shareable pages need them. `workweek` reads only what it needs: `holidays` from `ceremonies.yaml` (honoured only when the file has the keys the ceremonies config requires) and `after_hours` from `health.yaml`; `dashboard_config` loads and validates the whole `health.yaml` and `dashboard.yaml`. None of them holds per-person data.
 
 ## Data flow
 
