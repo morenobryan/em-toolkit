@@ -232,3 +232,23 @@ def test_ensure_cache_rebuilds_only_when_the_store_changed(tmp_path):
     assert ensure_cache(s, db) is True
     db.unlink()
     assert ensure_cache(s, db) is True  # a missing cache is always built
+
+
+def test_moved_record_is_written_before_it_leaves_its_old_partition(tmp_path, monkeypatch):
+    """M7: a failure while writing the new partition must not lose the record."""
+    import pytest
+
+    import em.store.jsonl as jsonl
+    s = JsonlStore(tmp_path)
+    s.upsert([issue("a", created="2026-10-03")])
+    real = jsonl.atomic_write
+
+    def failing(path, text):
+        if path.name == "2026-11.jsonl":
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(jsonl, "atomic_write", failing)
+    with pytest.raises(OSError):
+        s.upsert([issue("a", created="2026-11-02")])
+    assert [i.id for i in s.load(Issue)] == ["a"]

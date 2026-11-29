@@ -68,8 +68,6 @@ class JsonlStore:
                 del groups[(cls, prev)][rec.id]
             home[cls][rec.id] = part
             groups[(cls, part)][rec.id] = _line(rec)  # last write wins
-        for cls in sorted((c for c in home if c.PARTITION_FIELD is not None), key=lambda c: c.ENTITY):
-            self._drop_moved(cls, home[cls])
         changed = 0
         for (cls, part), incoming in sorted(groups.items(), key=lambda kv: (kv[0][0].ENTITY, kv[0][1])):
             path = self._dir(cls) / f"{part}.jsonl"
@@ -80,6 +78,10 @@ class JsonlStore:
             current.update(incoming)
             atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
             changed += diff
+        # Only once the new partitions are written (M7): a failure in between leaves a moved record
+        # in its old partition rather than in none.
+        for cls in sorted((c for c in home if c.PARTITION_FIELD is not None), key=lambda c: c.ENTITY):
+            self._drop_moved(cls, home[cls])
         return changed
 
     def _drop_moved(self, cls: type[Record], home: dict[str, str]) -> None:

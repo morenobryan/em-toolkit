@@ -8,7 +8,6 @@ params:
   bootstrap_resamples: 2000
   backtest_horizon_weeks: 2
   composition_threshold: 0.20
-  backfill_months: 12
   seed: 20261124
 metrics:
   - id: flow.cycle_time

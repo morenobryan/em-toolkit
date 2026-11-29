@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from em.store.jsonl import atomic_write
 from em.yamlio import safe_load
@@ -172,7 +172,6 @@ class CatalogueParams(ConfigModel):
     bootstrap_resamples: int = 2000
     backtest_horizon_weeks: int = 2
     composition_threshold: float = 0.20
-    backfill_months: int = 12
     seed: int = 20261124
     plan_band_high: float = 0.85
     plan_band_low: float = 0.40
@@ -181,6 +180,15 @@ class CatalogueParams(ConfigModel):
     plan_horizon_weeks: int = 104
     plan_sprint_weeks: int = 2
     plan_backtest_trials: int = 1000
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired(cls, data):
+        """`backfill_months` was never read here (each team's own one is); an older metrics.yaml
+        that still has it loads (M7)."""
+        if isinstance(data, dict):
+            data = {k: v for k, v in data.items() if k != "backfill_months"}
+        return data
 
 
 class Catalogue(ConfigModel):
