@@ -67,6 +67,16 @@ class Issue(Record):
     pr_urls: list[str] = []
     sort_order: float | None = None
     project_milestone_id: str | None = None
+    # I3: archived in Linear, or trashed (deleted, or no longer readable when rechecked by id)
+    archived_at: UtcDatetime | None = None
+    trashed: bool = False
+
+    @property
+    def gone(self) -> bool:
+        """Not the team's work any more: trashed, or archived while still open (a closed issue
+        that Linear auto-archives is still finished work)."""
+        return self.trashed or (self.archived_at is not None and self.completed_at is None
+                                and self.canceled_at is None)
 
 
 class IssueEvent(Record):

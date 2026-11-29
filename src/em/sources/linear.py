@@ -25,11 +25,12 @@ BACKOFF = (1, 2, 4, 8, 16)
 ISSUE_PAGE = 25
 INLINE_HISTORY = 25
 RELATION_PAGE = 25
-ISSUES_QUERY = """
-query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
-  issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: %(page)d, after: $cursor, orderBy: updatedAt) {
+# Archived issues are included and flagged (I3): an issue archived or trashed in Linear is dropped
+# by compute instead of counting as work in progress forever.
+ISSUE_NODE = """
     nodes {
       id identifier title estimate priority sortOrder projectMilestone { id } createdAt startedAt completedAt canceledAt updatedAt
+      archivedAt trashed
       team { id } project { id } cycle { id } assignee { id } creator { id } parent { id } state { id }
       labels(first: 50) { nodes { name } }
       comments(last: 50) { nodes { id createdAt user { id } } }
@@ -37,15 +38,28 @@ query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
       attachments(first: %(relations)d) { nodes { url sourceType } }
       history(first: %(inline_history)d) { nodes { %(history)s } pageInfo { hasNextPage endCursor } }
     }
-    pageInfo { hasNextPage endCursor }
+    pageInfo { hasNextPage endCursor }"""
+ISSUES_QUERY = """
+query Issues($teamId: ID!, $since: DateTimeOrDuration!, $cursor: String) {
+  issues(filter: {team: {id: {eq: $teamId}}, updatedAt: {gt: $since}}, first: %(page)d, after: $cursor, orderBy: updatedAt,
+         includeArchived: true) {%(node)s
+  }
+}
+"""
+# Stored open issues are rechecked by id each sync (I3): one moved to another team, or deleted,
+# no longer matches the team query.
+ISSUES_BY_ID_QUERY = """
+query IssuesById($ids: [ID!], $cursor: String) {
+  issues(filter: {id: {in: $ids}}, first: %(page)d, after: $cursor, includeArchived: true) {%(node)s
   }
 }
 """
 
 HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
                   "fromAssigneeId toAssigneeId fromProjectId toProjectId actor { id }")
-ISSUES_QUERY = ISSUES_QUERY % {"history": HISTORY_FIELDS, "page": ISSUE_PAGE, "relations": RELATION_PAGE,
-                               "inline_history": INLINE_HISTORY}
+ISSUE_NODE = ISSUE_NODE % {"history": HISTORY_FIELDS, "relations": RELATION_PAGE, "inline_history": INLINE_HISTORY}
+ISSUES_QUERY = ISSUES_QUERY % {"page": ISSUE_PAGE, "node": ISSUE_NODE}
+ISSUES_BY_ID_QUERY = ISSUES_BY_ID_QUERY % {"page": ISSUE_PAGE, "node": ISSUE_NODE}
 
 HISTORY_QUERY = """
 query History($id: String!, $cursor: String) {
@@ -245,6 +259,7 @@ def _issue(n: dict) -> Issue:
         created_at=_ts(n["createdAt"]), started_at=_ts(n.get("startedAt")),
         completed_at=_ts(n.get("completedAt")), canceled_at=_ts(n.get("canceledAt")),
         updated_at=_ts(n["updatedAt"]),
+        archived_at=_ts(n.get("archivedAt")), trashed=bool(n.get("trashed")),
         relations=[Relation(type=r["type"], issue_id=r["relatedIssue"]["id"]) for r in n["relations"]["nodes"]],
         pr_urls=[a["url"] for a in n["attachments"]["nodes"]
                  if "github.com" in a["url"] and "/pull/" in a["url"]],
@@ -273,9 +288,14 @@ def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
 def issue_pages(client: LinearClient, team_id: str, since: str
                 ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment]]]:
     """Each page of issues updated after `since`, every issue with its full history; errors propagate."""
+    return _pages(client, ISSUES_QUERY, {"teamId": team_id, "since": since})
+
+
+def _pages(client: LinearClient, query: str, variables: dict
+           ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment]]]:
     after = None
     while True:
-        data = client.query(ISSUES_QUERY, {"teamId": team_id, "since": since, "cursor": after})
+        data = client.query(query, {**variables, "cursor": after})
         conn = data["issues"]
         issues: list[Issue] = []
         events: list[IssueEvent] = []
@@ -303,6 +323,26 @@ def fetch_issues(client: LinearClient, team_id: str, since: str
     return issues, events, comments
 
 
+def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, skip: set[str]) -> int:
+    """Re-read the team's stored open issues by id (I3), except `skip` (just read): an issue moved
+    to another team is stored with its new team, and one Linear no longer returns (deleted, or no
+    longer readable) is marked trashed. Each batch is stored as it is read. Returns how many."""
+    open_ = {i.id: i for i in store.load(Issue)
+             if i.team_id == team_id and i.id not in skip and not i.gone
+             and i.completed_at is None and i.canceled_at is None}
+    ids = sorted(open_)
+    for start in range(0, len(ids), ISSUE_PAGE):
+        batch = ids[start:start + ISSUE_PAGE]
+        seen: set[str] = set()
+        for issues, events, comments in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
+            store.upsert([*issues, *events, *comments])
+            seen.update(i.id for i in issues)
+        missing = [open_[i].model_copy(update={"trashed": True}) for i in batch if i not in seen]
+        if missing:
+            store.upsert(missing)
+    return len(ids)
+
+
 def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
                 full_history: bool = False) -> SyncResult:
     """Sync one Linear team. The team settings are read and stored first, then each page of issues
@@ -322,10 +362,13 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         settings, states, labels, users = parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
         store.upsert([*cycles, *projects, *milestones, settings, *states, *labels, *users])
+        fetched: set[str] = set()
         for issues, events, comments in issue_pages(client, team.linear_team_id, since):
             store.upsert([*issues, *events, *comments])
+            fetched.update(i.id for i in issues)
             n_issues, n_events, n_comments = n_issues + len(issues), n_events + len(events), n_comments + len(comments)
             newest = max([i.updated_at for i in issues] + ([newest] if newest else []), default=None)
+        recheck_open_issues(client, store, team.linear_team_id, fetched)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
 

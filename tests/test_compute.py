@@ -341,3 +341,24 @@ def test_write_snapshots_rejects_duplicate_keys(tmp_path):
     r = row(0, 1.0)
     with pytest.raises(ValueError, match="duplicate"):
         write_snapshots(JsonlStore(tmp_path), [r, r.model_copy(update={"value": 2.0})])
+
+
+def test_archived_open_and_trashed_issues_leave_the_context(tmp_path):
+    """I3: a trashed issue, or an open one that was archived, is gone; a closed issue Linear
+    archived (auto-archive) is still finished work and stays."""
+    from em.compute import build_context
+    from em.model import Issue
+    from em.store.jsonl import JsonlStore
+    team = synth_team().config
+    t = NOW - timedelta(days=10)
+    state = next(iter(team.workflow.states))
+    base = dict(team_id=team.linear_team_id, title="x", state_id=state, created_at=t, updated_at=t)
+    store = JsonlStore(tmp_path)
+    store.upsert([
+        Issue(id="open", key="EXA-1", **base),
+        Issue(id="open-archived", key="EXA-2", archived_at=t, **base),
+        Issue(id="done-archived", key="EXA-3", archived_at=t, completed_at=t, **base),
+        Issue(id="trashed", key="EXA-4", trashed=True, completed_at=t, **base),
+    ])
+    ctx = build_context(store, team, CATALOGUE, NOW, DATA_AS_OF)
+    assert sorted(i.id for i in ctx.issues) == ["done-archived", "open"]

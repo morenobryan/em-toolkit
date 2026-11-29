@@ -26,15 +26,29 @@ def client(sleep=lambda s: None):
     return LinearClient("key-123", sleep=sleep)
 
 
-def _route(r, issue_pages, tail=None):
+def fixture_nodes() -> dict[str, dict]:
+    """Every fixture issue node by id: what Linear holds, for the by-id recheck (I3)."""
+    return {n["id"]: n for p in ("issues_page1.json", "issues_page2.json") for n in load(p)["data"]["issues"]["nodes"]}
+
+
+def by_id_response(nodes: dict[str, dict], ids: list[str]) -> httpx.Response:
+    found = [nodes[i] for i in ids if i in nodes]
+    return httpx.Response(200, json={"data": {"issues": {"nodes": found,
+                                                         "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
+
+
+def _route(r, issue_pages, tail=None, by_id=None):
     settings = load("settings.json")
     pages = [load(p) for p in issue_pages]
     state = {"i": 0}
+    known = fixture_nodes()
 
     def handler(request):
         body = json.loads(request.content)
         if "team(id" in body["query"]:
             return httpx.Response(200, json=settings)
+        if "IssuesById" in body["query"]:
+            return (by_id or (lambda ids: by_id_response(known, ids)))(body["variables"]["ids"])
         i = state["i"]
         state["i"] += 1
         if i < len(pages):
@@ -53,7 +67,8 @@ def mock_linear_page_then_429(r):
 
 
 def issue_calls():
-    return [c for c in respx.calls if "team(id" not in json.loads(c.request.content)["query"]]
+    return [c for c in respx.calls if "team(id" not in (q := json.loads(c.request.content)["query"])
+            and "IssuesById" not in q]
 
 
 @respx.mock
@@ -300,9 +315,12 @@ def test_old_store_without_new_fields_loads(tmp_path):
     row = json.loads(f.read_text().strip())
     row.pop("sort_order", None)
     row.pop("project_milestone_id", None)
+    row.pop("archived_at", None)
+    row.pop("trashed", None)
     f.write_text(json.dumps(row) + "\n")
     got = store.load(Issue)[0]
     assert got.sort_order is None and got.project_milestone_id is None
+    assert got.archived_at is None and got.trashed is False
 
 
 @respx.mock
@@ -391,3 +409,55 @@ def test_issues_query_sizes_every_connection():
     for name, args in conns:
         assert re.search(r"\b(first|last): \d+", args), name
     assert int(re.search(r"issues\([^)]*\bfirst: (\d+)", ISSUES_QUERY).group(1)) <= 25
+
+
+EMPTY_PAGE = {"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+
+
+@respx.mock
+def test_stored_open_issues_rechecked_by_id(tmp_path):
+    """I3: an issue moved to another team, or deleted, no longer matches the team query; the by-id
+    recheck updates its team or marks it gone, so it leaves the team's context."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes["iss-001"] = {**nodes["iss-001"], "team": {"id": "team-elsewhere"}}
+    del nodes["iss-002"]
+    asked = []
+
+    def by_id(ids):
+        asked.extend(ids)
+        return by_id_response(nodes, ids)
+
+    respx.post(URL).mock(side_effect=lambda req: (
+        httpx.Response(200, json=load("settings.json")) if "team(id" in (q := json.loads(req.content))["query"]
+        else by_id(q["variables"]["ids"]) if "IssuesById" in q["query"] else httpx.Response(200, json=EMPTY_PAGE)))
+    r = sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW)
+    assert r.ok
+    got = {i.id: i for i in store.load(Issue)}
+    assert got["iss-001"].team_id == "team-elsewhere" and got["iss-002"].trashed
+    assert "iss-001" in asked and "iss-002" in asked
+    assert all(not (got[i].completed_at or got[i].canceled_at) for i in asked)  # only open issues
+    # compute keeps a team's issues by team id and drops gone ones (test_compute covers the filter)
+    assert got["iss-001"].team_id != example_team().linear_team_id and got["iss-002"].gone
+
+
+def test_issue_queries_include_archived_issues():
+    from em.sources.linear import ISSUES_BY_ID_QUERY, ISSUES_QUERY
+    for q in (ISSUES_QUERY, ISSUES_BY_ID_QUERY):
+        assert "includeArchived: true" in q and "archivedAt" in q and "trashed" in q
+
+
+@respx.mock
+def test_archived_and_trashed_fields_parsed(tmp_path):
+    page = load("issues_page2.json")
+    page["data"]["issues"]["nodes"][0].update({"archivedAt": "2026-11-20T10:00:00.000Z", "trashed": True})
+    first = page["data"]["issues"]["nodes"][0]["id"]
+    respx.post(URL).mock(side_effect=lambda req: httpx.Response(
+        200, json=load("settings.json") if "team(id" in json.loads(req.content)["query"] else page))
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    got = {i.id: i for i in JsonlStore(tmp_path).load(Issue)}
+    assert got[first].trashed and got[first].archived_at is not None
+    assert not any(i.trashed or i.archived_at for k, i in got.items() if k != first)
