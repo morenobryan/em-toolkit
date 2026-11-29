@@ -352,7 +352,7 @@ def register(person_app: typer.Typer) -> None:
                                              "(repeatable; for people no longer in the team config).")] = None,
                       team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                       now: NowOpt = None) -> None:
-        """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
+        """Delete a person's evidence, role changes, time-off coverage, time-off records and levels from the current data."""
         if not yes:
             fail("this deletes the person's records; pass --yes to confirm")
         team_cfg = pick_team(config, data, team)

@@ -2868,7 +2868,7 @@
   ]
  },
  "person forget": {
-  "help": "Delete a person's evidence, role changes, time-off coverage and levels from the current data.",
+  "help": "Delete a person's evidence, role changes, time-off coverage, time-off records and levels from the current data.",
   "params": [
    {
     "default": "None",
