@@ -126,3 +126,9 @@ def test_no_velocity_series_start_emits_no_cycle_rows():
     ctx = _with_old_cycles()
     ctx.series_start = {"velocity": None}
     assert not [r for r in compute_velocity(ctx) if r.period_kind == "cycle"]
+
+
+def test_canceled_item_is_not_carryover():
+    """Sweep I5: EXA-127 (2 pts) is canceled in cycle-5, so nothing carries over."""
+    r = by_id(compute_velocity(synth_ctx()), period="cycle-5")
+    assert r["commitment.carryover_items"].value == 0 and r["commitment.carryover_points"].value == 0
