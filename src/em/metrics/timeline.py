@@ -98,7 +98,17 @@ def _merge_runs(series: list[tuple[datetime, Category]]) -> list[tuple[datetime,
 
 
 def _category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:
-    return _merge_runs(_raw_category_series(issue, evs, team))
+    return _merge_runs(_end_at_gone(issue, _raw_category_series(issue, evs, team)))
+
+
+def _end_at_gone(issue: Issue, series: list[tuple[datetime, Category]]) -> list[tuple[datetime, Category]]:
+    """An issue that went (archived, trashed or missing) while still open is canceled at gone_at
+    (Ruling S5); one done or canceled before it went keeps its history as it is."""
+    gone = issue.gone_at
+    if gone is None or _value_at(series, gone) in ("done", "canceled"):
+        return series
+    kept = [(at, cat) for at, cat in series if at < gone]
+    return kept + [(gone, "canceled")] if kept else [(series[0][0], "canceled")]
 
 
 def _raw_category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig) -> list[tuple[datetime, Category]]:

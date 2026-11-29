@@ -70,13 +70,9 @@ class Issue(Record):
     # I3: archived in Linear, or trashed (deleted, or no longer readable when rechecked by id)
     archived_at: UtcDatetime | None = None
     trashed: bool = False
-
-    @property
-    def gone(self) -> bool:
-        """Not the team's work any more: trashed, or archived while still open (a closed issue
-        that Linear auto-archives is still finished work)."""
-        return self.trashed or (self.archived_at is not None and self.completed_at is None
-                                and self.canceled_at is None)
+    # When the issue went (Ruling S5): its archived_at, or the recheck time for one missing on
+    # recheck. An issue still open then is canceled at gone_at in its timeline; its past stays.
+    gone_at: UtcDatetime | None = None
 
 
 class IssueEvent(Record):

@@ -273,6 +273,8 @@ def _candidates(ctx: ComputeContext, cfg: PeopleConfig, person: str | None):
         timeline = ctx.timelines[issue.id]
         if team.workflow.states.get(issue.state_id) not in ("active", "waiting") or timeline.first_active_at is None:
             continue
+        if issue.gone_at is not None:  # archived, trashed or missing: no stuck or waiting signal (S5)
+            continue
         owner = by_linear.get(issue.assignee_id)
         if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
             continue
@@ -316,7 +318,8 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
     usual = _usual(ctx, store, cfg)
     ids = {i.id for i in ctx.issues}
     comments = [c for c in store.load(IssueComment) if c.issue_id in ids]
-    open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")}
+    open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")
+                and i.gone_at is None}
     # Ruling P11: quiet days count only up to the last sync, and stale data never says quiet.
     fresh_day = min(_local(data_fresh_until(ctx), tz), today)
     stale = _working_days(fresh_day, today, holidays) > STALE_WORKING_DAYS

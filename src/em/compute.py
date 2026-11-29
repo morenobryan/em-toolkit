@@ -94,7 +94,7 @@ def build_context(
     Weekly series start per area (Ruling R7): starts are persisted in
     `state/series_start.json` on first sight and reused. `weeks` runs from the earliest
     area start (or first deploy week, DORA's own rule) up to `now`."""
-    issues = [i for i in store.load(Issue) if i.team_id == team.linear_team_id and not i.gone]
+    issues = [i for i in store.load(Issue) if i.team_id == team.linear_team_id]
     ids = {i.id for i in issues}
     events = [e for e in store.load(IssueEvent) if e.issue_id in ids]
     cycles = [c for c in store.load(Cycle) if c.team_id == team.linear_team_id]

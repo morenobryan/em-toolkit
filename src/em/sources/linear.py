@@ -277,6 +277,7 @@ def _issue(n: dict) -> Issue:
         completed_at=_ts(n.get("completedAt")), canceled_at=_ts(n.get("canceledAt")),
         updated_at=_ts(n["updatedAt"]),
         archived_at=_ts(n.get("archivedAt")), trashed=bool(n.get("trashed")),
+        gone_at=_ts(n.get("archivedAt")) or (_ts(n["updatedAt"]) if n.get("trashed") else None),
         relations=[Relation(type=r["type"], issue_id=r["relatedIssue"]["id"]) for r in n["relations"]["nodes"]],
         pr_urls=[a["url"] for a in n["attachments"]["nodes"]
                  if "github.com" in a["url"] and "/pull/" in a["url"]],
@@ -340,12 +341,13 @@ def fetch_issues(client: LinearClient, team_id: str, since: str
     return issues, events, comments
 
 
-def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, skip: set[str]) -> int:
+def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, skip: set[str],
+                        now: datetime) -> int:
     """Re-read the team's stored open issues by id (I3), except `skip` (just read): an issue moved
-    to another team is stored with its new team, and one Linear no longer returns (deleted, or no
-    longer readable) is marked trashed. Each batch is stored as it is read. Returns how many."""
+    to another team is stored with its new team. One Linear no longer returns (deleted, or no longer readable) is marked trashed, gone at `now`.
+    Each batch is stored as it is read. Returns how many were rechecked."""
     open_ = {i.id: i for i in store.load(Issue)
-             if i.team_id == team_id and i.id not in skip and not i.gone
+             if i.team_id == team_id and i.id not in skip and i.gone_at is None
              and i.completed_at is None and i.canceled_at is None}
     ids = sorted(open_)
     for start in range(0, len(ids), ISSUE_PAGE):
@@ -354,7 +356,7 @@ def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, s
         for issues, events, comments in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
             store.upsert([*issues, *events, *comments])
             seen.update(i.id for i in issues)
-        missing = [open_[i].model_copy(update={"trashed": True}) for i in batch if i not in seen]
+        missing = [open_[i].model_copy(update={"trashed": True, "gone_at": now}) for i in batch if i not in seen]
         if missing:
             store.upsert(missing)
     return len(ids)
@@ -385,7 +387,7 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
             fetched.update(i.id for i in issues)
             n_issues, n_events, n_comments = n_issues + len(issues), n_events + len(events), n_comments + len(comments)
             newest = max([i.updated_at for i in issues] + ([newest] if newest else []), default=None)
-        recheck_open_issues(client, store, team.linear_team_id, fetched)
+        recheck_open_issues(client, store, team.linear_team_id, fetched, now)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
 

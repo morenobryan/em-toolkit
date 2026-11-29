@@ -114,7 +114,7 @@ def _issue(spec: dict, team, now: datetime) -> tuple[Issue, list[IssueEvent], li
         started_at=started, completed_at=done if state == "done" else None, updated_at=max(stamps),
         relations=[Relation(type=t, issue_id=other) for t, other in spec.get("relations", [])],
         labels=list(spec.get("labels", [])), project_id=spec.get("project"),
-        project_milestone_id=spec.get("milestone"),
+        project_milestone_id=spec.get("milestone"), gone_at=spec.get("gone"),
     )
     return issue, events, comments
 

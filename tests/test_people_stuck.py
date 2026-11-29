@@ -320,3 +320,14 @@ def test_stuck_json_no_other_people(tmp_path):
     assert {i["key"] for i in out["stuck"]} == {"EXA-a1", "EXA-77"}
     assert {w["key"] for w in out["waiting"]} == {"EXA-a3", "EXA-78"}
     assert runner.invoke(app, [*args, "--person", "nobody"]).exit_code == 1
+
+
+def test_gone_issues_get_no_stuck_or_waiting_signal():
+    """Ruling S5: an issue archived, trashed or missing on recheck while open is kept for history,
+    but never shown as stuck or waiting."""
+    specs = {"history": [SIZE3], "issues": [_long("a1", gone=at(25)), _long("a2", state="waiting", gone=at(25)),
+                                            _long("a3")]}
+    ctx, store = people_ctx(specs, NOW)
+    args = (ctx, store, PeopleConfig(), [], active_time_off(store))
+    assert [s.key for s in stuck_issues(*args, coverage=covered())] == ["EXA-a3"]
+    assert waiting_issues(*args) == []

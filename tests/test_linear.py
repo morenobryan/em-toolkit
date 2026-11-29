@@ -441,7 +441,7 @@ def test_stored_open_issues_rechecked_by_id(tmp_path):
     assert "iss-001" in asked and "iss-002" in asked
     assert all(not (got[i].completed_at or got[i].canceled_at) for i in asked)  # only open issues
     # compute keeps a team's issues by team id and drops gone ones (test_compute covers the filter)
-    assert got["iss-001"].team_id != example_team().linear_team_id and got["iss-002"].gone
+    assert got["iss-001"].team_id != example_team().linear_team_id and got["iss-002"].trashed and got["iss-002"].gone_at == NOW
 
 
 def test_issue_queries_include_archived_issues():

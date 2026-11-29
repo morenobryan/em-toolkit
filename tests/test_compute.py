@@ -343,22 +343,56 @@ def test_write_snapshots_rejects_duplicate_keys(tmp_path):
         write_snapshots(JsonlStore(tmp_path), [r, r.model_copy(update={"value": 2.0})])
 
 
-def test_archived_open_and_trashed_issues_leave_the_context(tmp_path):
-    """I3: a trashed issue, or an open one that was archived, is gone; a closed issue Linear
-    archived (auto-archive) is still finished work and stays."""
+def _gone_ctx(tmp_path, issues, events=()):
     from em.compute import build_context
-    from em.model import Issue
     from em.store.jsonl import JsonlStore
-    team = synth_team().config
-    t = NOW - timedelta(days=10)
-    state = next(iter(team.workflow.states))
-    base = dict(team_id=team.linear_team_id, title="x", state_id=state, created_at=t, updated_at=t)
     store = JsonlStore(tmp_path)
-    store.upsert([
-        Issue(id="open", key="EXA-1", **base),
-        Issue(id="open-archived", key="EXA-2", archived_at=t, **base),
-        Issue(id="done-archived", key="EXA-3", archived_at=t, completed_at=t, **base),
-        Issue(id="trashed", key="EXA-4", trashed=True, completed_at=t, **base),
-    ])
-    ctx = build_context(store, team, CATALOGUE, NOW, DATA_AS_OF)
-    assert sorted(i.id for i in ctx.issues) == ["done-archived", "open"]
+    store.upsert([*issues, *events])
+    return build_context(store, synth_team().config, cat(), NOW, AS_OF)
+
+
+def _rows(ctx, metric):
+    from em.metrics.flow import compute_flow
+    return {r.period: r.value for r in compute_flow(ctx) if r.metric_id == metric}
+
+
+def test_issue_gone_while_open_ends_at_gone_at_but_keeps_its_past(tmp_path):
+    """Ruling S5: going (archived or trashed while open, or missing on recheck) ends an issue's
+    life as a cancel at gone_at; its past weeks still count it."""
+    from em.model import Issue, IssueEvent
+    team = synth_team().config
+    # gone on Monday of the current week: the previous week ended with the issue still open
+    created, started, gone = NOW - timedelta(days=30), NOW - timedelta(days=28), NOW - timedelta(days=1)
+    issue = Issue(id="g", key="EXA-1", team_id=team.linear_team_id, title="x", state_id="state-in-progress",
+                  created_at=created, started_at=started, updated_at=gone, archived_at=gone, gone_at=gone)
+    ev = IssueEvent(id="e:state", issue_id="g", at=started, kind="state",
+                    from_value="state-todo", to_value="state-in-progress")
+    # a done issue starts the weekly series (Ruling R7)
+    early = Issue(id="e", key="EXA-9", team_id=team.linear_team_id, title="x", state_id="state-done",
+                  created_at=created - timedelta(days=10), started_at=created - timedelta(days=9),
+                  completed_at=created - timedelta(days=8), updated_at=created)
+    ctx = _gone_ctx(tmp_path, [issue, early], [ev])
+    assert sorted(i.id for i in ctx.issues) == ["e", "g"]  # not erased
+    tl = ctx.timelines["g"]
+    assert tl.category_at(gone - timedelta(days=1)) == "active" and tl.category_at(NOW) == "canceled"
+    wip = _rows(ctx, "flow.wip")
+    weeks = sorted(wip)
+    assert wip[weeks[-2]] == 1.0 and wip[weeks[-1]] == 0.0  # a past week counts it, the current one does not
+
+
+def test_completed_then_trashed_issue_still_counts_in_past_throughput(tmp_path):
+    from em.model import Issue, IssueEvent
+    team = synth_team().config
+    created, started, done = NOW - timedelta(days=30), NOW - timedelta(days=28), NOW - timedelta(days=20)
+    gone = NOW - timedelta(days=2)
+    issue = Issue(id="d", key="EXA-2", team_id=team.linear_team_id, title="x", state_id="state-done",
+                  created_at=created, started_at=started, completed_at=done, updated_at=gone,
+                  trashed=True, archived_at=gone, gone_at=gone)
+    evs = [IssueEvent(id="e1:state", issue_id="d", at=started, kind="state", from_value="state-todo",
+                      to_value="state-in-progress"),
+           IssueEvent(id="e2:state", issue_id="d", at=done, kind="state", from_value="state-in-progress",
+                      to_value="state-done")]
+    ctx = _gone_ctx(tmp_path, [issue], evs)
+    tl = ctx.timelines["d"]
+    assert tl.done_at == done and not tl.canceled and tl.category_at(NOW) == "done"
+    assert sum(_rows(ctx, "flow.throughput").values()) == 1.0
