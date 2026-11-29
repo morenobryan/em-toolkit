@@ -12,7 +12,8 @@ from pathlib import Path
 from em.config import StorageConfig
 
 GIT = ["git"]
-LOCAL_EXCLUDES = ("cache.sqlite", "cache.sqlite.*.tmp")  # the cache, and a rebuild a crash left behind
+# The cache, a cache rebuild a crash left behind, and an interrupted atomic_write's temp file.
+LOCAL_EXCLUDES = ("cache.sqlite", "cache.sqlite.*.tmp", ".*.tmp")
 
 
 class DataRepoError(Exception):

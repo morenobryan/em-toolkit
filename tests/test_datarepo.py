@@ -198,3 +198,16 @@ def test_pull_conflicting_local_changes_fails_loudly_and_loses_nothing(tmp_path)
     assert (path / "README").read_text() == "local edit"
     assert git(path, "show", "HEAD:README") == "local edit"  # the local commit is still there
     assert git(path, "status", "--porcelain").strip() == ""
+
+
+def test_interrupted_temp_files_are_never_committed(tmp_path):
+    """An interrupted atomic_write leaves .<name>.<random>.tmp next to the file; push skips it."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    (a / "state").mkdir()
+    (a / "state" / ".cursors.json.abc123.tmp").write_text("half")
+    (a / ".cache.sqlite.42.tmp").write_text("x")
+    (a / "state" / "cursors.json").write_text("{}\n")
+    assert push(storage_at(a), "m") is True
+    files = remote_files(remote)
+    assert "state/cursors.json" in files and not any(f.endswith(".tmp") for f in files)
