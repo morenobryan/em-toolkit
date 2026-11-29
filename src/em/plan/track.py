@@ -27,6 +27,8 @@ from em.plan.forecasts import ProjectForecast, backtest_rows, forecast_project
 from em.plan.history import ProjectSeries, project_series, update_milestone_seen
 from em.plan.sprint import plan_sprint, sprint_json
 from em.plan.timeoff import TimeOff
+from em.public import PublicModel
+from pydantic import field_serializer, model_serializer
 from em.store.jsonl import JsonlStore
 
 AT_RISK_METRIC = "plan.projects_at_risk"
@@ -266,6 +268,136 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
     return changed + write_snapshots(store, rows)
 
 
+# ------------------------------------------------------------------ report model (shareable)
+
+# A number prints as the source computed it (3, not 3.0): a plain float field would coerce an int.
+Number = float | int
+
+
+class ReportFlag(PublicModel):
+    kind: FlagKind
+    text: str
+
+
+class ReportIssue(PublicModel):
+    key: str
+    title: str
+
+
+class ReportBands(PublicModel):
+    will: int
+    coin: int
+    wont: int
+
+
+class ReportFinish(PublicModel):
+    p50: date | None
+    p85: date | None
+    p95: date | None
+
+
+class ReportMvp(PublicModel):
+    found: bool
+    name: str | None
+    chance: Number | None
+    remaining: Number | None
+    will: list[ReportIssue]
+    at_risk: list[ReportIssue]
+
+
+class ReportChanges(PublicModel):
+    since: date
+    chance_then: Number | None
+    chance_now: Number | None
+    remaining_then: Number
+    remaining_now: Number
+    scope_added: Number
+
+
+class ReportChangesMvp(ReportChanges):
+    """A fixed-date project's changes also carry the MVP's remaining work."""
+    mvp_remaining_then: Number | None
+    mvp_remaining_now: Number | None
+
+
+class ReportProject(PublicModel):
+    project_id: str
+    name: str | None
+    kind: str
+    status: Status
+    snapshot_day: date
+    target: date | None
+    unit: str
+    chance: Number | None
+    tracked_chance: Number | None
+    project_bands: ReportBands
+    finish: ReportFinish
+    remaining: Number
+    mvp: ReportMvp | None
+    changes: ReportChangesMvp | ReportChanges | None
+    changes_note: str | None
+    flags: list[ReportFlag]
+    notes: list[str]
+
+
+class ReportCapacitySources(PublicModel):
+    """People with time off in the sprint, per source: only the sources that have any are present."""
+    calendar: int | None = None
+    hr: int | None = None
+    manual: int | None = None
+
+    @model_serializer
+    def _present_only(self) -> dict[str, int]:
+        return {k: v for k, v in (("calendar", self.calendar), ("hr", self.hr), ("manual", self.manual))
+                if v is not None}
+
+
+class ReportCapacity(PublicModel):
+    person_days: Number
+    people_out: int
+    sources: ReportCapacitySources
+    no_data: bool
+
+
+class ReportCandidate(PublicModel):
+    id: str
+    key: str
+    title: str
+    size: Number
+    mvp: bool
+
+
+class ReportSprint(PublicModel):
+    start: date
+    end: date
+    weeks: int
+    source: Literal["cycle", "weeks"]
+    cycle_number: int | None
+    days_left: int | None
+    unit: str
+    unit_reason: str
+    low: Number
+    high: Number
+    pulled_in: Number
+    status: Literal["comfortable", "stretch", "over", "no_candidates"]
+    capacity: ReportCapacity
+    calendars_not_read: int
+    ratio: Number
+    adjusted_since: date | None
+    candidates: list[ReportCandidate]
+
+
+class PlanReport(PublicModel):
+    today: date
+    data_as_of: datetime | None
+    projects: list[ReportProject]
+    sprint: ReportSprint
+
+    @field_serializer("data_as_of")
+    def _iso_data_as_of(self, value: datetime | None) -> str | None:
+        return value.isoformat() if value is not None else None  # "+00:00", as the report always printed it
+
+
 def _flag_json(flags: list[Flag]) -> list[dict]:
     return [{"kind": f.kind, "text": f.text} for f in flags]
 
@@ -298,20 +430,21 @@ def _scope_added(series: ProjectSeries, since: date, tz: str) -> float:
                      if week_period(w, tz).end.astimezone(ZoneInfo(tz)).date() > since))
 
 
-def _changes(then: PlanSnapshot | None, cur: PlanSnapshot, series: ProjectSeries, tz: str) -> dict | None:
+def _changes(then: PlanSnapshot | None, cur: PlanSnapshot, series: ProjectSeries,
+             tz: str) -> ReportChanges | ReportChangesMvp | None:
     if then is None:
         return None
-    out = {"since": then.day.isoformat(), "chance_then": tracked_chance(then), "chance_now": tracked_chance(cur),
+    out = {"since": then.day, "chance_then": tracked_chance(then), "chance_now": tracked_chance(cur),
            "remaining_then": then.remaining, "remaining_now": cur.remaining,
            "scope_added": _scope_added(series, then.day, tz)}
     if cur.kind == "fixed_date":
-        out |= {"mvp_remaining_then": then.mvp_remaining, "mvp_remaining_now": cur.mvp_remaining}
-    return out
+        return ReportChangesMvp(**out, mvp_remaining_then=then.mvp_remaining, mvp_remaining_now=cur.mvp_remaining)
+    return ReportChanges(**out)
 
 
 def _report_project(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, tp: TrackedProject,
                     today: date, holidays: list[date], time_off: list[TimeOff], projects: dict[str, Project],
-                    stored: list[PlanSnapshot]) -> dict:
+                    stored: list[PlanSnapshot]) -> ReportProject:
     fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
     series = tracked_series(ctx, projects, tp.linear_project_id, fc.unit)
     # The numbers come from the latest stored snapshot (the previous evening's sync), so the
@@ -325,20 +458,19 @@ def _report_project(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
         # The lists come with the chance, from the same snapshot; one stored before they were
         # recorded falls back to today's forecast.
         will, at_risk = (cur.mvp_will, cur.mvp_at_risk) if cur.mvp_will is not None else mvp_lists(fc)
-        mvp = {"found": cur.mvp_remaining is not None, "name": fc.mvp.name if fc.mvp else None,
-               "chance": cur.mvp_chance, "remaining": cur.mvp_remaining,
-               "will": will or [], "at_risk": at_risk or []}
-    return {
-        "project_id": tp.linear_project_id, "name": cur.name, "kind": tp.kind,
-        "status": status(tracked_chance(cur), flags), "snapshot_day": cur.day.isoformat(),
-        "target": _iso(cur.target), "unit": cur.unit, "chance": cur.chance,
-        "tracked_chance": tracked_chance(cur), "project_bands": dict(cur.bands),
-        "finish": {"p50": _iso(cur.p50), "p85": _iso(cur.p85), "p95": _iso(cur.p95)},
-        "remaining": cur.remaining, "mvp": mvp,
-        "changes": _changes(then, cur, series, ctx.team.timezone),
-        "changes_note": None if then is not None else NO_LAST_WEEK,
-        "flags": _flag_json(flags), "notes": list(fc.notes),
-    }
+        mvp = ReportMvp(found=cur.mvp_remaining is not None, name=fc.mvp.name if fc.mvp else None,
+                        chance=cur.mvp_chance, remaining=cur.mvp_remaining,
+                        will=[ReportIssue(**i) for i in will or []], at_risk=[ReportIssue(**i) for i in at_risk or []])
+    return ReportProject(
+        project_id=tp.linear_project_id, name=cur.name, kind=tp.kind,
+        status=status(tracked_chance(cur), flags), snapshot_day=cur.day,
+        target=cur.target, unit=cur.unit, chance=cur.chance,
+        tracked_chance=tracked_chance(cur), project_bands=ReportBands(**cur.bands),
+        finish=ReportFinish(p50=cur.p50, p85=cur.p85, p95=cur.p95),
+        remaining=cur.remaining, mvp=mvp,
+        changes=_changes(then, cur, series, ctx.team.timezone),
+        changes_note=None if then is not None else NO_LAST_WEEK,
+        flags=[ReportFlag(kind=f.kind, text=f.text) for f in flags], notes=list(fc.notes))
 
 
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
@@ -357,17 +489,17 @@ def update_due(today: date, weekday: str, holidays: Iterable[date]) -> dict:
 
 
 def plan_report(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, today: date,
-                holidays: Iterable[date], time_off: Iterable[TimeOff]) -> dict:
+                holidays: Iterable[date], time_off: Iterable[TimeOff]) -> PlanReport:
     """Facts for the weekly stakeholder update (§7.9): per project status, range or MVP contents,
     changes since last week and flags, plus the sprint summary. No person names."""
     holidays, time_off = list(holidays), list(time_off)
     projects = {p.id: p for p in store.load(Project)}
     stored = store.load(PlanSnapshot)
     linear = ctx.data_as_of.get("linear")
-    return {
-        "today": today.isoformat(),
-        "data_as_of": linear.isoformat() if linear is not None else None,
-        "projects": [_report_project(store, ctx, cfg, tp, today, holidays, time_off, projects, stored)
-                     for tp in cfg.projects],
-        "sprint": sprint_json(plan_sprint(ctx, store, holidays, time_off)),
-    }
+    # The sprint block is `sprint_json` (shared with `em plan sprint`), validated into its public model so
+    # a key added there can't reach the report without being modelled here.
+    return PlanReport(
+        today=today, data_as_of=linear,
+        projects=[_report_project(store, ctx, cfg, tp, today, holidays, time_off, projects, stored)
+                  for tp in cfg.projects],
+        sprint=ReportSprint.model_validate(sprint_json(plan_sprint(ctx, store, holidays, time_off))))

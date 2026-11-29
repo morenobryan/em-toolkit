@@ -32,7 +32,7 @@ from em.plan.page import build_planning_model, render_planning_html, render_plan
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
-from em.plan.track import plan_report, project_flags, record_snapshots, update_due
+from em.plan.track import PlanReport, plan_report, project_flags, record_snapshots, update_due
 from em.publish import add_publish_commands
 from em.runlog import last_success
 
@@ -369,16 +369,21 @@ def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), dat
             typer.echo("  no flags")
 
 
+def report_model(config: Path, data: Path, team: str | None, now: str | None) -> PlanReport:
+    """The stakeholder-update facts, as `em plan report` builds them (the shareable `plan_report` output)."""
+    cfg, store, ctx, holidays = _context(config, data, team, now)
+    try:
+        today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
+        return plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        fail(str(exc))
+
+
 @plan_app.command("report")
 def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                     json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint."""
-    cfg, store, ctx, holidays = _context(config, data, team, now)
-    try:
-        today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
-        out = plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        fail(str(exc))
+    out = report_model(config, data, team, now).model_dump(mode="json")
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
         return

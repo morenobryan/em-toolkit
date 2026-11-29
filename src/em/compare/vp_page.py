@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from em.approval import is_approved
@@ -20,6 +21,7 @@ from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION
 from em.compare.report import build_report
 from em.config import TeamConfig, load_catalogue
 from em.health.config import load_health
+from em.public import PublicModel
 from em.render import CSS, STALE_SCRIPT, escape, stamp
 from em.health.stale import stale_after, staleness
 from em.runlog import last_success, read_runs
@@ -46,7 +48,46 @@ VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse
 _ours = ours_value  # Ruling C14: 3 significant figures
 
 
-def _entry(raw: dict, units: dict[str, str]) -> dict:
+Number = float | int  # prints as the report computed it (5, not 5.0)
+
+
+class VpMetric(PublicModel):
+    metric: str
+    label: str
+    unit: str
+    ours: Number | None
+    status: Literal["ok", "not_comparable", "no_data", "not_enough_teams", "ours_only"]
+    range: tuple[Number, Number] | None
+    n_teams: int | None
+    position: str | None
+    text: str
+    trend: str | None
+    company_trend: str | None
+
+
+class VpArea(PublicModel):
+    area: str
+    metrics: list[VpMetric]
+
+
+class VpModel(PublicModel):
+    team: str
+    timezone: str
+    built_at: datetime
+    data_as_of: datetime | None
+    stale: bool
+    stale_reason: str | None
+    stale_after: datetime | None
+    enabled: bool
+    window_weeks: int
+    areas: list[VpArea]
+    focus: list[str]
+    footer_n: int | None
+    company_data_as_of: datetime | None
+    excluded_teams: int
+
+
+def _entry(raw: dict, units: dict[str, str]) -> VpMetric:
     """One metric, copied field by field (never the whole dict) from a report row."""
     mid = raw["metric"]
     status = raw.get("status", "ok")
@@ -56,16 +97,22 @@ def _entry(raw: dict, units: dict[str, str]) -> dict:
         status = "not_enough_teams"
     text = "" if shown else NOT_ENOUGH_TEXT.format(n=raw["min_teams"]) if status == "not_enough_teams" \
         else STATUS_TEXT.get(status, "")
-    return {"metric": mid, "label": LABELS[mid], "unit": units.get(mid, ""), "ours": _ours(raw.get("ours")),
-            "status": status, "range": (raw["p25"], raw["p75"]) if shown else None,
-            "n_teams": raw["n_teams"] if shown else None,
-            "position": POSITION_WORDS[raw["position"]] if shown else None,
-            "text": text, "trend": ARROWS.get(raw.get("our_trend")),
-            "company_trend": ARROWS.get(raw.get("company_trend")) if shown else None}
+    return VpMetric(metric=mid, label=LABELS[mid], unit=units.get(mid, ""), ours=_ours(raw.get("ours")),
+                    status=status, range=(raw["p25"], raw["p75"]) if shown else None,
+                    n_teams=raw["n_teams"] if shown else None,
+                    position=POSITION_WORDS[raw["position"]] if shown else None,
+                    text=text, trend=ARROWS.get(raw.get("our_trend")),
+                    company_trend=ARROWS.get(raw.get("company_trend")) if shown else None)
 
 
 def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
                    holidays: list[date] | None = None) -> dict:
+    """The page model as a plain dict (what `render_html` and `--json` take): `build_vp`, dumped."""
+    return build_vp(store, data_dir, config_dir, team, now, holidays).model_dump()
+
+
+def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
+             holidays: list[date] | None = None) -> VpModel:
     holidays = holidays or []
     config_dir, data_dir = Path(config_dir), Path(data_dir)
     cfg = load_compare(config_dir, data_dir)
@@ -74,11 +121,11 @@ def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
     units = {m.id: m.unit for m in catalogue.metrics}
     report = build_report(store, data_dir, config_dir, team, now, holidays)
     enabled = report["status"] == "ok" and is_approved(cfg)
-    areas: list[dict] = []
+    areas: list[VpArea] = []
     if enabled:
         for a in report["areas"]:
             rows = [{**m, "min_teams": cfg.min_teams} for m in a["metrics"]]
-            areas.append({"area": a["area"], "metrics": [_entry(r, units) for r in rows]})
+            areas.append(VpArea(area=a["area"], metrics=[_entry(r, units) for r in rows]))
     else:  # our values only
         by_area: dict[str, list[dict]] = {}
         for o in report["ours"]:
@@ -86,19 +133,21 @@ def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: Te
                 {"metric": o["metric"], "ours": o["ours"], "status": "ok" if o["ours"] is not None else "no_data",
                  "min_teams": cfg.min_teams})
         for area, rows in by_area.items():
-            areas.append({"area": area, "metrics": [{**_entry(r, units), "status": "ours_only"} for r in rows]})
+            areas.append(VpArea(area=area, metrics=[_entry(r, units).model_copy(update={"status": "ours_only"})
+                                                    for r in rows]))
     succ = last_success(store)
     st = staleness(read_runs(store), now, team.timezone, health, holidays)
     after = stale_after(now, team.timezone, health, holidays)
-    sizes = [m["n_teams"] for a in areas for m in a["metrics"] if m["n_teams"]]
+    sizes = [m.n_teams for a in areas for m in a.metrics if m.n_teams]
     company_as_of = report.get("company_data_as_of") if enabled else None
-    return {"team": team.name, "timezone": team.timezone, "built_at": now,
-            "data_as_of": min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
-            "stale": st.stale, "stale_reason": st.reason, "stale_after": after, "enabled": enabled,
-            "window_weeks": cfg.window_weeks, "areas": areas, "focus": [line.strip() for line in cfg.vp_page.focus if line.strip()],
-            "footer_n": max(sizes) if sizes else None,
-            "company_data_as_of": datetime.fromisoformat(company_as_of) if company_as_of else None,
-            "excluded_teams": int(report.get("excluded_teams") or 0) if enabled else 0}
+    return VpModel(
+        team=team.name, timezone=team.timezone, built_at=now,
+        data_as_of=min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None,
+        stale=st.stale, stale_reason=st.reason, stale_after=after, enabled=enabled,
+        window_weeks=cfg.window_weeks, areas=areas, focus=[line.strip() for line in cfg.vp_page.focus if line.strip()],
+        footer_n=max(sizes) if sizes else None,
+        company_data_as_of=datetime.fromisoformat(company_as_of) if company_as_of else None,
+        excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0)
 
 
 # --------------------------------------------------------------------------- html
