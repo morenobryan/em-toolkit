@@ -12,8 +12,9 @@ import typer
 import yaml
 
 from em.compute import build_context
-from em.config import TeamConfig, load_team
-from em.pipeline import data_as_of, load_config, select_team, teams_dir
+from em.config import TeamConfig
+from em.pipeline import TeamSelectionError, data_as_of, load_config, only_team, select_team
+from em.pipeline import team_files as pipeline_team_files
 from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
@@ -57,12 +58,10 @@ def parse_date(raw: str) -> date:
 def team_files(config: Path, data: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
     """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10),
     else <config>/teams. Commands that change a team write back to the same path."""
-    out = [(p, load_team(p)) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
-    if team is not None:
-        out = [(p, t) for p, t in out if t.key == team]
-        if not out:
-            fail(f"unknown team: {team}")
-    return out
+    try:
+        return pipeline_team_files(config, data, team)
+    except TeamSelectionError as exc:
+        fail(str(exc))
 
 
 def tokens(sources: set[str]):
@@ -74,10 +73,10 @@ def tokens(sources: set[str]):
 
 def one_team(teams: list[tuple[Path, TeamConfig]]) -> None:
     """Dashboard commands work on exactly one team."""
-    if not teams:
-        fail("no team configured: add a team with em-setup first")
-    if len(teams) > 1:
-        fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+    try:
+        only_team([t for _, t in teams])
+    except TeamSelectionError as exc:
+        fail(str(exc))
 
 
 def pick_team(config: Path, data: Path, team: str | None) -> TeamConfig:

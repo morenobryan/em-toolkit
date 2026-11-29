@@ -386,18 +386,13 @@ def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write th
              now: NowOpt = None, json_out: JsonOpt = False) -> None:
     """Build the VP comparison page (with --json: print the model, write no file)."""
     from em.compare.vp_page import render_html, vp_model
-    from em.pipeline import TeamSelectionError, select_team
+    from em.pipeline import TeamSelectionError
 
     if out is None and not json_out:
         fail("pass --out FILE (or --json)")
     _load(config, data, quiet=True)
     try:
-        try:
-            when = now_or(now)
-        except ValueError:
-            select_team(config, data, team)  # a bad team is reported before a bad --now, as it always was
-            raise
-        model = vp_model(config, data, team, when).model_dump()
+        model = vp_model(config, data, team, lambda: now_or(now)).model_dump()
     except TeamSelectionError as exc:
         fail(str(exc))
     except (OSError, ValueError) as exc:

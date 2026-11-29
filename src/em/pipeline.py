@@ -39,18 +39,29 @@ class TeamSelectionError(ValueError):
     """No team, several teams, or an unknown --team: the message is what the CLI prints."""
 
 
-def select_team(config_dir: Path, data_dir: Path, team: str | None) -> TeamConfig:
-    """The one team a command works on: `team` when given, else the only configured team."""
-    teams = [load_team(p) for p in sorted(teams_dir(config_dir, data_dir).glob("*.yaml"))]
+def team_files(config_dir: Path, data_dir: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
+    """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10), else
+    <config>/teams; only `team` when given (`TeamSelectionError` if it is not configured)."""
+    out = [(p, load_team(p)) for p in sorted(teams_dir(config_dir, data_dir).glob("*.yaml"))]
     if team is not None:
-        teams = [t for t in teams if t.key == team]
-        if not teams:
+        out = [(p, t) for p, t in out if t.key == team]
+        if not out:
             raise TeamSelectionError(f"unknown team: {team}")
+    return out
+
+
+def only_team(teams: list[TeamConfig]) -> TeamConfig:
+    """The one team of `teams`; `TeamSelectionError` when there is none or several."""
     if not teams:
         raise TeamSelectionError("no team configured: add a team with em-setup first")
     if len(teams) > 1:
         raise TeamSelectionError("several teams configured; pass --team " + " | ".join(t.key for t in teams))
     return teams[0]
+
+
+def select_team(config_dir: Path, data_dir: Path, team: str | None) -> TeamConfig:
+    """The one team a command works on: `team` when given, else the only configured team."""
+    return only_team([t for _, t in team_files(config_dir, data_dir, team)])
 
 
 def load_config(config_dir: Path, data_dir: Path | None = None) -> tuple[list[TeamConfig], Catalogue, Path]:

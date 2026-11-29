@@ -16,7 +16,7 @@ from em.compare.config import load_compare, save_compare, writable_compare_path
 from em.compare.report import build_report
 from em.compare.sync import DISABLED_REASON
 from em.compare.values import COMPARED
-from em.compare.vp_page import POSITION_WORDS, build_vp_model, render_html
+from em.compare.vp_page import POSITION_WORDS, build_vp, render_html
 from em.compute import write_snapshots
 from em.config import save_team
 from em.metrics.rows import MetricRow
@@ -79,7 +79,7 @@ def model_for(cdata, monkeypatch, report, focus=(), team=None):
     save_compare(cc.model_copy(update={"vp_page": cc.vp_page.model_copy(update={"focus": list(focus)})}),
                  writable_compare_path(cdata))
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: report)
-    return build_vp_model(JsonlStore(cdata), cdata, CONFIG, team or synth_config(), BUILT, [])
+    return build_vp(JsonlStore(cdata), cdata, CONFIG, team or synth_config(), BUILT, []).model_dump()
 
 
 def all_metrics(model):
@@ -211,7 +211,7 @@ def test_vp_disabled_ours_only(cdata, monkeypatch):
                 "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.23456},
                          {"metric": "commitment.say_do", "area": "Planning", "direction": "higher_better", "ours": None}]}
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
-    model = build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, [])
+    model = build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump()
     assert model["enabled"] is False and model["footer_n"] is None
     ms = all_metrics(model)
     assert set(ms) == {"flow.cycle_time", "commitment.say_do"}
@@ -230,7 +230,7 @@ def world(tmp_path_factory):
 
 
 def test_vp_excludes_forbidden(world):
-    model = build_vp_model(world["store"], world["data"], CONFIG, world["cfg"], NOW, [])
+    model = build_vp(world["store"], world["data"], CONFIG, world["cfg"], NOW, []).model_dump()
     html = render_html(model)
     text = html + json.dumps(model, default=str)
     for canary in (*LABELS.values(), OTHER_REPO, REPO, "example-org", "EXA-", "CANARY", "Synth ", "4.4421",
@@ -253,7 +253,7 @@ def test_vp_world_disabled_drops_ranges(world, tmp_path):
     shutil.copytree(world["data"], data)
     cc = load_compare(CONFIG, data)
     save_compare(cc.model_copy(update={"enabled": False}), writable_compare_path(data))
-    model = build_vp_model(JsonlStore(data), data, CONFIG, world["cfg"], NOW, [])
+    model = build_vp(JsonlStore(data), data, CONFIG, world["cfg"], NOW, []).model_dump()
     assert model["enabled"] is False
     assert all(m["range"] is None and m["position"] is None for m in all_metrics(model).values())
     assert "Company comparison not enabled" in render_html(model)
@@ -392,7 +392,7 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
     disabled = {"status": "disabled", "reason": DISABLED_REASON, "team": "EXA",
                 "ours": [{"metric": "flow.cycle_time", "area": "Delivery", "direction": "lower_better", "ours": 4.2}]}
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
-    out = render_html(build_vp_model(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []))
+    out = render_html(build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump())
     assert "colspan" not in out and "Arrows = our" not in out
     assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
 

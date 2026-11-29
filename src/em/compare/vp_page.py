@@ -9,6 +9,7 @@ dropped here even if the report carried it."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -104,12 +105,6 @@ def _entry(raw: dict, units: dict[str, str]) -> VpMetric:
                     company_trend=ARROWS.get(raw.get("company_trend")) if shown else None)
 
 
-def build_vp_model(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
-                   holidays: list[date] | None = None) -> dict:
-    """The page model as a plain dict (what `render_html` and `--json` take): `build_vp`, dumped."""
-    return build_vp(store, data_dir, config_dir, team, now, holidays).model_dump()
-
-
 def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
              holidays: list[date] | None = None) -> VpModel:
     holidays = holidays or []
@@ -149,11 +144,14 @@ def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConf
         excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0)
 
 
-def vp_model(config_dir: Path, data_dir: Path, team: str | None, now: datetime) -> VpModel:
+def vp_model(config_dir: Path, data_dir: Path, team: str | None,
+             now: datetime | Callable[[], datetime]) -> VpModel:
     """The VP page model for the one configured team, as `em compare build-vp` builds it. Raises
-    `TeamSelectionError`, `ValueError` or `OSError`; the CLI turns them into its fixed error text."""
-    return build_vp(JsonlStore(data_dir), data_dir, config_dir, select_team(config_dir, data_dir, team), now,
-                    load_holidays(config_dir, data_dir))
+    `TeamSelectionError`, `ValueError` or `OSError`; the CLI turns them into its fixed error text. `now` may
+    be a callable, called after the team loads, so a bad team is reported before a bad --now."""
+    team_cfg = select_team(config_dir, data_dir, team)
+    when = now() if callable(now) else now
+    return build_vp(JsonlStore(data_dir), data_dir, config_dir, team_cfg, when, load_holidays(config_dir, data_dir))
 
 
 # --------------------------------------------------------------------------- html
