@@ -14,7 +14,6 @@ from datetime import date, datetime
 from typing import Annotated, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict
-from pydantic.functional_serializers import PlainSerializer, WrapSerializer
 
 _PRIMITIVES = (str, int, float, bool, type(None), date, datetime)
 
@@ -23,7 +22,13 @@ Number = float | int
 
 # The only custom serialisers a public model may have, as (class name, function name). Anything else could
 # add or reshape keys the field types do not show.
-ALLOWED_SERIALIZERS = frozenset({("ReportCapacitySources", "_present_only"), ("PlanReport", "_iso_data_as_of")})
+ALLOWED_SERIALIZERS = frozenset({("em.plan.track.ReportCapacitySources", "_present_only"),
+                                 ("em.plan.track.PlanReport", "_iso_data_as_of")})
+
+
+def _is_serializer_metadata(meta: object) -> bool:
+    """Plain/Wrap serializers, SerializeAsAny and the like: pydantic's functional serializer annotations."""
+    return type(meta).__module__ == "pydantic.functional_serializers"
 
 
 class PublicModel(BaseModel):
@@ -35,6 +40,8 @@ class PublicModel(BaseModel):
 def _check(tp: object, path: str, seen: set[type]) -> None:
     origin = get_origin(tp)
     if origin is Annotated:
+        if any(_is_serializer_metadata(m) for m in get_args(tp)[1:]):
+            raise TypeError(f"{path}: a serializer in the annotation is not allowed in a public model")
         return _check(get_args(tp)[0], path, seen)
     if origin is Literal:
         if not all(isinstance(a, (str, int, bool, type(None))) for a in get_args(tp)):
@@ -77,11 +84,11 @@ def assert_public(model_cls: type[BaseModel], *, _path: str = "", _seen: set[typ
     decorators = model_cls.__pydantic_decorators__
     for kind in (decorators.field_serializers, decorators.model_serializers):
         for name, dec in kind.items():
-            owner = dec.cls_ref.split(":")[0].rsplit(".", 1)[-1]
+            owner = dec.cls_ref.split(":")[0]
             if (owner, name) not in ALLOWED_SERIALIZERS:
                 raise TypeError(f"{where}: serializer {owner}.{name} is not allowed in a public model")
     for name, info in model_cls.model_fields.items():
         path = f"{_path}.{name}" if _path else f"{model_cls.__name__}.{name}"
-        if any(isinstance(m, (PlainSerializer, WrapSerializer)) for m in info.metadata):
+        if any(_is_serializer_metadata(m) for m in info.metadata):
             raise TypeError(f"{path}: a serializer in the field metadata is not allowed in a public model")
         _check(info.annotation, path, seen)

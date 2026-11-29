@@ -9,7 +9,7 @@ time off.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -505,7 +505,8 @@ def plan_report(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, tod
         sprint=ReportSprint.model_validate(sprint_json(plan_sprint(ctx, store, holidays, time_off))))
 
 
-def report_model(config: Path, data: Path, team: str | None, now: datetime) -> PlanReport:
+def report_model(config: Path, data: Path, team: str | None,
+                 now: datetime | Callable[[], datetime]) -> PlanReport:
     """The stakeholder-update facts for the one configured team, as `em plan report` builds them. Raises
     `ValueError`, `OSError` or `yaml.YAMLError`; the CLI turns them into its error message."""
     cfg, store, ctx, holidays = plan_context(config, data, team, now)

@@ -216,3 +216,39 @@ def test_the_real_report_models_pass_with_their_allowlisted_serializers():
     from em.plan.track import PlanReport, ReportCapacitySources
     assert_public(PlanReport)
     assert_public(ReportCapacitySources)
+
+
+def test_assert_public_rejects_serializer_annotations_at_any_depth():
+    ser = PlainSerializer(lambda v: v)
+
+    class InList(PublicModel):
+        xs: list[Annotated[int, ser]]
+
+    class InOptional(PublicModel):
+        x: Annotated[int, ser] | None = None
+
+    class InTuple(PublicModel):
+        xs: tuple[Annotated[float, ser], Annotated[float, ser]]
+
+    class Inner(PublicModel):
+        xs: list[Annotated[int, ser]]
+
+    class InNested(PublicModel):
+        inner: list[Inner] | None = None
+
+    for cls in (InList, InOptional, InTuple, InNested):
+        with pytest.raises(TypeError, match="serializer"):
+            assert_public(cls)
+
+
+def test_the_serializer_allowlist_is_module_qualified():
+    # A same-named class elsewhere does not inherit the allowance.
+    class PlanReport(PublicModel):
+        n: int
+
+        @field_serializer("n")
+        def _iso_data_as_of(self, v: int) -> int:
+            return v
+
+    with pytest.raises(TypeError, match="serializer"):
+        assert_public(PlanReport)

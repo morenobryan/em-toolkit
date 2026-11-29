@@ -324,7 +324,7 @@ def plan_by_date_cmd(
 def _context(config: Path, data: Path, team: str | None, now: str | None):
     """(planning config, store, context, holidays), loaded as `em plan sprint` does."""
     try:
-        return plan_context(config, data, team, now_or(now))
+        return plan_context(config, data, team, lambda: now_or(now))
     except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
         fail(str(exc))
 
@@ -368,7 +368,7 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
                     json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint."""
     try:
-        out = report_model(config, data, team, now_or(now)).model_dump(mode="json")
+        out = report_model(config, data, team, lambda: now_or(now)).model_dump(mode="json")
     except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
         fail(str(exc))
     if json_out:
