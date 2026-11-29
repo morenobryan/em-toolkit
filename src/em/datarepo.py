@@ -12,7 +12,7 @@ from pathlib import Path
 from em.config import StorageConfig
 
 GIT = ["git"]
-LOCAL_EXCLUDES = ("cache.sqlite",)
+LOCAL_EXCLUDES = ("cache.sqlite", "cache.sqlite.*.tmp")  # the cache, and a rebuild a crash left behind
 
 
 class DataRepoError(Exception):

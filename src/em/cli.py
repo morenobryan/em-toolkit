@@ -32,7 +32,7 @@ from em.plan.cli import plan_app
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
 from em.store.jsonl import JsonlStore
-from em.store.sqlite import rebuild
+from em.store.sqlite import ensure_cache, rebuild
 from em.workweek import load_after_hours, load_holidays
 
 app = typer.Typer(help="Engineering-manager toolkit: sync GitHub/Linear, compute metrics.",
@@ -159,7 +159,7 @@ def query(
         return
     store = JsonlStore(data)
     db = data / "cache.sqlite"
-    rebuild(store, db)
+    ensure_cache(store, db)  # rebuilt only when the store changed (I4)
     result = rows(db, metric, team, last)
 
     def human(rs):

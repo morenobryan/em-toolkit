@@ -190,3 +190,45 @@ def test_get_reads_one_record_from_its_partition(tmp_path):
     assert store.get(Issue, "2", "2026-10") is None  # it lives in another partition
     assert store.get(Issue, "3", "2026-10") is None
     assert store.get(Issue, "1", "1999-01") is None  # no file
+
+
+def test_concurrent_cache_rebuilds_all_succeed(tmp_path):
+    """I4: `em query` rebuilds the cache on every call; three at once used to crash on a table one
+    of the others had just created."""
+    import subprocess
+    import sys
+    s = JsonlStore(tmp_path)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    s.upsert([Issue(id=f"i{n}", key=f"EXA-{n}", team_id="t", title="x", state_id="s",
+                    created_at=t0 + timedelta(hours=n), updated_at=t0) for n in range(2000)])
+    script = ("import sys; from pathlib import Path; from em.store.jsonl import JsonlStore; "
+              "from em.store.sqlite import rebuild\n"
+              "for _ in range(10): rebuild(JsonlStore(Path(sys.argv[1])), Path(sys.argv[1]) / 'cache.sqlite')")
+    procs = [subprocess.Popen([sys.executable, "-c", script, str(tmp_path)], stderr=subprocess.PIPE, text=True)
+             for _ in range(3)]
+    errors = [p.communicate(timeout=120)[1] for p in procs]
+    assert [p.returncode for p in procs] == [0, 0, 0], errors
+    con = sqlite3.connect(tmp_path / "cache.sqlite")
+    assert con.execute('SELECT count(*) FROM "issues"').fetchone() == (2000,)
+    con.close()
+    assert not list(tmp_path.glob("cache.sqlite.*"))  # no temp file left behind
+
+
+def test_ensure_cache_rebuilds_only_when_the_store_changed(tmp_path):
+    from em.store.sqlite import ensure_cache
+    s = JsonlStore(tmp_path)
+    s.upsert([issue("a")])
+    db = tmp_path / "cache.sqlite"
+    assert ensure_cache(s, db) is True
+    assert ensure_cache(s, db) is False
+    s.upsert([issue("b")])
+    assert ensure_cache(s, db) is True
+    con = sqlite3.connect(db)
+    assert con.execute('SELECT count(*) FROM "issues"').fetchone() == (2,)
+    con.close()
+    snap = tmp_path / "snapshots" / "metrics"
+    snap.mkdir(parents=True)
+    (snap / "2026-W47.jsonl").write_text(json.dumps({"id": "x", "metric_id": "m", "team": "t", "period": "p"}) + "\n")
+    assert ensure_cache(s, db) is True
+    db.unlink()
+    assert ensure_cache(s, db) is True  # a missing cache is always built
