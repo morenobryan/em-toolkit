@@ -174,3 +174,27 @@ def test_pull_keeps_local_uncommitted_changes(tmp_path):
     git(a, "push", "origin", BRANCH)
     pull(storage_at(path), remote_url=str(remote))
     assert (path / "new").exists() and (path / "README").read_text() == "local edit"
+    # pull committed the local data; the next push still publishes it
+    assert push(storage_at(path), "sync") is True
+    assert git(remote, "show", f"{BRANCH}:README") == "local edit"
+
+
+def test_pull_conflicting_local_changes_fails_loudly_and_loses_nothing(tmp_path):
+    """Review fix (M3): --autostash could leave conflict markers that the next push published.
+    pull now commits local changes first and aborts a conflicting rebase."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (a / "README").write_text("remote edit")
+    git(a, "commit", "-am", "remote")
+    git(a, "push", "origin", BRANCH)
+    (path / "README").write_text("local edit")
+    with pytest.raises(DataRepoError, match="conflict with the remote"):
+        pull(storage_at(path), remote_url=str(remote))
+    assert not (path / ".git" / "rebase-merge").exists() and not (path / ".git" / "rebase-apply").exists()
+    for f in path.rglob("*"):
+        if f.is_file() and ".git" not in f.parts:
+            assert "<<<<<<<" not in f.read_text(errors="ignore"), f
+    assert (path / "README").read_text() == "local edit"
+    assert git(path, "show", "HEAD:README") == "local edit"  # the local commit is still there
+    assert git(path, "status", "--porcelain").strip() == ""

@@ -46,8 +46,16 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
         local = _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
         if local.returncode == 0:
             _git(path, "checkout", branch)
-            # a sync may have written data that is not pushed yet: keep it across the rebase (M3)
-            _git(path, "pull", "--rebase", "--autostash", "origin", branch, sign=storage.sign_commits)
+            # A sync may have written data that is not pushed yet (M3): commit it locally, as push
+            # does, then rebase it onto the remote. A conflict aborts the rebase, so nothing is
+            # lost and no conflict marker is left for the next push to publish.
+            _commit_local(path, "Local data before pull", storage.sign_commits)
+            try:
+                _git(path, "pull", "--rebase", "origin", branch, sign=storage.sign_commits)
+            except subprocess.CalledProcessError as e:
+                _git(path, "rebase", "--abort", check=False)
+                raise DataRepoError(f"data repo has local changes that conflict with the remote; "
+                                    f"resolve them in {path} and retry") from e
         else:
             _git(path, "checkout", "-b", branch, "--track", f"origin/{branch}")
     elif _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
@@ -69,6 +77,16 @@ def _exclude_cache(path: Path) -> None:
                            + "\n".join(missing) + "\n", encoding="utf-8")
 
 
+def _commit_local(path: Path, message: str, sign: bool | None) -> bool:
+    """Commit every local change (the cache excluded). True if there was something to commit."""
+    _exclude_cache(path)
+    _git(path, "add", "-A")
+    if not _git(path, "status", "--porcelain").stdout.strip():
+        return False
+    _git(path, "commit", "-m", message, sign=sign)
+    return True
+
+
 def _fail(action: str, e: subprocess.CalledProcessError) -> DataRepoError:
     return DataRepoError(f"{action} failed: {(e.stderr or e.stdout or str(e)).strip()}")
 
@@ -79,14 +97,14 @@ def push(storage: StorageConfig, message: str) -> bool:
     failure raises DataRepoError."""
     path = Path(storage.local_path)
     branch = storage.branch
-    _exclude_cache(path)
     try:
-        _git(path, "add", "-A")
-        dirty = bool(_git(path, "status", "--porcelain").stdout.strip())
-        if dirty:
-            _git(path, "commit", "-m", message, sign=storage.sign_commits)
-        elif _remote_has_branch(path, branch):
-            return False
+        dirty = _commit_local(path, message, storage.sign_commits)
+        if not dirty and _remote_has_branch(path, branch):
+            # a commit `pull` made of local data is still unpublished
+            ahead = _git(path, "rev-list", "--count", f"origin/{branch}..HEAD", check=False)
+            if ahead.returncode != 0 or ahead.stdout.strip() == "0":
+                return False
+            dirty = True
     except subprocess.CalledProcessError as e:
         raise _fail("commit", e) from e
     try:
