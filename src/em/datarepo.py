@@ -46,7 +46,8 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
         local = _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
         if local.returncode == 0:
             _git(path, "checkout", branch)
-            _git(path, "pull", "--rebase", "origin", branch, sign=storage.sign_commits)
+            # a sync may have written data that is not pushed yet: keep it across the rebase (M3)
+            _git(path, "pull", "--rebase", "--autostash", "origin", branch, sign=storage.sign_commits)
         else:
             _git(path, "checkout", "-b", branch, "--track", f"origin/{branch}")
     elif _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:

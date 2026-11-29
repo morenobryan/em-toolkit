@@ -161,3 +161,16 @@ def test_push_raises_after_second_failure(tmp_path):
     (a / "y").write_text("y")
     with pytest.raises(DataRepoError):
         push(storage_at(a), "m")
+
+
+def test_pull_keeps_local_uncommitted_changes(tmp_path):
+    """M3: a sync writes into the checkout before it is pushed; pulling then must not fail on the
+    dirty tree."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (path / "README").write_text("local edit")
+    commit_file(a, "new")
+    git(a, "push", "origin", BRANCH)
+    pull(storage_at(path), remote_url=str(remote))
+    assert (path / "new").exists() and (path / "README").read_text() == "local edit"
