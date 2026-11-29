@@ -217,3 +217,51 @@ def test_levels_remove_and_forget_extra_identities(tmp_path):
     assert r.exit_code == 0, r.output
     assert "1 levels" in r.output
     assert [lv.identity for lv in JsonlStore(data).load(LevelEntry)] == ["github:stay-login"]
+
+
+def test_github_identity_case_is_normalised_everywhere(tmp_path):
+    from em.people.roles import load_levels, normalize_identity
+    assert normalize_identity(" GitHub:Alice ") == "github:alice"
+    assert normalize_identity("LINEAR:U-Bo") == "linear:U-Bo"
+    with pytest.raises(ValueError):
+        normalize_identity("gitlab:x")
+    data = _data(tmp_path)
+    assert _cli(tmp_path, data, "levels", "set", "github:Alice", "L3").exit_code == 0
+    assert [lv.identity for lv in JsonlStore(data).load(LevelEntry)] == ["github:alice"]
+    r = _cli(tmp_path, data, "levels", "remove", "github:alice")
+    assert r.exit_code == 0, r.output
+    f = tmp_path / "lv.yaml"
+    f.write_text("- {identity: 'GITHUB:Bob', level: L4}\n- {identity: 'github:bob', level: L5}\n")
+    assert _cli(tmp_path, data, "levels", "import", "--file", str(f)).exit_code == 0
+    assert [(lv.id, lv.level) for lv in JsonlStore(data).load(LevelEntry)] == [("github:bob", "L5")]
+    # Entries stored by an older version are repaired on load; duplicates keep the latest `since`.
+    store = JsonlStore(data)
+    store.delete(LevelEntry, ["github:bob"])
+    store.upsert([LevelEntry(id="github:Cy", identity="github:Cy", level="L2", since=D(2026, 1, 1)),
+                  LevelEntry(id="github:cy", identity="github:cy", level="L3", since=D(2026, 6, 1))])
+    assert [(lv.id, lv.level) for lv in load_levels(store)] == [("github:cy", "L3")]
+    assert [(lv.id, lv.level) for lv in store.load(LevelEntry)] == [("github:cy", "L3")]
+
+
+def test_forget_matches_github_identities_in_any_case(tmp_path):
+    data = _data(tmp_path)
+    store = JsonlStore(data)
+    store.upsert([LevelEntry(id="github:Alice", identity="github:Alice", level="L3"),
+                  LevelEntry(id="github:bob", identity="github:bob", level="L4")])
+    r = runner.invoke(app, ["person", "forget", "gone", "--yes", "--identity", "GitHub:ALICE",
+                            "--config", str(tmp_path / "config"), "--data", str(data), "--now", NOW.isoformat()])
+    assert r.exit_code == 0 and "1 levels" in r.output
+    assert [lv.identity for lv in store.load(LevelEntry)] == ["github:bob"]
+
+
+def test_forget_lowercases_the_team_config_github_login(tmp_path):
+    data = _data(tmp_path)
+    cfg = synth_config()
+    cfg.people[0].github = "Mixed-Case"
+    save_team(cfg, data / "config" / "teams" / "exa.yaml")
+    store = JsonlStore(data)
+    store.upsert([LevelEntry(id="github:mixed-case", identity="github:mixed-case", level="L3")])
+    r = runner.invoke(app, ["person", "forget", cfg.people[0].id, "--yes", "--config", str(tmp_path / "config"),
+                            "--data", str(data), "--now", NOW.isoformat()])
+    assert r.exit_code == 0 and "1 levels" in r.output, r.output
+    assert store.load(LevelEntry) == []

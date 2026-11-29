@@ -49,7 +49,7 @@ from em.metrics.timeline import points
 from em.model import Issue, PrReview, PullRequest, Record, TeamSettings, TimeOffCoverage
 from em.people.availability import week_availability, week_known
 from em.people.config import PeopleConfig, load_people
-from em.people.roles import LevelEntry, RoleChange, level_on
+from em.people.roles import LevelEntry, RoleChange, identity_key, level_on
 from em.people.stuck import person_status
 from em.periods import Period, weeks_between
 from em.pipeline import sync_explicit
@@ -247,7 +247,7 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
         window = [w for w in window if local_dates(w, team.timezone)[0] >= since]
     today = now.astimezone(ZoneInfo(team.timezone)).date()
     holidays = list(holidays)
-    in_force = {e.identity.lower() if e.identity.startswith("github:") else e.identity: e.level
+    in_force = {identity_key(e.identity): e.level
                 for e in levels if e.since is None or e.since <= today}
     changes = team_store.load(RoleChange)
     time_off, coverage = active_time_off(team_store), team_store.load(TimeOffCoverage)
@@ -361,7 +361,7 @@ def _level_since(person: Person, team_store: JsonlStore, levels: Iterable[LevelE
               f"github:{person.github.lower()}" if person.github else None} - {None}
     days = [c.on for c in team_store.load(RoleChange) if c.person == person.id and c.level is not None and c.on <= today]
     days += [e.since for e in levels if e.since is not None and e.since <= today
-             and (e.identity.lower() if e.identity.startswith("github:") else e.identity) in idents]
+             and identity_key(e.identity) in idents]
     return max(days, default=None)
 
 

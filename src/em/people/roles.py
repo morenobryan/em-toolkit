@@ -32,6 +32,45 @@ class LevelEntry(Record):
     since: date | None = None
 
 
+def normalize_identity(raw: str) -> str:
+    """The one stored form of an identity: `github:<login>` (login lower-cased) or `linear:<id>`.
+
+    The kind prefix is accepted in any case. Raises ValueError for anything else."""
+    kind, _, ref = raw.strip().partition(":")
+    kind, ref = kind.strip().lower(), ref.strip()
+    if kind not in ("github", "linear") or not ref:
+        raise ValueError(f"identity must be github:<login> or linear:<id>: {raw!r}")
+    return f"github:{ref.lower()}" if kind == "github" else f"linear:{ref}"
+
+
+def identity_key(raw: str) -> str:
+    """normalize_identity, or the text unchanged when it is not an identity (nothing to match)."""
+    try:
+        return normalize_identity(raw)
+    except ValueError:
+        return raw
+
+
+def load_levels(store) -> list[LevelEntry]:
+    """Every level entry, with stored identities normalised first (a one-off repair, done lazily).
+
+    Entries whose id or identity is not in normal form are rewritten; entries that collapse onto
+    the same identity keep the one with the latest `since` (an entry with no date counts as oldest)."""
+    stored = store.load(LevelEntry)
+    best: dict[str, LevelEntry] = {}
+    for e in stored:
+        key = identity_key(e.identity)
+        cur = best.get(key)
+        if cur is None or (e.since or date.min) >= (cur.since or date.min):
+            best[key] = e
+    if all(e.id == e.identity == identity_key(e.identity) for e in stored) and len(best) == len(stored):
+        return stored
+    fixed = [LevelEntry(id=k, identity=k, level=e.level, since=e.since) for k, e in best.items()]
+    store.delete(LevelEntry, [e.id for e in stored])
+    store.upsert(fixed)
+    return fixed
+
+
 def _history(person_id: str, day: date, changes: list[RoleChange]) -> list[RoleChange]:
     mine = [c for c in changes if c.person == person_id and c.on <= day]
     return sorted(mine, key=lambda c: (c.on, c.recorded_at))

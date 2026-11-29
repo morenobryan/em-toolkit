@@ -17,7 +17,7 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from em.model import Record, UtcDatetime, TimeOffCoverage
-from em.people.roles import LevelEntry, RoleChange
+from em.people.roles import LevelEntry, RoleChange, identity_key, load_levels
 from em.store.jsonl import JsonlStore
 
 Theme = Literal["delivery", "leadership", "collaboration", "growth"]
@@ -200,12 +200,12 @@ def forget(store: JsonlStore, person: str, identities: Iterable[str] = (), today
     """Remove a person's evidence, role changes, time-off coverage and levels (by their identities,
     github:<login> / linear:<id>) from the current data, and record the forget date so finders never
     bring back anything dated on or before it."""
-    idents = set(identities)
+    idents = {identity_key(i) for i in identities}
     counts = {}
     for key, cls in (("evidence", EvidenceEntry), ("role_changes", RoleChange),
                      ("time_off_coverage", TimeOffCoverage)):
         counts[key] = store.delete(cls, [r.id for r in store.load(cls) if r.person == person])
-    counts["levels"] = store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity in idents])
+    counts["levels"] = store.delete(LevelEntry, [lv.id for lv in load_levels(store) if lv.identity in idents])
     searched = store.read_state(SEARCHED_STATE)
     if person in searched:
         del searched[person]

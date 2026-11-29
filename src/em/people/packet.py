@@ -16,7 +16,7 @@ from em.model import TimeOffCoverage
 from em.people.config import PeopleConfig
 from em.people.evidence import EvidenceEntry
 from em.people.peers import compare
-from em.people.roles import LevelEntry, RoleChange, baseline_start, ramp_end
+from em.people.roles import RoleChange, load_levels, baseline_start, ramp_end
 from em.people.slipping import output_series
 from em.plan.timeoff import TimeOff
 from em.stats.summary import percentile
@@ -98,7 +98,7 @@ def packet(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: st
         "range": {"from": start.isoformat(), "to": end.isoformat()},
         "evidence": _evidence(store, person, start, end),
         "output": _output(ctx, store, cfg, person, start, end, holidays, time_off, coverage, changes),
-        "peers": compare(person, peer_store, store, ctx.team, cfg, store.load(LevelEntry), ctx.now, holidays),
+        "peers": compare(person, peer_store, store, ctx.team, cfg, load_levels(store), ctx.now, holidays),
         "context": {
             "time_off_days": _time_off_days(person, start, end, time_off, set(holidays)),
             "ramp": {"start": who.team_start.isoformat(), "end": ramp.isoformat(),

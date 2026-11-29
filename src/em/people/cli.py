@@ -25,7 +25,7 @@ from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, i
 from em.people.finders import find_evidence
 from em.people.packet import packet
 from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, peers_store
-from em.people.roles import LevelEntry, RoleChange
+from em.people.roles import LevelEntry, RoleChange, load_levels, normalize_identity
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
 from em.pipeline import data_as_of, load_config
@@ -87,19 +87,15 @@ def _get(tree: dict, key: str):
 
 
 def _identity(raw: str) -> str:
-    """github:<login> (lower-cased, as stored) or linear:<id>; fails otherwise."""
-    identity = raw.strip()
-    kind, _, ref = identity.partition(":")
-    if kind.lower() not in ("github", "linear") or not ref:
-        fail(f"identity must be github:<login> or linear:<id>: {raw!r}")
-    return identity.lower() if kind.lower() == "github" else f"linear:{ref}"
+    """The stored form of github:<login> or linear:<id>; fails otherwise."""
+    try:
+        return normalize_identity(raw)
+    except ValueError as exc:
+        fail(str(exc))
 
 
 def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
-    identity = identity.strip()
-    kind, _, ref = identity.partition(":")
-    if kind not in ("github", "linear") or not ref:
-        fail(f"identity must be github:<login> or linear:<id>: {identity!r}")
+    identity = _identity(identity)
     if not level.strip():
         fail("level must not be empty")
     return LevelEntry(id=identity, identity=identity, level=level.strip(), since=since)
@@ -359,8 +355,8 @@ def register(person_app: typer.Typer) -> None:
         today = now_or(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         match = next((p for p in team_cfg.people if p.id == person), None)
         identities = [] if match is None else [
-            *([f"github:{match.github}"] if match.github else []),
-            *([f"linear:{match.linear_id}"] if match.linear_id else [])]
+            *([_identity(f"github:{match.github}")] if match.github else []),
+            *([_identity(f"linear:{match.linear_id}")] if match.linear_id else [])]
         identities += [_identity(i) for i in identity or []]
         out = forget(JsonlStore(data), person, identities, today=today)
         typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
@@ -503,7 +499,9 @@ def register(person_app: typer.Typer) -> None:
                    data: DataOpt = Path("data")) -> None:
         """Record one engineer's level by identity."""
         entry = _entry(identity, level, parse_date(since) if since else None)
-        JsonlStore(data).upsert([entry])
+        store = JsonlStore(data)
+        load_levels(store)  # normalise what an older version stored
+        store.upsert([entry])
         typer.echo(f"{entry.identity}: {entry.level}")
 
     @levels_app.command("remove")
@@ -512,7 +510,7 @@ def register(person_app: typer.Typer) -> None:
         """Remove one engineer's level by identity (also for people no longer in the team config)."""
         ident = _identity(identity)
         store = JsonlStore(data)
-        if not store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity == ident]):
+        if not store.delete(LevelEntry, [lv.id for lv in load_levels(store) if lv.identity == ident]):
             fail(f"no level recorded for {ident}")
         typer.echo(f"{ident}: removed")
 
@@ -535,7 +533,9 @@ def register(person_app: typer.Typer) -> None:
             except ValueError as exc:
                 fail(str(exc))
             entries.append(_entry(str(item["identity"]), str(item["level"]), since))
-        JsonlStore(data).upsert(entries)
+        store = JsonlStore(data)
+        load_levels(store)
+        store.upsert({e.id: e for e in entries}.values())  # the same identity twice: the later row wins
         typer.echo(f"imported {len(entries)} levels")
 
     @peers_app.command("enable")
@@ -586,7 +586,7 @@ def register(person_app: typer.Typer) -> None:
         if person not in {p.id for p in team_cfg.people}:
             fail(f"unknown person: {person!r}")
         store = JsonlStore(data)
-        out = compare(person, peers_store(data), store, team_cfg, cfg, store.load(LevelEntry), now_or(now),
+        out = compare(person, peers_store(data), store, team_cfg, cfg, load_levels(store), now_or(now),
                       load_holidays(config, data))
         if json_out:
             typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
