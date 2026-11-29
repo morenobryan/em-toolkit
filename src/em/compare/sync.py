@@ -92,6 +92,13 @@ def opaque_login(login: str, secret: bytes | None = None) -> str:
     return "gh:" + hmac.new(key, login.casefold().encode(), hashlib.sha256).hexdigest()[:12]
 
 
+def opaque_linear_user(user_id: str, secret: bytes | None = None) -> str:
+    """A Linear user id is stored as "ln:" + HMAC-SHA256(secret, id)[:12] (M4): the raw id could be
+    looked up in Linear. The same id always gives the same value, so distinct people stay distinct."""
+    key = compare_secret() if secret is None else secret
+    return "ln:" + hmac.new(key, user_id.encode(), hashlib.sha256).hexdigest()[:12]
+
+
 # Fixed error categories: sync output never carries raw error text, which can name a repo (I-7).
 ERROR_CATEGORIES = ("auth", "not_found", "rate_limit", "unsupported_attribution", "config", "payload", "other")
 _CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -159,14 +166,20 @@ def compare_keep(team: CompareTeam, hotfix_branch_prefixes: list[str] = (), hotf
     def rekey(key: str) -> str:
         return _rewrite_key(key, team.key)
 
+    def person(user_id):
+        return opaque_linear_user(user_id, secret) if isinstance(user_id, str) and not user_id.startswith("ln:") else user_id
+
     def keep(rec: Record) -> Record | None:
         if isinstance(rec, Issue):
             return rec.model_copy(update={
                 "key": rekey(rec.key), "title": "", "labels": [x for x in rec.labels if x.casefold() in allowed],
-                 "pr_urls": [], "project_id": None, "creator_id": None,
+                "pr_urls": [], "project_id": None, "creator_id": None, "assignee_id": person(rec.assignee_id),
                 "parent_id": None, "priority": None, "sort_order": None, "project_milestone_id": None})
         if isinstance(rec, IssueEvent):
-            return rec.model_copy(update={"actor_id": None})
+            update: dict = {"actor_id": None}
+            if rec.kind == "assignee":
+                update |= {"from_value": person(rec.from_value), "to_value": person(rec.to_value)}
+            return rec.model_copy(update=update)
         if isinstance(rec, PullRequest):
             if rec.repo in shared and not rec.linear_keys:
                 return None  # in a shared repo only Linear-linked PRs are ours
