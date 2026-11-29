@@ -11,7 +11,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from em.ceremonies.capture import CaptureError
-from em.ceremonies.config import ceremonies_path, load_ceremonies
+from em.ceremonies.config import ceremonies_path, load_ceremonies, load_effective
 from em.ceremonies.items import ActionItem
 from em.cliutil import (
     AllTeamsOpt,
@@ -127,7 +127,7 @@ def dashboard_followthrough(
     if not path.exists():
         fail(f"no ceremonies config at {path} (needed for holidays)")
     try:
-        holidays = load_ceremonies(path).holidays
+        holidays = load_effective(config, data).holidays
         day = date.fromisoformat(today)
         action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
         linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())

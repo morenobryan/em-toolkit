@@ -14,6 +14,9 @@ def _setup(tmp_path, holidays="[]"):
         f"team: t\nbryan_email: b@corp.test\ntimezone: Europe/Berlin\nholidays: {holidays}\n")
     data = tmp_path / "data"
     (data / "config" / "teams").mkdir(parents=True)
+    if holidays != "[]":  # holidays count only from the data repo's own file, never from the example
+        (data / "config" / "ceremonies.yaml").write_text(
+            f"team: t\nbryan_email: b@corp.test\ntimezone: Europe/Berlin\nholidays: {holidays}\n")
     # The helpers take the timezone from the team config (never the example file's).
     save_team(synth_config().model_copy(update={"timezone": "Europe/Berlin"}), data / "config" / "teams" / "exa.yaml")
     return ["--config", str(cfgdir), "--data", str(data), "--json"], data

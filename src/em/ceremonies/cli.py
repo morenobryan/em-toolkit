@@ -19,6 +19,7 @@ from em.ceremonies.config import (
     CeremoniesConfig,
     ceremonies_path,
     load_ceremonies,
+    load_effective,
     save_ceremonies,
     writable_ceremonies_path,
 )
@@ -160,7 +161,7 @@ def _load_cer(config: Path, data: Path) -> CeremoniesConfig:
     path = ceremonies_path(config, data)
     if not path.exists():
         fail(f"no ceremonies config at {path}")
-    cfg = load_ceremonies(path)
+    cfg = load_effective(config, data)
     if path != Path(data) / DATA_CEREMONIES:
         try:
             tz = select_team(config, data, None).timezone
@@ -374,7 +375,7 @@ def nudges_due(items: Annotated[Path, typer.Option("--items", help="JSON array o
     path = ceremonies_path(config, data)
     if not path.exists():
         fail(f"no ceremonies config at {path}")
-    cfg = load_ceremonies(path)
+    cfg = load_effective(config, data)
     teams = team_files(config, data, team)
     if not teams:
         fail("no teams configured")

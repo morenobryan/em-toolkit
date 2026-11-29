@@ -123,6 +123,14 @@ def load_ceremonies(path: Path) -> CeremoniesConfig:
     return CeremoniesConfig.model_validate(raw)
 
 
+def load_effective(config_dir: Path, data_dir: Path) -> CeremoniesConfig:
+    """The config a command acts on. Without the data repo's own ceremonies.yaml the synthetic example
+    is read for its shape only: its holidays are not real, so there are none."""
+    path = ceremonies_path(config_dir, data_dir)
+    cfg = load_ceremonies(path)
+    return cfg if path == Path(data_dir) / DATA_CEREMONIES else cfg.model_copy(update={"holidays": []})
+
+
 def save_ceremonies(cfg: CeremoniesConfig, path: Path) -> None:
     text = yaml.safe_dump(cfg.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
     atomic_write(Path(path), text)

@@ -75,3 +75,29 @@ def test_followthrough_agrees_on_a_holidays_only_file(tmp_path):
                                   "--data", str(data)])
     assert ok.exit_code == 0, ok.output
     assert load_holidays(tmp_path / "config", data) == [date(2026, 12, 24), date(2026, 12, 25)]
+
+
+def test_example_files_holidays_are_never_used(tmp_path):
+    """Without the data repo's ceremonies.yaml there are no holidays, whatever the example file lists."""
+    import json
+    from typer.testing import CliRunner
+    from em.cli import app
+    from em.workweek import load_holidays
+    cfg, data = tmp_path / "config", tmp_path / "data"
+    cfg.mkdir()
+    (data / "config" / "teams").mkdir(parents=True)
+    from em.config import save_team
+    from fixtures.synth import synth_config
+    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
+    (cfg / "ceremonies.example.yaml").write_text(
+        "team: t\nbryan_email: b@corp.test\ntimezone: UTC\nholidays: [2026-12-25]\n")
+    assert load_holidays(cfg, data) == []
+    r = CliRunner().invoke(app, ["ceremonies", "next-working-day", "--date", "2026-12-24", "--config", str(cfg),
+                                 "--data", str(data), "--json"])
+    assert json.loads(r.output)["date"] == "2026-12-25"  # not skipped: the example's holiday is not ours
+    (data / "config" / "ceremonies.yaml").write_text(
+        "team: t\nbryan_email: b@corp.test\ntimezone: UTC\nholidays: [2026-12-25]\n")
+    assert [d.isoformat() for d in load_holidays(cfg, data)] == ["2026-12-25"]
+    r = CliRunner().invoke(app, ["ceremonies", "next-working-day", "--date", "2026-12-24", "--config", str(cfg),
+                                 "--data", str(data), "--json"])
+    assert json.loads(r.output)["date"] == "2026-12-28"
