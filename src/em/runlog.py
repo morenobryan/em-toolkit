@@ -72,3 +72,15 @@ def last_success(store: JsonlStore) -> dict[str, datetime]:
             if res.get("ok") and (name not in out or at > out[name]):
                 out[name] = at
     return out
+
+
+def last_failed(store: JsonlStore) -> set[str]:
+    """Sources whose latest sync (the latest run that synced them) failed. `em compute` treats
+    them as failed, as the run that synced them did (M2)."""
+    latest: dict[str, tuple[datetime, bool]] = {}
+    for run in read_runs(store):
+        at = _parse(run["finished_at"])
+        for name, res in run["sources"].items():
+            if name not in latest or at >= latest[name][0]:  # same time: the later line wins
+                latest[name] = (at, bool(res.get("ok")))
+    return {name for name, (_, ok) in latest.items() if not ok}

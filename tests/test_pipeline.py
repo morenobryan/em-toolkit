@@ -112,3 +112,16 @@ def test_last_success_takes_latest_ok_finish_per_source(tmp_path):
     assert (tmp_path / "runs" / "2026-10.jsonl").exists() and (tmp_path / "runs" / "2026-11.jsonl").exists()
     line = (tmp_path / "runs" / "2026-11.jsonl").read_text().strip()
     assert json.loads(line)["sources"]["github"]["error"] == "x"
+
+
+def test_last_failed_reads_each_sources_latest_run(tmp_path):
+    from em.runlog import last_failed
+    store = JsonlStore(tmp_path)
+    assert last_failed(store) == set()
+    t1, t2, t3 = (datetime(2026, 11, d, tzinfo=UTC) for d in (1, 2, 3))
+    append_run(store, RunRecord("a", t1, t1, "failed", {"linear": SyncResult("linear", False),
+                                                       "github": SyncResult("github", False)}))
+    append_run(store, RunRecord("b", t2, t2, "ok", {"linear": SyncResult("linear", True)}))  # sync --source linear
+    assert last_failed(store) == {"github"}
+    append_run(store, RunRecord("c", t3, t3, "ok", {"github": SyncResult("github", True)}))
+    assert last_failed(store) == set()
