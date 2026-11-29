@@ -806,3 +806,25 @@ def test_an_unexpected_error_reading_the_snapshot_is_not_swallowed(reuse_world, 
     monkeypatch.setattr(JsonlStore, "get", broken)
     with pytest.raises(RuntimeError):
         build_report(*_args(w), NOW, [])
+
+
+def test_text_report_shows_excluded_count_and_data_dates(six, tmp_path):
+    import shutil
+    data = tmp_path / "data"
+    shutil.copytree(six["data"], data)
+    from em.compare.config import compare_store
+    from em.compare.sync import LAST_SUCCESS_STATE
+    for n in range(1, 7):
+        at = datetime(2026, 11, 20 + n, 6, tzinfo=UTC)
+        compare_store(data, f"t{n}").write_state(LAST_SUCCESS_STATE, {"linear": at.isoformat(),
+                                                                      "github": at.isoformat()})
+    _poison(data, "corrupt_yaml")
+    rep = json.loads(_run(data, "compare", "report", "--json").output)
+    assert rep["excluded_teams"] == 1
+    text = _run(data, "compare", "report").output
+    assert "1 team excluded (data error)" in text
+    assert rep["company_data_as_of"]
+    assert f"company data as of {rep['company_data_as_of']}" in text
+    assert ("data as of" in text.replace("company data as of", "")) == bool(rep["data_as_of"])
+    if rep["data_as_of"]:
+        assert f"data as of {rep['data_as_of']}" in text
