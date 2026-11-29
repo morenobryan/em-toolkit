@@ -114,7 +114,7 @@ metrics:
     period_kind: week
     min_n: 0
     method_version: 1
-    requires: [workflow, estimates]
+    requires: [workflow]
     cross_team_safe: false
   - id: estimation.points_completed
     area: estimation
@@ -296,7 +296,7 @@ metrics:
     period_kind: cycle
     min_n: 0
     method_version: 1
-    requires: [workflow, estimates, cycles]
+    requires: [workflow, cycles]
     cross_team_safe: false
   - id: pr.time_to_first_review
     area: pr

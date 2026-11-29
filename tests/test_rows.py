@@ -53,3 +53,15 @@ def test_make_row_not_configured_for_an_unestimated_team():
     r = make_row(ctx, "velocity.points", ctx.weeks[-1], 0.0, 20, 1.0)
     assert r.status == "not_configured" and r.value is None
     assert make_row(ctx, "flow.throughput", ctx.weeks[-1], 3.0, 20, 1.0).status == "ok"
+
+
+def test_item_counts_need_no_estimates():
+    """Sweep S12: item-count metrics are ok for a `scale: none` team; points metrics are not configured."""
+    from em.config import Estimates, Review
+    ctx = synth_ctx()
+    ctx.team.estimates = Estimates(scale="none", review=Review(status="detected"))
+    wk = ctx.weeks[-1]
+    assert make_row(ctx, "estimation.items_completed", wk, 3.0, 3, 1.0).status == "ok"
+    assert make_row(ctx, "commitment.carryover_items", ctx.cycle_periods[0], 1.0, 1, 1.0).status == "ok"
+    for mid in ("velocity.points", "commitment.scope_added", "commitment.say_do"):
+        assert make_row(ctx, mid, wk, 1.0, 3, 1.0).status == "not_configured", mid
