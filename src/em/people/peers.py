@@ -43,6 +43,7 @@ from types import SimpleNamespace
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
+from em.compare.sync import error_category
 from em.config import Person, TeamConfig
 from em.metrics.attribution import is_bot, same_login
 from em.metrics.timeline import points
@@ -113,7 +114,10 @@ def peer_sync(config_dir: Path, data_dir: Path, now: datetime, linear, github) -
     months = cfg.peers.window_weeks // 4 + 2  # the window plus a margin
     results = sync_explicit(peers_store(data_dir), cfg.peers.linear_team_ids, cfg.peers.repos, now,
                             linear, github, months, keep=_minimal)
-    sources = {s: {"ok": r.ok, "records": r.records, "error": r.error} for s, r in sorted(results.items())}
+    # `error` is a fixed category; the raw text (it can name another team or repo) is `detail`, which
+    # only `em person peers sync --detail` shows.
+    sources = {s: {"ok": r.ok, "records": r.records, "error": error_category(r.error), "detail": r.error}
+               for s, r in sorted(results.items())}
     failed = [s for s, r in results.items() if not r.ok]
     status = "ok" if not failed else "failed" if len(failed) == len(results) else "partial"
     return {"status": status, "sources": sources}

@@ -808,3 +808,9 @@ def test_compare_docs_state_github_only_teams_are_deferred():
     for rel in ("docs/compare.md", "skills/em-compare-setup/SKILL.md"):
         t = (ROOT / rel).read_text()
         assert "GitHub-only comparison teams are not supported yet" in t, rel
+
+
+def test_schedules_never_use_the_detail_option():
+    """--detail prints raw error text (other teams' ids and repos); unattended schedules must not ask for it."""
+    for path in sorted((ROOT / "schedules").glob("*.md")):
+        assert "--detail" not in path.read_text(), path.name

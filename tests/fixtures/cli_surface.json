@@ -3268,6 +3268,15 @@
      "--json"
     ],
     "req": false
+   },
+   {
+    "default": "False",
+    "help": "Also show the raw error text (it can name other teams and repos; never in an unattended run).",
+    "name": "detail",
+    "opts": [
+     "--detail"
+    ],
+    "req": false
    }
   ]
  },

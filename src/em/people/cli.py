@@ -554,8 +554,12 @@ def register(person_app: typer.Typer) -> None:
 
     @peers_app.command("sync")
     def peers_sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None,
-                   json_out: JsonOpt = False) -> None:
+                   json_out: JsonOpt = False,
+                   detail: Annotated[bool, typer.Option(
+                       "--detail", help="Also show the raw error text (it can name other teams and repos; "
+                                        "never in an unattended run).")] = False) -> None:
         """Sync the approved peer teams and repos (read-only) into the separate peer store."""
+        # Exits 1 when every source failed and 2 when some did; errors are fixed categories unless --detail.
         if not _load(config, data).peers.enabled:  # nothing is read or built while off
             _disabled(None, json_out)
             return
@@ -566,13 +570,19 @@ def register(person_app: typer.Typer) -> None:
         except PeersDisabled:
             _disabled(None, json_out)
             return
+        keep = ("ok", "records", "error", "detail") if detail else ("ok", "records", "error")
+        shown = {**out, "sources": {src: {k: r.get(k) for k in keep} for src, r in out["sources"].items()}}
         if json_out:
-            typer.echo(json.dumps(out, sort_keys=True))
-            return
-        typer.echo(f"peers sync: {out['status']}")
-        for source, r in out["sources"].items():
-            detail = ", ".join(f"{n} {k}" for k, n in sorted(r["records"].items())) if r["ok"] else r["error"]
-            typer.echo(f"  {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
+            typer.echo(json.dumps(shown, sort_keys=True))
+        else:
+            typer.echo(f"peers sync: {out['status']}")
+            for source, r in shown["sources"].items():
+                text = ", ".join(f"{n} {k}" for k, n in sorted(r["records"].items())) if r["ok"] else r["error"]
+                if detail and not r["ok"] and r.get("detail"):
+                    text += f": {r['detail']}"
+                typer.echo(f"  {source}: {'ok' if r['ok'] else 'failed'} ({text})")
+        if out["status"] != "ok":
+            raise typer.Exit(1 if out["status"] == "failed" else 2)
 
     @peers_app.command("compare")
     def peers_compare(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
