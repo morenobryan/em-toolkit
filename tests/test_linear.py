@@ -461,3 +461,14 @@ def test_archived_and_trashed_fields_parsed(tmp_path):
     got = {i.id: i for i in JsonlStore(tmp_path).load(Issue)}
     assert got[first].trashed and got[first].archived_at is not None
     assert not any(i.trashed or i.archived_at for k, i in got.items() if k != first)
+
+
+@respx.mock
+def test_transient_errors_retried_with_backoff():
+    """M6: a 5xx or a dropped connection is retried with the same backoff as a rate limit."""
+    ok = httpx.Response(200, json={"data": {"ok": 1}})
+    respx.post(URL).mock(side_effect=[httpx.Response(502), httpx.ConnectError("reset"),
+                                      httpx.Response(503, json={"errors": [{"message": "unavailable"}]}), ok])
+    sleeps = []
+    assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
+    assert sleeps == [1, 2, 4]

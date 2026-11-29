@@ -113,6 +113,8 @@ class LinearClient:
         self.sleep = sleep
 
     def query(self, q: str, variables: dict) -> dict:
+        """POST one query. A rate limit, a 5xx or a dropped connection is retried with BACKOFF (M6);
+        anything else raises at once."""
         for attempt in range(len(BACKOFF) + 1):
             try:
                 resp = self.http.post(
@@ -120,31 +122,46 @@ class LinearClient:
                     json={"query": q, "variables": variables},
                     headers={"Authorization": self.api_key},
                 )
+            except httpx.TransportError as e:
+                err = SourceError(f"Linear request failed: {e}")
             except httpx.HTTPError as e:
                 raise SourceError(f"Linear request failed: {e}") from e
-            limited = resp.status_code == 429
-            if not limited:
-                try:
-                    body = resp.json()
-                except ValueError:
-                    body = None
-                if not isinstance(body, dict):
-                    if resp.status_code >= 400:
-                        raise SourceError(f"Linear HTTP {resp.status_code}")
-                    raise SourceError("Linear returned invalid JSON")
-                errors = body.get("errors") or []
-                # Linear may report throttling as HTTP 400 with a RATELIMITED code.
-                limited = any((e.get("extensions") or {}).get("code") == "RATELIMITED" for e in errors)
-                if not limited:
-                    if resp.status_code >= 400:
-                        raise SourceError(f"Linear HTTP {resp.status_code}")
-                    if errors:
-                        raise SourceError(f"Linear GraphQL error: {errors[0].get('message', errors[0])}")
-                    return body.get("data") or {}
+            else:
+                err = self._error(resp)
+                if err is None:
+                    return resp.json().get("data") or {}
             if attempt == len(BACKOFF):
-                break
+                raise err
             self.sleep(BACKOFF[attempt])
-        raise SourceError("Linear rate limit: retries exhausted")
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def _error(resp: httpx.Response) -> SourceError | None:
+        """None for a usable response; the retryable error for a rate limit or a 5xx; otherwise
+        raises the final error."""
+        if resp.status_code == 429:
+            return SourceError("Linear rate limit: retries exhausted")
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            if resp.status_code >= 500:
+                return SourceError(f"Linear HTTP {resp.status_code}")
+            if resp.status_code >= 400:
+                raise SourceError(f"Linear HTTP {resp.status_code}")
+            raise SourceError("Linear returned invalid JSON")
+        errors = body.get("errors") or []
+        # Linear may report throttling as HTTP 400 with a RATELIMITED code.
+        if any((e.get("extensions") or {}).get("code") == "RATELIMITED" for e in errors):
+            return SourceError("Linear rate limit: retries exhausted")
+        if resp.status_code >= 500:
+            return SourceError(f"Linear HTTP {resp.status_code}")
+        if resp.status_code >= 400:
+            raise SourceError(f"Linear HTTP {resp.status_code}")
+        if errors:
+            raise SourceError(f"Linear GraphQL error: {errors[0].get('message', errors[0])}")
+        return None
 
 
 def _ts(s: str | None) -> datetime | None:

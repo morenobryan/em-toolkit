@@ -437,3 +437,26 @@ def test_deployments_without_an_environment_ask_for_production(tmp_path):
     assert sync_github(gh(), JsonlStore(tmp_path), team, {}, NOW).ok
     asked = [u for u in seen if "/deployments?" in u]
     assert asked and all("environment=production" in u for u in asked)
+
+
+@respx.mock
+def test_transport_errors_retried_with_backoff():
+    """M6: a dropped connection or timeout is retried like a 5xx."""
+    respx.get(API + "/x").mock(side_effect=[httpx.ConnectError("reset"), httpx.ReadTimeout("slow"),
+                                            httpx.Response(200, json={"ok": 1})])
+    slept = []
+    assert gh(sleep=slept.append).get("/x") == {"ok": 1}
+    assert slept == [1, 2]
+    respx.get(API + "/y").mock(side_effect=httpx.ConnectError("down"))
+    with pytest.raises(SourceError, match="request failed"):
+        gh().get("/y")
+
+
+@respx.mock
+def test_secondary_rate_limit_403_waits_and_retries():
+    """M6: GitHub's secondary rate limit is a 403 that says so, often without rate-limit headers."""
+    limited = httpx.Response(403, json={"message": "You have exceeded a secondary rate limit. Please wait."})
+    respx.get(API + "/x").mock(side_effect=[limited, httpx.Response(200, json={"ok": 1})])
+    slept = []
+    assert gh(sleep=slept.append).get("/x") == {"ok": 1}
+    assert slept == [60.0]

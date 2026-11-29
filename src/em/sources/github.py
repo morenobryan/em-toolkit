@@ -24,6 +24,12 @@ from em.store.jsonl import JsonlStore
 SERVER_BACKOFF = (1, 2, 4)
 MAX_RATE_WAITS = 3
 MAX_RATE_WAIT = 300  # seconds; a later reset fails the sync at once, keeping what is stored
+SECONDARY_WAIT = 60.0  # GitHub asks for at least a minute after a secondary rate limit without Retry-After
+
+
+def _secondary_limit(resp: httpx.Response) -> bool:
+    """A 403 that says it is GitHub's secondary rate limit (M6), which often has no rate headers."""
+    return resp.status_code == 403 and "secondary rate limit" in resp.text.casefold()
 
 
 class GitHubHTTPError(SourceError):
@@ -60,6 +66,12 @@ class GitHubClient:
         while True:
             try:
                 resp = self.http.get(url, params=params, headers=headers)
+            except httpx.TransportError as e:  # dropped connection, timeout: retried like a 5xx (M6)
+                if server_tries >= len(SERVER_BACKOFF):
+                    raise SourceError(f"GitHub request failed: {e}") from e
+                self.sleep(SERVER_BACKOFF[server_tries])
+                server_tries += 1
+                continue
             except httpx.HTTPError as e:
                 raise SourceError(f"GitHub request failed: {e}") from e
             code = resp.status_code
@@ -67,12 +79,15 @@ class GitHubClient:
                 return resp
             if code in (403, 429) and (
                 resp.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in resp.headers
+                or _secondary_limit(resp)
             ):
                 if rate_waits >= MAX_RATE_WAITS:
                     raise SourceError("GitHub rate limit: retries exhausted")
                 rate_waits += 1
                 if "Retry-After" in resp.headers:
                     wait = float(resp.headers["Retry-After"])
+                elif resp.headers.get("X-RateLimit-Remaining") != "0":  # a secondary limit
+                    wait = SECONDARY_WAIT
                 else:
                     wait = float(resp.headers.get("X-RateLimit-Reset", 0)) - self.now() + 1
                 if wait > MAX_RATE_WAIT:
