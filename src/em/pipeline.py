@@ -94,17 +94,22 @@ def _sync_source(source: str, client, store: JsonlStore, teams: list[TeamConfig]
     results: list[SyncResult] = []
     # A repo shared by several teams has one PR cursor, so every PR stores every team's keys.
     all_keys = sorted({t.linear_team_key for t in teams})
+
+    def save(fresh: dict[str, str]) -> None:
+        if fresh:
+            cursors.update(fresh)
+            store.write_state(CURSORS_STATE, cursors)
+
     for team in teams:
         if source == "linear":
             res = sync_linear(client, store, team, cursors, now, full_history=full_history)
             # Ruling R3: cursors persist only for successful results (key as read by sync_linear).
-            fresh = {f"linear:{team.linear_team_key}": res.cursor} if res.ok and res.cursor else {}
+            save({f"linear:{team.linear_team_key}": res.cursor} if res.ok and res.cursor else {})
         else:
-            res = sync_github(client, store, team, cursors, now, linear_keys=all_keys)
-            fresh = dict(res.cursors) if res.ok else {}
-        if fresh:
-            cursors.update(fresh)
-            store.write_state(CURSORS_STATE, cursors)
+            # Each repo's cursor is saved as soon as its PRs are fully stored, even if a later repo
+            # fails (I2); a failed result's cursors hold only those.
+            res = sync_github(client, store, team, cursors, now, linear_keys=all_keys, save=save)
+            save(dict(res.cursors))
         results.append(res)
     return _merge(source, results)
 

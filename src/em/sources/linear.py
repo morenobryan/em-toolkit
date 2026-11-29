@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
@@ -262,49 +262,72 @@ def _history(client: LinearClient, issue_id: str, conn: dict) -> list[dict]:
     return nodes
 
 
+def issue_pages(client: LinearClient, team_id: str, since: str
+                ) -> Iterator[tuple[list[Issue], list[IssueEvent], list[IssueComment]]]:
+    """Each page of issues updated after `since`, every issue with its full history; errors propagate."""
+    after = None
+    while True:
+        data = client.query(ISSUES_QUERY, {"teamId": team_id, "since": since, "cursor": after})
+        conn = data["issues"]
+        issues: list[Issue] = []
+        events: list[IssueEvent] = []
+        comments: list[IssueComment] = []
+        for n in conn["nodes"]:
+            issues.append(_issue(n))
+            events.extend(_events(n["id"], _history(client, n["id"], n["history"])))
+            comments.extend(_comments(n["id"], n.get("comments")))
+        yield issues, events, comments
+        if not conn["pageInfo"]["hasNextPage"]:
+            break
+        after = conn["pageInfo"]["endCursor"]
+
+
 def fetch_issues(client: LinearClient, team_id: str, since: str
                  ) -> tuple[list[Issue], list[IssueEvent], list[IssueComment]]:
     """All issues updated after `since` (with their history events); errors propagate."""
     issues: list[Issue] = []
     events: list[IssueEvent] = []
     comments: list[IssueComment] = []
-    after = None
-    while True:
-        data = client.query(ISSUES_QUERY, {"teamId": team_id, "since": since, "cursor": after})
-        conn = data["issues"]
-        for n in conn["nodes"]:
-            issues.append(_issue(n))
-            events.extend(_events(n["id"], _history(client, n["id"], n["history"])))
-            comments.extend(_comments(n["id"], n.get("comments")))
-        if not conn["pageInfo"]["hasNextPage"]:
-            break
-        after = conn["pageInfo"]["endCursor"]
+    for i, e, c in issue_pages(client, team_id, since):
+        issues += i
+        events += e
+        comments += c
     return issues, events, comments
 
 
 def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
                 full_history: bool = False) -> SyncResult:
+    """Sync one Linear team. The team settings are read and stored first, then each page of issues
+    as it is read (I2), so a failure keeps every fully read page. The cursor moves only once every
+    page is stored: the issue order is not known to be oldest first, so a later page may hold
+    older updates."""
     cursor_key = f"linear:{team.linear_team_key}"
     old = cursors.get(cursor_key)
     if old and not full_history:
         since = old
     else:
         since = backfill_since(now, team.backfill_months)
+    n_issues = n_events = n_comments = 0
+    newest: datetime | None = None
     try:
-        issues, events, comments = fetch_issues(client, team.linear_team_id, since)
         team_node = fetch_team(client, team.linear_team_id)
         settings, states, labels, users = parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
+        store.upsert([*cycles, *projects, *milestones, settings, *states, *labels, *users])
+        for issues, events, comments in issue_pages(client, team.linear_team_id, since):
+            store.upsert([*issues, *events, *comments])
+            n_issues, n_events, n_comments = n_issues + len(issues), n_events + len(events), n_comments + len(comments)
+            newest = max([i.updated_at for i in issues] + ([newest] if newest else []), default=None)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
 
-    store.upsert([*issues, *events, *comments, *cycles, *projects, *milestones, settings, *states, *labels, *users])
-    new_cursor = _iso(max((i.updated_at for i in issues), default=None)) if issues else old
+    new_cursor = _iso(newest) if newest is not None else old
     if new_cursor is None:
         new_cursor = since if old else None
     return SyncResult(
         "linear", True,
-        {"issues": len(issues), "issue_events": len(events), "issue_comments": len(comments), "cycles": len(cycles), "projects": len(projects), "project_milestones": len(milestones),
+        {"issues": n_issues, "issue_events": n_events, "issue_comments": n_comments, "cycles": len(cycles),
+         "projects": len(projects), "project_milestones": len(milestones),
          "states": len(states), "labels": len(labels), "users": len(users)},
         new_cursor, None,
     )

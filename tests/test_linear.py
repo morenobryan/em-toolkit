@@ -92,13 +92,18 @@ def test_uses_backfill_then_cursor_and_auth_header(tmp_path):
 
 
 @respx.mock
-def test_rate_limit_mid_pagination_stores_nothing(tmp_path):
+def test_rate_limit_mid_pagination_keeps_stored_pages_but_not_the_cursor(tmp_path):
+    """I2: each fully read page is stored, but the cursor stays: the issue order is not known to
+    be oldest first, so a later page may hold older updates."""
     mock_linear_page_then_429(respx)
     sleeps = []
-    r = sync_linear(client(sleep=sleeps.append), JsonlStore(tmp_path), example_team(),
+    store = JsonlStore(tmp_path)
+    r = sync_linear(client(sleep=sleeps.append), store, example_team(),
                     {"linear:EXA": "2026-11-01T00:00:00Z"}, NOW)
     assert not r.ok and r.cursor == "2026-11-01T00:00:00Z" and r.error
-    assert not (tmp_path / "raw").exists()
+    page1 = {n["id"] for n in load("issues_page1.json")["data"]["issues"]["nodes"]}
+    assert {i.id for i in store.load(Issue)} == page1
+    assert len(store.load(State)) == 3  # the team settings are read first
     assert sleeps == [1, 2, 4, 8, 16]
 
 

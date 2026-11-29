@@ -241,9 +241,13 @@ def _sync_team(entry: CompareTeam, cfg: CompareConfig, data_dir: Path, now: date
     else:
         # Only this team's real key: the store and cursors are its own, and any other key would be
         # rewritten to the neutral prefix by compare_keep and read as a link to this team.
-        gres = sync_github(github, target, runtime, cursors, now, linear_keys=[real])  # type: ignore[arg-type]
-        if gres.ok:
-            cursors.update(gres.cursors)
+        def save(fresh: dict[str, str]) -> None:  # a repo's cursor, once its PRs are fully stored
+            cursors.update(fresh)
+            persist()
+
+        gres = sync_github(github, target, runtime, cursors, now, linear_keys=[real], save=save,  # type: ignore[arg-type]
+                           full_history=full_history)
+        cursors.update(gres.cursors)  # only cursors of fully stored data, even when it failed
     persist()
     last = dict(store.read_state(LAST_SUCCESS_STATE))
     last.update({r.source: now.isoformat() for r in (lres, gres) if r.ok})

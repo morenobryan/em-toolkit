@@ -147,11 +147,17 @@ def test_server_error_stores_nothing(tmp_path):
 
 
 @respx.mock
-def test_failure_after_prs_fetched_stores_nothing(tmp_path):
+def test_deploy_failure_keeps_the_fully_stored_prs_and_their_cursor(tmp_path):
+    """I2: the PR listing finished, so its PRs and cursor are kept; no deploy is stored, so the
+    deploy chain starts from the same place next time."""
     mock_github(respx)
     respx.get(API + R + "/deployments").mock(return_value=httpx.Response(500))
-    r = sync_github(gh(), JsonlStore(tmp_path), example_team(), {}, NOW)
-    assert not r.ok and not (tmp_path / "raw").exists()
+    store = JsonlStore(tmp_path)
+    r = sync_github(gh(), store, example_team(), {}, NOW)
+    assert not r.ok
+    assert sorted(p.number for p in store.load(PullRequest)) == [30, 42, 43]
+    assert r.cursors == {"github:example-org/app": "2026-11-12T10:00:00Z"}
+    assert store.load(Deploy) == []
 
 
 @respx.mock
@@ -300,3 +306,88 @@ def test_workflow_file_given_as_a_path_uses_its_file_name(tmp_path):
     r = sync_github(gh(), JsonlStore(tmp_path), team, {}, NOW)
     assert r.ok, r.error
     assert {d.source for d in JsonlStore(tmp_path).load(Deploy)} == {"workflow"}
+
+
+LIB = "/repos/example-org/lib"
+
+
+def _two_repo_team():
+    from em.config import RepoConfig
+    team = example_team()
+    team.repos = [team.repos[0], RepoConfig(name="example-org/lib", deploy_source="releases")]
+    return team
+
+
+def test_rate_limit_reset_far_away_fails_fast():
+    """I2: a reset more than 5 minutes away fails at once instead of sleeping for up to an hour."""
+    slept = []
+    with respx.mock:
+        respx.get(API + "/x").mock(return_value=httpx.Response(
+            403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(1_000_000 + 3600)}))
+        with pytest.raises(SourceError, match="rate limit"):
+            GitHubClient("tok", sleep=slept.append, now=lambda: 1_000_000.0).get("/x")
+    with respx.mock:
+        respx.get(API + "/x").mock(return_value=httpx.Response(429, headers={"Retry-After": "900"}))
+        with pytest.raises(SourceError, match="rate limit"):
+            GitHubClient("tok", sleep=slept.append, now=lambda: 1_000_000.0).get("/x")
+    assert slept == []
+
+
+@respx.mock
+def test_rate_limited_second_repo_keeps_the_first_repos_data_and_cursor(tmp_path):
+    """I2: repo 2 hits the rate limit; repo 1's PRs, deploys and cursor persist."""
+    from em.pipeline import CURSORS_STATE, _sync_source
+    mock_github(respx)
+    respx.get(API + LIB + "/pulls").mock(return_value=httpx.Response(
+        403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "3600"}))
+    store = JsonlStore(tmp_path)
+    slept = []
+    res = _sync_source("github", gh(sleep=slept.append, now=lambda: 0.0), store, [_two_repo_team()], {}, NOW)
+    assert not res.ok and "rate limit" in res.error and slept == []
+    assert sorted(p.number for p in store.load(PullRequest)) == [30, 42, 43]
+    assert len(store.load(Deploy)) == 2
+    assert store.read_state(CURSORS_STATE) == {"github:example-org/app": "2026-11-12T10:00:00Z"}
+
+
+@respx.mock
+def test_prs_stored_page_by_page_and_not_refetched_after_a_failure(tmp_path):
+    """I2: page 1 is stored when page 2 fails; the cursor stays, and the next run does not fetch
+    the files, commits or reviews of a PR already stored with the same updated_at."""
+    pulls = fx("pulls.json")
+    page2 = API + R + "/pulls?page=2"
+
+    def pages(request):
+        if request.url.params.get("page") == "2":
+            return httpx.Response(500)
+        return httpx.Response(200, json=pulls[:2], headers={"Link": f'<{page2}>; rel="next"'})
+
+    mock_github(respx)
+    respx.get(API + R + "/pulls").mock(side_effect=pages)
+    store = JsonlStore(tmp_path)
+    r = sync_github(gh(), store, example_team(), {}, NOW)
+    assert not r.ok and r.cursors == {}
+    assert sorted(p.number for p in store.load(PullRequest)) == [42, 43]
+
+    respx.clear()
+    seen = []
+    mock_github(respx, seen=seen)
+    r = sync_github(gh(), store, example_team(), {}, NOW)
+    assert r.ok and r.records["pull_requests"] == 1  # only PR 30 is new
+    assert not any(f"/pulls/{n}/" in u for u in seen for n in (42, 43))
+    assert any("/pulls/30/files" in u for u in seen)
+    assert r.cursors == {"github:example-org/app": "2026-11-12T10:00:00Z"}
+
+
+@respx.mock
+def test_full_history_refetches_prs_already_stored(tmp_path):
+    """The compare sync's full history rewrites every record (after a lost secret), so the
+    already-stored skip must not apply to it."""
+    store = JsonlStore(tmp_path)
+    mock_github(respx)
+    sync_github(gh(), store, example_team(), {}, NOW)
+    respx.clear()
+    seen = []
+    mock_github(respx, seen=seen)
+    r = sync_github(gh(), store, example_team(), {}, NOW, full_history=True)
+    assert r.ok and r.records["pull_requests"] == 3
+    assert any("/pulls/42/files" in u for u in seen)
