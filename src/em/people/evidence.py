@@ -173,6 +173,11 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     forgotten = forgotten_on(store)
     entries = []
     seen_rows: set[tuple[str, str, str]] = set()
+    stored = store.load(EvidenceEntry) if source == "manual" else []
+    # Items an older version stored: id from source and source_ref only, or the same person, source_ref
+    # and title under any id. They are the same item, so a re-import never adds them again.
+    legacy_ids = {e.id for e in stored}
+    stored_rows = {(e.person, e.source_ref, e.title) for e in stored if e.source == "manual"}
     skipped = {"skipped_forgotten": 0, "skipped_not_member": 0}
     for n, obj in enumerate(raw):
         try:
@@ -187,6 +192,9 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
                 raise ValueError(f"entry {n}: duplicate row for {item.person!r}, source_ref {item.source_ref!r} "
                                  f"and title {item.title!r}; give each impact item its own title or source_ref")
             seen_rows.add(row)
+        if source == "manual" and (entry_id("manual", item.source_ref, item.person) in legacy_ids
+                                   or (item.person, item.source_ref, item.title) in stored_rows):
+            continue
         if item.person in forgotten and item.date <= forgotten[item.person]:
             skipped["skipped_forgotten"] += 1
             continue

@@ -18,6 +18,7 @@ from em.people.evidence import (
     SEARCHED_STATE,
     EvidenceEntry,
     add_manual,
+    entry_id,
     forget,
     import_entries,
     set_status,
@@ -477,3 +478,21 @@ def test_finders_link_to_linear_urls_and_relink_stored_references():
     assert new[manual.id].link == "linear:issue/EXA-1"  # not a found entry: untouched
     ms = next(e for e in new.values() if e.source_ref == "milestone:ms-1")
     assert ms.link == "https://linear.app/o/project/search-revamp-abc"  # the project's url
+
+
+def test_manual_reimport_skips_items_stored_under_the_legacy_id(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 1
+    [new] = store.load(EvidenceEntry)
+    # An entry an older version stored: id from source and source_ref only, and already accepted.
+    store.delete(EvidenceEntry, [new.id])
+    legacy = new.model_copy(update={"id": entry_id("manual", ITEM["source_ref"], "ada"), "status": "accepted"})
+    store.upsert([legacy])
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0
+    assert [(e.id, e.status) for e in store.load(EvidenceEntry)] == [(legacy.id, "accepted")]
+    # The same person, source_ref and title under any other id (a changed theme) is the same item.
+    store.delete(EvidenceEntry, [legacy.id])
+    store.upsert([legacy.model_copy(update={"id": "other", "theme": "leadership"})])
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0
+    # A different title from the same meeting is new.
+    assert import_entries(store, _write(tmp_path, [{**ITEM, "title": "Another thing"}]), "manual", NOW)["imported"] == 1
