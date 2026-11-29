@@ -8,7 +8,7 @@ from em.compare.ranges import (
 )
 from em.compare.values import COMPARED, TeamValue
 from em.config import load_catalogue
-from em.health.config import load_health
+from em.dashboard_config import load_health
 
 ROOT = Path(__file__).resolve().parent.parent
 

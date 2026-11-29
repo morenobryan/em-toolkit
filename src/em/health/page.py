@@ -20,9 +20,9 @@ from em.health.colour import (
     metric_colour,
     overall,
 )
-from em.health.config import HealthConfig
+from em.dashboard_config import HealthConfig
 from em.health.rows import latest_rows
-from em.health.stale import Staleness, stale_after, staleness
+from em.staleness import Staleness, stale_after, staleness
 from em.render import CSS, STALE_SCRIPT, escape, format_value, sparkline, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore

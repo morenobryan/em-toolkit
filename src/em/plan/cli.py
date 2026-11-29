@@ -25,8 +25,7 @@ from em.plan.config import (
 from em.store.jsonl import JsonlStore
 from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, TeamOpt, fail, now_or, pick_team
 from em.compute import build_context
-from em.health.config import load_after_hours
-from em.pipeline import data_as_of, load_config, load_holidays
+from em.pipeline import data_as_of, load_config
 from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forecast_project
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
@@ -36,6 +35,7 @@ from em.plan.context import plan_context
 from em.plan.track import report_model, project_flags, record_snapshots, update_due
 from em.publish import add_publish_commands
 from em.runlog import last_success
+from em.workweek import load_after_hours, load_holidays
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
 

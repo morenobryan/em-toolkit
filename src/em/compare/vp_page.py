@@ -20,13 +20,14 @@ from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION
                                 fmt_value, ours_value)
 from em.compare.report import build_report
 from em.config import TeamConfig, load_catalogue
-from em.health.config import load_health
-from em.pipeline import load_holidays, select_team
+from em.dashboard_config import load_health
+from em.pipeline import select_team
 from em.public import Number, PublicModel
 from em.render import CSS, STALE_SCRIPT, escape, stamp
-from em.health.stale import stale_after, staleness
+from em.staleness import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
+from em.workweek import load_holidays
 
 # Fixed text per status: report text is never passed through.
 STATUS_TEXT = {"not_comparable": "not measured the same way", "no_data": "no data in the window"}

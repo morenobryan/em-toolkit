@@ -11,6 +11,7 @@ from pydantic import Field
 
 from em.config import ConfigModel
 from em.store.jsonl import atomic_write
+from em.workweek import DATA_CEREMONIES, EXAMPLE_FILE
 from em.yamlio import safe_load
 
 Capability = Literal["ok", "missing", "unknown"]
@@ -27,9 +28,6 @@ CAPABILITY_KEYS = (
     "slack_post_channel",
     "notion_write_page",
 )
-
-DATA_CEREMONIES = Path("config") / "ceremonies.yaml"
-EXAMPLE_FILE = "ceremonies.example.yaml"
 
 
 class Rules(ConfigModel):

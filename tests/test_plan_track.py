@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.config import load_catalogue, save_team
 from em.compute import write_snapshots
-from em.health.config import load_health
+from em.dashboard_config import load_health
 from em.health.page import build_model
 from em.model import Issue
 from em.plan.config import PlanFlags, PlanningConfig, TrackedProject, save_planning, writable_planning_path

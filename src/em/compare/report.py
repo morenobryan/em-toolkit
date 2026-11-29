@@ -28,11 +28,12 @@ from em.compare.values import (COMPARED, TeamValue, comparison_headcount, our_va
                                window_periods)
 from em.compute import build_context
 from em.config import TeamConfig, load_catalogue, load_team
-from em.health.config import load_health
+from em.dashboard_config import load_health
 from em.model import Record
-from em.pipeline import data_as_of, load_after_hours
+from em.pipeline import data_as_of
 from em.runlog import last_success
 from em.store.jsonl import JsonlStore
+from em.workweek import load_after_hours
 
 MAX_GAPS = 5
 WORSE_TREND: dict[str, Trend] = {"lower_better": "up", "higher_better": "down"}

@@ -23,17 +23,17 @@ from em.compute import compute_all
 from em.config import SECTIONS, load_catalogue, load_team, save_team
 from em.data_cli import data_app
 from em.health.cli import dashboard_app
-from em.health.config import load_after_hours
 from em.metrics.cli import baseline_app, forecast_app, ramp_app
 from em.people.cli import register as register_people
 from em.people.facts_cli import register as register_facts
-from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run
 from em.plan.capacity_cli import capacity_app
 from em.plan.cli import plan_app
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
 from em.store.jsonl import JsonlStore
 from em.store.sqlite import rebuild
+from em.workweek import load_after_hours, load_holidays
 
 app = typer.Typer(help="Engineering-manager toolkit: sync GitHub/Linear, compute metrics.",
                   no_args_is_help=True, add_completion=False)

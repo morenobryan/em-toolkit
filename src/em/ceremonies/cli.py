@@ -306,7 +306,7 @@ def ceremonies_validate_capture(
     try:
         raw = json.loads(Path(file).read_text())
         known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
-        from em.health.config import load_health_topics
+        from em.dashboard_config import load_health_topics
         member_ids = [p.id for _, t in team_files(config, data, None) for p in t.people] or None
         result, questions, low = validate_capture_detail(raw, known, cfg, load_health_topics(config), member_ids)
     except CaptureError as exc:

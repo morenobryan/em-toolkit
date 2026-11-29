@@ -28,7 +28,7 @@ from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, 
 from em.people.roles import LevelEntry, RoleChange
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
-from em.pipeline import data_as_of, load_config, load_holidays
+from em.pipeline import data_as_of, load_config
 from em.plan.timeoff import active_time_off
 from em.runlog import last_success
 from em.sources.github import GitHubClient
@@ -36,6 +36,7 @@ from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
 from em.team import members_on
 from em.yamlio import safe_load
+from em.workweek import load_holidays
 
 EVIDENCE_STATUSES = get_args(Status)
 

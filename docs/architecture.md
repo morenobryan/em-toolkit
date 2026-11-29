@@ -1,0 +1,46 @@
+# Architecture
+
+How the code is laid out and which parts may depend on which. `tests/test_architecture.py` enforces this on the real import graph (function-level and relative imports included), so a breach fails the suite.
+
+## Tiers
+
+| Tier | Modules | Rule |
+|---|---|---|
+| core | `model`, `store`, `sources`, `config`, `periods`, `calendar`, `stats`, `metrics`, `compute`, `team`, `query`, `runlog`, `datarepo`, `detect`, `yamlio`, `render`, `public`, `publish`, `approval`, `cliutil`, `pipeline`, `workweek`, `dashboard_config`, `staleness` | Imports only core. Never the private tier, a feature or a CLI. |
+| private | `people`, `health`, `ceremonies` | Per-person data. May import core and features. |
+| shareable | `compare.vp_page`, `plan.track` (the plan report) | Output that leaves your hands. Never reaches the private tier, even through another module it imports. |
+| features | `plan`, `compare` | May import core. |
+| roots | `em.cli`, `em.data_cli`, `em.shareable` | Wire everything together, so they may import anything. Nothing imports `em.cli`. |
+
+Why: per-person data (people, health checks, 1:1s) must never end up in something you hand to someone else. If shareable code cannot import the private packages, a person's data cannot get into it by accident.
+
+`workweek` (holidays and the after-hours window), `dashboard_config` (areas, metric roles, refresh slots) and `staleness` live in core because the metric pipeline and the shareable pages need them. They read one key from a config file and hold no per-person data.
+
+## Data flow
+
+1. **Sync** pulls Linear and GitHub into the data repo as JSONL (`sources`, `pipeline`).
+2. **Compute** turns records into metric rows and writes dated snapshots (`compute`, `metrics`).
+3. **Pages and reports** read the snapshots. The dashboard, plan page, VP page and reports reuse the day's snapshot instead of recomputing; `--fresh` forces a recompute.
+
+## Where shared helpers live
+
+- Config loading, teams and holidays: `config`, `pipeline` (teams), `workweek` (holidays, after-hours).
+- Command plumbing (options, errors, team selection): `cliutil`.
+- Publish commands and approval gates: `publish`, `approval`.
+- HTML helpers and styles: `render`.
+- Dates and working days: `periods`, `calendar`.
+
+A helper two packages need goes into core. Do not import another package's `_private` names.
+
+## Add a shareable output
+
+1. Define its model as a `PublicModel` (`em.public`): only primitives, dates, `Literal`s, lists of those and other `PublicModel`s. `assert_public` rejects anything else.
+2. Put the builder in a non-CLI feature module. It raises `ValueError` or `OSError`; the CLI turns those into messages.
+3. Register it in `SHAREABLE` in `src/em/shareable.py`: a function `(config_dir, data_dir, now)` that returns the model.
+4. Add the builder's module to `SHAREABLE` in `tests/test_architecture.py`. `tests/test_public_outputs.py` then runs the leak test over it.
+
+## Add a published page
+
+1. Make the feature's config extend `PublishSettings` (`em.publish`): `artifact_url` and `republish`.
+2. In the feature's CLI call `add_publish_commands(app, load=..., save=..., url_doc=..., republish_doc=...)`. It registers `set-url` and `set-republish`; the keyword arguments keep each feature's own help text.
+3. Write only through the data repo's `writable_*` paths.

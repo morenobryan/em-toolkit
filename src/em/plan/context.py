@@ -8,12 +8,12 @@ from datetime import datetime
 from pathlib import Path
 
 from em.compute import build_context
-from em.health.config import load_after_hours
 from em.metrics.rows import ComputeContext
-from em.pipeline import data_as_of, load_config, load_holidays, select_team
+from em.pipeline import data_as_of, load_config, select_team
 from em.plan.config import PlanningConfig, load_planning
 from em.runlog import last_success
 from em.store.jsonl import JsonlStore
+from em.workweek import load_after_hours, load_holidays
 
 
 def plan_context(config: Path, data: Path, team: str | None, now: datetime | Callable[[], datetime]

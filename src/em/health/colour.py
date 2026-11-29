@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
 
-from em.health.config import Area, HealthConfig, MetricRef
+from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.metrics.rows import MetricRow
 from em.render import SPARKLINE_LEN
 

@@ -10,9 +10,8 @@ from zoneinfo import ZoneInfo
 
 from em.ceremonies.capture import CaptureResult
 from em.config import TeamConfig
-from em.health.config import HealthConfig, topic_slug
-from em.health.followthrough import point_in_time_row
-from em.metrics.rows import MetricRow
+from em.dashboard_config import HealthConfig, topic_slug
+from em.metrics.rows import MetricRow, point_in_time_row
 
 RATING_VALUE = {"green": 2, "yellow": 1, "red": 0}
 

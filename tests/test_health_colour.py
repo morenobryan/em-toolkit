@@ -9,7 +9,7 @@ from em.health.colour import (
     metric_colour,
     overall,
 )
-from em.health.config import Area, HealthConfig, MetricRef
+from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.health.rows import latest_rows
 from em.metrics.rows import MetricRow
 from em.store.jsonl import JsonlStore

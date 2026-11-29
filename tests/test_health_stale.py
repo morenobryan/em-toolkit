@@ -1,7 +1,7 @@
 from datetime import date, datetime
 
-from em.health.config import HealthConfig
-from em.health.stale import staleness
+from em.dashboard_config import HealthConfig
+from em.staleness import staleness
 
 TZ = "Europe/Berlin"
 
@@ -61,7 +61,7 @@ def test_falls_back_to_started_at():
 
 
 def test_stale_after_is_the_second_slot_after_build_skipping_weekend_and_holidays():
-    from em.health.stale import stale_after
+    from em.staleness import stale_after
     built = dt("2026-11-27T16:30:00Z")  # Friday 17:30 Berlin: next slots Fri 18:07, then Monday 08:07
     assert stale_after(built, TZ, cfg(), []) == dt("2026-11-30T07:07:00Z")
     assert stale_after(built, TZ, cfg(), [date(2026, 11, 30)]) == dt("2026-12-01T07:07:00Z")
@@ -72,7 +72,7 @@ def test_stale_after_is_the_second_slot_after_build_skipping_weekend_and_holiday
 def test_stale_after_agrees_with_staleness():
     from datetime import timedelta
 
-    from em.health.stale import stale_after
+    from em.staleness import stale_after
     built = dt("2026-11-27T16:30:00Z")
     at = stale_after(built, TZ, cfg(), [])
     runs = [run("2026-11-27T16:30:00Z", "ok")]
@@ -81,7 +81,7 @@ def test_stale_after_agrees_with_staleness():
 
 
 def test_stale_after_none_without_slots():
-    from em.health.stale import stale_after
+    from em.staleness import stale_after
     c = HealthConfig(areas=[], health_check_topics=["Fun"], slots=[])
     assert stale_after(dt("2026-11-27T16:30:00Z"), TZ, c, []) is None
 

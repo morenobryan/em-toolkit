@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 from em.cli import app
 from em.compare.config import CompareConfig, VpPage
-from em.health.config import DashboardConfig
+from em.dashboard_config import DashboardConfig
 from em.plan.config import PlanningConfig
 from em.publish import PublishSettings
 

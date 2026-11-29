@@ -27,7 +27,7 @@ from em.cliutil import (
 )
 from em.compute import write_snapshots
 from em.config import load_catalogue
-from em.pipeline import load_holidays
+from em.workweek import load_holidays
 from em.publish import add_publish_commands
 from em.store.jsonl import JsonlStore
 
@@ -35,7 +35,7 @@ dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
 
 
 def _load_dashboard(config: Path, data: Path):
-    from em.health.config import load_dashboard
+    from em.dashboard_config import load_dashboard
     try:
         return load_dashboard(config, data)
     except (OSError, ValueError) as exc:
@@ -43,7 +43,7 @@ def _load_dashboard(config: Path, data: Path):
 
 
 def _save_dashboard(cfg, updates: dict, data: Path) -> None:
-    from em.health.config import save_dashboard, writable_dashboard_path
+    from em.dashboard_config import save_dashboard, writable_dashboard_path
     save_dashboard(cfg.model_copy(update=updates), writable_dashboard_path(data))
 
 
@@ -57,7 +57,7 @@ add_publish_commands(
 def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                           json_out: JsonOpt = False) -> None:
     """Show the health config and the dashboard settings."""
-    from em.health.config import load_dashboard, load_health
+    from em.dashboard_config import load_dashboard, load_health
     try:
         health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
         dash = load_dashboard(config, data)
@@ -82,7 +82,7 @@ def dashboard_build(
     json_out: JsonOpt = False, now: NowOpt = None,
 ) -> None:
     """Build the self-contained team-health page (with --json: print the model, write no file)."""
-    from em.health.config import load_health
+    from em.dashboard_config import load_health
     from em.health.page import build_model, render_html, render_json
     if out is None and not json_out:
         fail("pass --out FILE (or --json)")
@@ -146,7 +146,7 @@ def dashboard_health_check(
 ) -> None:
     """Validate the retro health check against the configured topics, then write its snapshots."""
     from em.ceremonies.capture import CaptureResult, validate_health_check
-    from em.health.config import load_health
+    from em.dashboard_config import load_health
     from em.health.healthcheck import health_check_rows
     teams = team_files(config, data, team)
     one_team(teams)

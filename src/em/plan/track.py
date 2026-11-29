@@ -21,8 +21,7 @@ from pydantic import field_serializer, model_serializer
 from em.calendar import is_working_day, next_working_day, previous_working_day
 from em.compute import write_snapshots
 from em.config import TeamConfig
-from em.health.followthrough import point_in_time_row
-from em.metrics.rows import ComputeContext, MetricRow
+from em.metrics.rows import ComputeContext, MetricRow, point_in_time_row
 from em.model import Project, Record
 from em.periods import week_period
 from em.plan.config import PlanFlags, PlanningConfig, TrackedProject

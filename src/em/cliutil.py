@@ -13,12 +13,12 @@ import yaml
 
 from em.compute import build_context
 from em.config import TeamConfig, load_team
-from em.health.config import load_after_hours
-from em.pipeline import data_as_of, load_config, load_holidays, select_team, teams_dir
+from em.pipeline import data_as_of, load_config, select_team, teams_dir
 from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
+from em.workweek import load_after_hours, load_holidays
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]

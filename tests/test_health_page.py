@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from em.cli import app
 from em.compute import write_snapshots
 from em.config import load_catalogue, save_team
-from em.health.config import Area, HealthConfig, MetricRef
+from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.health.page import build_model, render_html, render_json, sparkline
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult

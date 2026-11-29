@@ -317,7 +317,7 @@ def snapshot(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: Dat
              now: NowOpt = None, json_out: JsonOpt = False) -> None:
     """Store today's comparison (rounded company values only). A rerun on the same day replaces it."""
     from em.compare.report import write_snapshot
-    from em.pipeline import load_holidays
+    from em.workweek import load_holidays
     from em.store.jsonl import JsonlStore
 
     _load(config, data, quiet=True)
@@ -345,7 +345,7 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
            ) -> None:
     """Where we stand against the company range, and what to learn from it. No team is named."""
     from em.compare.report import build_report
-    from em.pipeline import load_holidays
+    from em.workweek import load_holidays
     from em.store.jsonl import JsonlStore
 
     _load(config, data, quiet=True)

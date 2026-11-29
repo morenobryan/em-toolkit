@@ -11,7 +11,7 @@ import typer
 from pydantic import TypeAdapter, ValidationError
 
 from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, TeamOpt, fail, now_or, pick_team
-from em.pipeline import load_holidays
+from em.workweek import load_holidays
 from em.plan.capacity import person_days
 from em.plan.timeoff import (
     TimeOffEntry,

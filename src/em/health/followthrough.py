@@ -6,15 +6,13 @@ colour engine colours them immediately. Counts only: no item text or owner reach
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from em.ceremonies.items import ActionItem
 from em.calendar import working_days_overdue
 from em.config import ConfigModel, TeamConfig
-from em.metrics.rows import MetricRow
-from em.periods import week_id, week_period
+from em.metrics.rows import MetricRow, point_in_time_row
 
 STALE_AFTER_RETROS = 2
 
@@ -26,17 +24,6 @@ class LinearTicket(ConfigModel):
     created: date
     label: str
     retros_since_created: int
-
-
-def point_in_time_row(metric_id: str, team: TeamConfig, on: date, value: int, n: int, now: datetime,
-                      extras: dict[str, float | str | bool | None] | None = None) -> MetricRow:
-    """An `ok` team-scope weekly row for the week containing `on` (team timezone), no open_period."""
-    wid = week_id(datetime.combine(on, time(12), tzinfo=ZoneInfo(team.timezone)), team.timezone)
-    return MetricRow(
-        metric_id=metric_id, team=team.key, period_kind="week", period=wid,
-        period_start=week_period(wid, team.timezone).start, value=value, n=n,
-        coverage=1.0, method_version=1, data_as_of=now, computed_at=now, status="ok",
-        extras=extras or {})
 
 
 def followthrough_rows(items: list[ActionItem], tickets: list[LinearTicket], today: date,

@@ -2,6 +2,8 @@
 
 The code lives in `morenobryan/em-toolkit`. All collected team data lives in a separate private repo in your employer's GitHub org, on branch `claude/data` (cloud tasks can only push to `claude/`-prefixed branches).
 
+How the code is organised, and which parts may see per-person data, is in [architecture.md](architecture.md).
+
 ## 1. Create the data repo
 
 In your employer's GitHub org, create a private repo (for example `<company>/em-toolkit-data`). You are the only member. Nothing else is needed in it; `uv run em data push` creates the `claude/data` branch.

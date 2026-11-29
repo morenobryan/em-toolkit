@@ -18,10 +18,10 @@ from zoneinfo import ZoneInfo
 
 from em.compute import SNAPSHOT_DIR, build_context
 from em.config import TeamConfig
-from em.health.config import load_after_hours, load_health
-from em.health.stale import Staleness, stale_after, staleness
+from em.dashboard_config import load_health
+from em.staleness import Staleness, stale_after, staleness
 from em.model import Project
-from em.pipeline import data_as_of, load_config, load_holidays
+from em.pipeline import data_as_of, load_config
 from em.render import CSS as CSS_BASE
 from em.render import STALE_SCRIPT, escape, sparkline, stamp
 from em.plan.config import load_planning
@@ -39,6 +39,7 @@ from em.plan.track import (
 )
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
+from em.workweek import load_after_hours, load_holidays
 
 TREND_DAYS = 28
 STATUS_COLOUR = {"on_track": "green", "at_risk": "yellow", "off_track": "red"}
