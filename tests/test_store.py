@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from conftest import issue, snapshot_bytes
 
@@ -252,3 +253,32 @@ def test_moved_record_is_written_before_it_leaves_its_old_partition(tmp_path, mo
     with pytest.raises(OSError):
         s.upsert([issue("a", created="2026-11-02")])
     assert [i.id for i in s.load(Issue)] == ["a"]
+
+
+def test_ensure_cache_sees_a_same_size_rewrite_within_one_mtime_tick(tmp_path):
+    """Review fix (I4): on a coarse-mtime file system a same-size rewrite in the same tick keeps
+    size and mtime; atomic_write's rename gives it a new inode and ctime."""
+    import os
+    from em.store.sqlite import ensure_cache
+    store = JsonlStore(tmp_path)
+    rel = "snapshots/metrics/2026-11.jsonl"
+    store.write_partition(rel, {"a": {"id": "a", "metric_id": "m", "team": "t", "period": "p", "value": 1.0}})
+    p = tmp_path / rel
+    st = p.stat()
+    db = tmp_path / "cache.sqlite"
+    assert ensure_cache(store, db) is True
+    store.write_partition(rel, {"a": {"id": "a", "metric_id": "m", "team": "t", "period": "p", "value": 2.0}})
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # what a 1-2 s mtime FS gives in the same tick
+    assert p.stat().st_size == st.st_size and p.stat().st_mtime_ns == st.st_mtime_ns
+    assert ensure_cache(store, db) is True
+    con = sqlite3.connect(db)
+    assert '"value":2.0' in con.execute('SELECT data FROM "metric_rows"').fetchone()[0]
+    con.close()
+
+
+def test_cache_version_is_part_of_the_fingerprint(monkeypatch):
+    import em.store.sqlite as sq
+    store = JsonlStore(Path("/nonexistent-store"))
+    before = sq.fingerprint(store)
+    monkeypatch.setattr(sq, "CACHE_VERSION", sq.CACHE_VERSION + 1)
+    assert sq.fingerprint(store) != before

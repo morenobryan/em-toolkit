@@ -21,19 +21,24 @@ def _cell(v):
 
 
 META_TABLE = "_cache_meta"
+CACHE_VERSION = 1  # bump when the cache layout changes without a record schema change
 
 
 def fingerprint(store: JsonlStore) -> str:
-    """What the cache is built from: each raw and metric-snapshot file (path, size, mtime) and the
-    record schemas. Any write to the store changes it."""
+    """What the cache is built from: each raw and metric-snapshot file (path, size, mtime, inode,
+    ctime), the record schemas and CACHE_VERSION. Any write to the store changes it: atomic_write
+    renames a new file into place, so even a same-size rewrite within one coarse mtime tick gets a
+    new inode and ctime."""
     h = hashlib.sha256()
+    h.update(f"version:{CACHE_VERSION}\n".encode())
     for cls in ALL_RECORDS:
         h.update(f"{cls.ENTITY}:{','.join(cls.model_fields)}\n".encode())
     root = store.root
     files = [*(root / "raw").glob("**/*.jsonl"), *(root / "snapshots" / "metrics").glob("*.jsonl")]
     for path in sorted(files):
         st = path.stat()
-        h.update(f"{path.relative_to(root).as_posix()}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+        h.update(f"{path.relative_to(root).as_posix()}:{st.st_size}:{st.st_mtime_ns}:{st.st_ino}:"
+                 f"{st.st_ctime_ns}\n".encode())
     return h.hexdigest()
 
 
