@@ -209,14 +209,16 @@ def _compare_text(out: dict) -> list[str]:
 
 
 def _packet_text(p: dict) -> list[str]:
-    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']}", "Evidence (accepted):"]
+    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']} (data synced up to {p['data_as_of']})",
+             "Evidence (accepted):"]
     for theme, items in p["evidence"].items():
         lines.append(f"  {theme}: {len(items)}")
         lines += [f"    {e['date']}  {e['title']}  {e['link']}" for e in items]
     lines.append("Output per available week:")
     for q in p["output"]:
         m, b = q["median_per_available_week"], q["baseline_median"]
-        left = [f"{q[k]} {label}" for k, label in (("ramp_weeks", "ramp-up"), ("unknown_weeks", "unknown-availability"))
+        left = [f"{q[k]} {label}" for k, label in (("ramp_weeks", "ramp-up"), ("unknown_weeks", "unknown-availability"),
+                                                      ("stale_weeks", "not-yet-synced"))
                 if q.get(k)]
         lines.append(f"  {q['quarter']}: {q['unit']} median {'n/a' if m is None else f'{m:g}'} over {q['weeks']} weeks, "
                      f"baseline {'n/a' if b is None else f'{b:g}'}"
