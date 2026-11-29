@@ -15,7 +15,8 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
+from em.approval import is_approved
+from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
 from em.config import CatalogueParams, RepoConfig, TeamConfig, load_catalogue, load_team
 from em.metrics.attribution import is_bot
 from em.model import Cycle, Deploy, Issue, IssueEvent, PrReview, PullRequest, Record, State, TeamSettings

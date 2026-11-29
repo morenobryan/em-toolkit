@@ -33,6 +33,7 @@ from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import plan_report, project_flags, record_snapshots, update_due
+from em.publish import add_publish_commands
 from em.runlog import last_success
 
 plan_app = typer.Typer(help="Sprint and project planning.", no_args_is_help=True)
@@ -128,21 +129,10 @@ def plan_set_update(
         typer.echo(f"update.{k}: {v}")
 
 
-@plan_app.command("set-url")
-def plan_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record the published artifact URL (data repo only)."""
-    _save(_load(config, data), {"artifact_url": url}, data)
-    typer.echo(f"artifact_url: {url}")
-
-
-@plan_app.command("set-republish")
-def plan_set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
-                       config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
-    if mode not in ("auto", "manual"):
-        fail("mode must be auto or manual")
-    _save(_load(config, data), {"republish": mode}, data)
-    typer.echo(f"republish: {mode}")
+add_publish_commands(
+    plan_app, load=_load, save=_save,
+    url_doc="Record the published artifact URL (data repo only).",
+    republish_doc="Record whether the sync schedule republishes the page (auto) or Bryan does (manual).")
 
 
 @plan_app.command("show-config")

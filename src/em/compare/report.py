@@ -15,7 +15,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
 
-from em.compare.config import CompareConfig, CompareTeam, compare_store, is_approved, load_compare, team_config_path
+from em.approval import is_approved
+from em.compare.config import CompareConfig, CompareTeam, compare_store, load_compare, team_config_path
 from em.compare.practices import PRACTICES
 from em.compare.ranges import (AREAS, MetricComparison, Trend, company_weekly_median, compare_metric,
                                direction_of, gap_size)

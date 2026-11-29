@@ -28,36 +28,29 @@ from em.cliutil import (
 from em.compute import write_snapshots
 from em.config import load_catalogue
 from em.pipeline import load_holidays
+from em.publish import add_publish_commands
 from em.store.jsonl import JsonlStore
 
 dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
 
 
-@dashboard_app.command("set-url")
-def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record the published artifact URL (data repo only)."""
-    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
+def _load_dashboard(config: Path, data: Path):
+    from em.health.config import load_dashboard
     try:
-        cfg = load_dashboard(config, data)
+        return load_dashboard(config, data)
     except (OSError, ValueError) as exc:
         fail(str(exc))
-    save_dashboard(cfg.model_copy(update={"artifact_url": url}), writable_dashboard_path(data))
-    typer.echo(f"artifact_url: {url}")
 
 
-@dashboard_app.command("set-republish")
-def dashboard_set_republish(mode: Annotated[str, typer.Argument(help="auto | manual")],
-                            config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) -> None:
-    """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
-    from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
-    if mode not in ("auto", "manual"):
-        fail("mode must be auto or manual")
-    try:
-        cfg = load_dashboard(config, data)
-    except (OSError, ValueError) as exc:
-        fail(str(exc))
-    save_dashboard(cfg.model_copy(update={"republish": mode}), writable_dashboard_path(data))
-    typer.echo(f"republish: {mode}")
+def _save_dashboard(cfg, updates: dict, data: Path) -> None:
+    from em.health.config import save_dashboard, writable_dashboard_path
+    save_dashboard(cfg.model_copy(update=updates), writable_dashboard_path(data))
+
+
+add_publish_commands(
+    dashboard_app, load=_load_dashboard, save=_save_dashboard,
+    url_doc="Record the published artifact URL (data repo only).",
+    republish_doc="Record whether the sync schedule republishes the page (auto) or Bryan does (manual).")
 
 
 @dashboard_app.command("show-config")

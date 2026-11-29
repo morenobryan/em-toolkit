@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar
 
 import yaml
 from pydantic import Field, field_validator, model_validator
 
+from em.approval import ApprovalGate
 from em.config import ConfigModel
+from em.publish import PublishSettings
 from em.store.jsonl import JsonlStore, atomic_write
 from em.yamlio import safe_load
 
@@ -44,9 +45,7 @@ class CompareTeam(ConfigModel):
         return self
 
 
-class VpPage(ConfigModel):
-    artifact_url: str | None = None
-    republish: Literal["auto", "manual"] = "auto"
+class VpPage(PublishSettings):
     focus: list[str] = Field(default_factory=list)
 
     @field_validator("focus")
@@ -57,10 +56,9 @@ class VpPage(ConfigModel):
         return v
 
 
-class CompareConfig(ConfigModel):
-    enabled: bool = False
-    approved_on: date | None = None
-    approval_note: str | None = None
+class CompareConfig(ApprovalGate):
+    GATE_NAME: ClassVar[str] = "compare"
+
     min_teams: int = Field(MIN_TEAMS_FLOOR, ge=MIN_TEAMS_FLOOR)
     window_weeks: int = Field(12, ge=4)
     min_weeks_with_data: int = 6
@@ -68,9 +66,7 @@ class CompareConfig(ConfigModel):
     vp_page: VpPage = Field(default_factory=VpPage)
 
     @model_validator(mode="after")
-    def _approval_required(self) -> CompareConfig:
-        if self.enabled and (self.approved_on is None or not (self.approval_note or "").strip()):
-            raise ValueError("compare cannot be enabled without approved_on and a non-blank approval_note")
+    def _unique_team_keys(self) -> CompareConfig:
         keys = [t.key for t in self.teams]
         if len(keys) != len(set(keys)):
             raise ValueError("team keys must be unique")
@@ -115,8 +111,3 @@ def compare_store(data_dir: Path, key: str) -> JsonlStore:
 
 def team_config_path(data_dir: Path, key: str) -> Path:
     return team_dir(data_dir, key) / "team.yaml"
-
-
-def is_approved(cfg: CompareConfig) -> bool:
-    """The one approval gate: comparison is on and approval is on record."""
-    return bool(cfg.enabled and cfg.approved_on and (cfg.approval_note or "").strip())

@@ -13,7 +13,8 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from em.compare.config import is_approved, load_compare
+from em.approval import is_approved
+from em.compare.config import load_compare
 from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION_WORDS, excluded_text, fmt_range,
                                 fmt_value, ours_value)
 from em.compare.report import build_report

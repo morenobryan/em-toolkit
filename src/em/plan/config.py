@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 
 from em.config import ConfigModel
 from em.model import Project, ProjectMilestone
+from em.publish import PublishSettings
 from em.store.jsonl import atomic_write
 from em.yamlio import safe_load
 
@@ -41,12 +42,14 @@ class UpdateSettings(ConfigModel):
     draft_expiry_working_days: int = Field(2, ge=0)
 
 
-class PlanningConfig(ConfigModel):
+class _PlanningBody(ConfigModel):
     projects: list[TrackedProject] = Field(default_factory=list)
     flags: PlanFlags = Field(default_factory=PlanFlags)
     update: UpdateSettings = Field(default_factory=UpdateSettings)
-    artifact_url: str | None = None
-    republish: Literal["auto", "manual"] = "auto"
+
+
+# PublishSettings comes first in the bases so the YAML keeps its order: the body, then the publish keys.
+class PlanningConfig(PublishSettings, _PlanningBody):
 
     @model_validator(mode="after")
     def _unique_projects(self) -> PlanningConfig:

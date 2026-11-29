@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import yaml
 from pydantic import Field, field_validator, model_validator
 
+from em.approval import ApprovalGate
 from em.config import ConfigModel
 from em.store.jsonl import atomic_write
 from em.yamlio import safe_load
@@ -59,21 +59,14 @@ class EvidenceConfig(ConfigModel):
         return {**_default_sources(), **v}
 
 
-class PeersConfig(ConfigModel):
-    enabled: bool = False
-    approved_on: date | None = None
-    approval_note: str | None = None
+class PeersConfig(ApprovalGate):
+    GATE_NAME: ClassVar[str] = "peers"
+
     min_peers: int = Field(5, ge=1)
     window_weeks: int = Field(26, ge=1)
     min_active_weeks: int = Field(8, ge=1)
     linear_team_ids: list[str] = Field(default_factory=list)
     repos: list[str] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _approval_required(self) -> PeersConfig:
-        if self.enabled and (self.approved_on is None or not (self.approval_note or "").strip()):
-            raise ValueError("peers cannot be enabled without approved_on and a non-blank approval_note")
-        return self
 
 
 class PeopleConfig(ConfigModel):

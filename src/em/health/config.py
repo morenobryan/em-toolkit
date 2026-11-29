@@ -10,6 +10,7 @@ import yaml
 from pydantic import Field, field_validator, model_validator
 
 from em.config import Catalogue, ConfigModel
+from em.publish import PublishSettings
 from em.store.jsonl import atomic_write
 from em.yamlio import safe_load
 
@@ -119,9 +120,8 @@ def load_after_hours(config_dir: Path) -> tuple[time, time]:
     return AfterHours.model_validate(raw.get("after_hours") or {}).window()
 
 
-class DashboardConfig(ConfigModel):
-    artifact_url: str | None = None
-    republish: Literal["auto", "manual"] = "auto"
+class DashboardConfig(PublishSettings):
+    pass
 
 
 def dashboard_path(config_dir: Path, data_dir: Path) -> Path | None:
