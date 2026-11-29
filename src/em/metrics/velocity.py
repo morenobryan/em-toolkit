@@ -29,7 +29,7 @@ def _ratio(num: float, den: float) -> float | None:
 
 
 def compute_velocity(ctx: ComputeContext) -> list[MetricRow]:
-    periods = ctx.cycle_periods if ctx.team.cycles.enabled else ctx.area_weeks("velocity")
+    periods = ctx.area_cycles("velocity") if ctx.team.cycles.enabled else ctx.area_weeks("velocity")
     rows: list[MetricRow] = []
     series: list[float] = []
     window = ctx.catalogue.params.velocity_window

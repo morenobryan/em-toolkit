@@ -89,6 +89,17 @@ class ComputeContext:
         start = self.series_start[area]
         return [] if start is None else [w for w in self.weeks if w.id >= start]
 
+    def area_cycles(self, area: str) -> list[Period]:
+        """`cycle_periods` ending after the start of the area's series-start week (Ruling S8):
+        cycle rows start where the issue data starts. None start: no cycle rows."""
+        if area not in self.series_start:
+            return self.cycle_periods
+        start = self.series_start[area]
+        if start is None:
+            return []
+        first = week_period(start, self.team.timezone).start
+        return [p for p in self.cycle_periods if p.end > first]
+
     def source_as_of(self, defn: MetricDef) -> datetime:
         """Freshness of a metric: the oldest sync time among the sources it reads."""
         return min(self.data_as_of[s] for s in defn.sources)

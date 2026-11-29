@@ -294,6 +294,20 @@ def test_no_rows_before_area_start_and_starts_persisted(tmp_path):
             assert r.period >= ctx.series_start[area], r
 
 
+def test_moved_series_start_governs_cycle_rows(tmp_path):
+    """Sweep C1 / Ruling S8: `em baseline reset --series-start` moves the velocity start, and
+    cycles that end on or before that week's start emit no rows."""
+    store = synth_store(tmp_path)
+    from em.compute import ISSUE_AREAS
+    store.write_state("series_start", {"EXA": dict.fromkeys(ISSUE_AREAS, "2026-W30")})
+    ctx = build_context(store, synth_team().config, cat(), NOW, AS_OF)
+    cycles = {r.period for r in compute_team(ctx) if r.period_kind == "cycle"}
+    first = week_period("2026-W30", ctx.team.timezone).start
+    kept = {p.id for p in ctx.cycle_periods if p.end > first}
+    assert cycles and cycles <= kept
+    assert "cycle-4" not in cycles and "cycle-5" in cycles  # cycle-5 starts in W30
+
+
 def test_old_created_issue_moves_neither_start_nor_limits(tmp_path):
     base_store = synth_store(tmp_path / "a")
     old_store = synth_store(tmp_path / "b")
