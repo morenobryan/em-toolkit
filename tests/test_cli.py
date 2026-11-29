@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from typer.testing import CliRunner
 
-import em.cli as cli
+import em.metrics.cli as metrics_cli
 from conftest import NOW
 from em.cli import app
 from em.config import load_team, save_team
@@ -160,7 +160,7 @@ def test_cli_ramp_fit_not_enough_joiners_writes_nothing(tmp_path, monkeypatch):
     config, data = setup(tmp_path)
     path = config / "teams" / "exa.yaml"
     before = path.read_text()
-    monkeypatch.setattr(cli, "fit_ramp_curve", lambda team, completions, **kw: None)
+    monkeypatch.setattr(metrics_cli, "fit_ramp_curve", lambda team, completions, **kw: None)
     r = runner.invoke(app, args(config, data, "ramp", "fit", "--write", "--now", NOW.isoformat()))
     assert r.exit_code == 0 and "not enough joiners" in r.stdout
     assert path.read_text() == before
@@ -175,7 +175,7 @@ def test_cli_ramp_fit_writes_only_with_flag(tmp_path, monkeypatch):
         seen["c"] = completions
         return [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]
 
-    monkeypatch.setattr(cli, "fit_ramp_curve", fake)
+    monkeypatch.setattr(metrics_cli, "fit_ramp_curve", fake)
     now = ["--now", NOW.isoformat()]
     r = runner.invoke(app, args(config, data, "ramp", "fit", *now))
     assert r.exit_code == 0 and load_team(path).ramp.curve == "assumed"
@@ -221,7 +221,7 @@ def test_ramp_fit_writes_team_file_in_data_repo(tmp_path, monkeypatch):
     config, data = setup(tmp_path)
     src, dst = _team_in_data(config, data)
     code_before = src.read_text()
-    monkeypatch.setattr(cli, "fit_ramp_curve", lambda team, completions, **kw: [0.5, 1.0])
+    monkeypatch.setattr(metrics_cli, "fit_ramp_curve", lambda team, completions, **kw: [0.5, 1.0])
     r = runner.invoke(app, args(config, data, "ramp", "fit", "--write", "--now", NOW.isoformat()))
     assert r.exit_code == 0, r.output
     assert load_team(dst).ramp.curve == "fitted" and src.read_text() == code_before

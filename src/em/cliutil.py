@@ -11,16 +11,21 @@ from typing import Annotated, Optional
 import typer
 import yaml
 
+from em.compute import build_context
 from em.config import TeamConfig, load_team
-from em.pipeline import teams_dir
+from em.health.config import load_after_hours
+from em.pipeline import data_as_of, load_config, load_holidays, teams_dir
+from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
+from em.store.jsonl import JsonlStore
 
 ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
 DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
 NowOpt = Annotated[Optional[str], typer.Option("--now", help="Override the current time (ISO 8601); for tests.")]
 TeamOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (required with several teams).")]
+AllTeamsOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (default: every team).")]
 
 
 def emit(obj, as_json: bool, human) -> None:
@@ -89,3 +94,14 @@ def pick_team(config: Path, data: Path, team: str | None) -> TeamConfig:
     if len(teams) > 1:
         fail("several teams configured; pass --team " + " | ".join(t.key for t in teams))
     return teams[0]
+
+
+def team_contexts(config: Path, data: Path, now: datetime, team: str | None):
+    """(store, [(team, context)]) for the selected teams."""
+    _, catalogue, _ = load_config(config, data)
+    store = JsonlStore(data)
+    freshness = data_as_of(last_success(store))
+    holidays = load_holidays(config, data)
+    hours = load_after_hours(config)
+    return store, [(t, build_context(store, t, catalogue, now, freshness, holidays, hours))
+                   for _, t in team_files(config, data, team)]
