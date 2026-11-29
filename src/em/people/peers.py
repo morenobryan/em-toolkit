@@ -214,7 +214,7 @@ def _samples(act: _Activity, kind: str, identity: str, lvl: str, report: str | N
 
 
 def _uses_estimates(team: TeamConfig) -> bool:
-    return team.section_status("estimates") != "needs_review" and team.estimates.scale != "none"
+    return team.estimates_ok()
 
 
 def _report_availability(team: TeamConfig, person: Person, window: list[Period], holidays: list[date],

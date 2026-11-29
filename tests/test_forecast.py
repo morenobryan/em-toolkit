@@ -59,3 +59,17 @@ def test_forecasts_ignore_open_week():
     assert open_wk > 0
     with_open = [*weekly, open_wk][-p.mc_window_weeks:]
     assert how_many(with_open, 2, p.mc_trials, p.seed) != forecast_how_many(ctx, "items", 2)
+
+
+def test_points_not_configured_for_an_unestimated_team():
+    """Sweep I1 / Ruling S9: a `scale: none` team gets no points calibration."""
+    from em.config import Estimates, Review
+    from em.metrics.timeline import build_timelines
+    from fixtures.synth import NOW
+    ctx = synth_ctx()
+    ctx.team.estimates = Estimates(scale="none", review=Review(status="detected"))
+    ctx.timelines = build_timelines(ctx.issues, ctx.events, ctx.team, now=NOW)
+    rows = compute_forecast_rows(ctx)
+    pts = [r for r in rows if r.segment == "points"]
+    assert pts and all(r.status == "not_configured" and r.value is None for r in pts)
+    assert "not_configured" not in {r.status for r in rows if r.segment == "items"}

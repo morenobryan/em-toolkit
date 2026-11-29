@@ -102,8 +102,8 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start, days_left = today, (end - today).days
     weeks = max(1, -(-days_left // 7)) if days_left is not None else max(1, round((end - start).days / 7))
     final_fraction = part_of_week(start + timedelta(weeks=weeks - 1), end, holidays) if days_left is not None else 1.0
-    unit, reason = choose_unit(store, ctx.team.key, "auto",
-                               ctx.team.section_status("estimates") != "needs_review")
+    unit, reason = choose_unit(store, ctx.team.key, "auto", ctx.team.estimates_ok(),
+                               unestimated=ctx.team.unestimated)
     samples = team_weekly(ctx, unit)
     future = [(start + timedelta(weeks=i), start + timedelta(weeks=i + 1)) for i in range(weeks)]
     hist = [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)]

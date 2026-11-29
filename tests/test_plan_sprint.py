@@ -214,3 +214,15 @@ def test_current_cycle_fallback_simulates_the_days_left(tmp_path):
                             "--now", NOW.isoformat()])
     assert r.exit_code == 0, r.output
     assert "current sprint, 6 days left" in r.output
+
+
+def test_unestimated_team_sprint_is_in_items(monkeypatch):
+    """Sweep I1 / Ruling S9: a `scale: none` team never gets a points sprint."""
+    from em.config import Estimates, Review
+    import em.plan.history as history
+    monkeypatch.setattr(history, "_latest_calibration", lambda store, team: {"items": 0.6, "points": 1.0})
+    ctx, store = _ctx(open_in_cycle=5)
+    ctx = dataclasses.replace(ctx, team=ctx.team.model_copy(
+        update={"estimates": Estimates(scale="none", review=Review(status="detected"))}))
+    plan = plan_sprint(ctx, store, [], [])
+    assert plan.unit == "items" and plan.high > 0

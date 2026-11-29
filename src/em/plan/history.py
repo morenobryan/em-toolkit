@@ -305,9 +305,13 @@ def _latest_calibration(store: JsonlStore, team: str) -> dict[str, float]:
     return out
 
 
-def choose_unit(store: JsonlStore, team: str, requested: str, estimates_ok: bool) -> tuple[Unit, str]:
+def choose_unit(store: JsonlStore, team: str, requested: str, estimates_ok: bool,
+                unestimated: bool = False) -> tuple[Unit, str]:
     """Points only when asked for, or on "auto" when estimates are configured and points'
-    backtest calibration is closer to 85% than items' by more than 5 percentage points."""
+    backtest calibration is closer to 85% than items' by more than 5 percentage points.
+    A team that does not estimate (`scale: none`) always plans in items (Ruling S9)."""
+    if unestimated:
+        return "items", "items: the team does not estimate"
     if requested == "points":
         return "points", "points: requested"
     if requested == "items":

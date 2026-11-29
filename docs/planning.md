@@ -43,7 +43,7 @@ A chance is how many of the simulated futures finish in time. 70% means three in
 - **At risk**: chance from 40% up to 70%, or a `sharp_drop` or `scope_outrunning` flag.
 - **Off track**: chance below 40%.
 
-Unit: forecasts count items by default. Points are used only when the backtests on your own completed projects show they predict better. The page shows the unit and the reason for it on the sprint card and in each project's what-if, and a short "Planning backtest" line under the projects: for each unit, how often the P85 finish held on completed projects, with scope growth modelled and without (or that there are no completed projects to check yet).
+Unit: forecasts count items by default. Points are used only when the backtests on your own completed projects show they predict better. A team that does not estimate (`scale: none`) always plans in items, even when a project asks for points. The page shows the unit and the reason for it on the sprint card and in each project's what-if, and a short "Planning backtest" line under the projects: for each unit, how often the P85 finish held on completed projects, with scope growth modelled and without (or that there are no completed projects to check yet).
 
 ## Time off
 

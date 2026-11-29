@@ -139,6 +139,15 @@ class TeamConfig(ConfigModel):
             return "detected"
         return value.review.status
 
+    @property
+    def unestimated(self) -> bool:
+        """The team does not estimate (`scale: none`, Ruling S9)."""
+        return self.estimates.scale == "none"
+
+    def estimates_ok(self) -> bool:
+        """Estimates are usable: the team estimates and the section does not need review."""
+        return not self.unestimated and self.section_status("estimates") != "needs_review"
+
 
 class StorageConfig(ConfigModel):
     owner: str

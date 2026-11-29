@@ -43,3 +43,13 @@ def test_row_key_and_content():
     assert "computed_at" not in c and c["value"] == 3.0
     later = r.model_copy(update={"computed_at": datetime(2030, 1, 1, tzinfo=UTC)})
     assert later.content() == c and isinstance(r, MetricRow)
+
+
+def test_make_row_not_configured_for_an_unestimated_team():
+    """Sweep I1 / Ruling S9: `scale: none` counts as unestimated, whatever its review status."""
+    from em.config import Estimates, Review
+    ctx = synth_ctx()
+    ctx.team.estimates = Estimates(scale="none", review=Review(status="detected"))
+    r = make_row(ctx, "velocity.points", ctx.weeks[-1], 0.0, 20, 1.0)
+    assert r.status == "not_configured" and r.value is None
+    assert make_row(ctx, "flow.throughput", ctx.weeks[-1], 3.0, 20, 1.0).status == "ok"

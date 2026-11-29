@@ -143,7 +143,7 @@ def output_series(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, per
     team, tz, sc = ctx.team, ctx.team.timezone, cfg.slipping
     holidays, coverage = list(holidays), list(coverage)
     time_off = [r for r in time_off if not r.removed]
-    estimates_ok = team.section_status("estimates") != "needs_review" and team.estimates.scale != "none"
+    estimates_ok = team.estimates_ok()
     unit, _ = choose_unit(store, team.key, "auto", estimates_ok)
     who = find_person(ctx, person)
 

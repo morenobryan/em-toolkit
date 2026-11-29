@@ -115,10 +115,11 @@ def make_row(
     segment: str | None = None,
     extras: dict[str, float | str | bool | None] | None = None,
 ) -> MetricRow:
-    """Build a row, applying catalogue gating: unconfigured sections null the value,
-    and fewer than `min_n` observations mark it `low_n` (value kept)."""
+    """Build a row, applying catalogue gating: unconfigured sections (one that needs review, or
+    estimates on a `scale: none` team) null the value, and fewer than `min_n` observations mark it `low_n` (value kept)."""
     defn = ctx.catalogue.get(metric_id)  # KeyError: metrics must have a catalogue entry
-    if any(ctx.team.section_status(s) == "needs_review" for s in defn.requires):
+    if (any(ctx.team.section_status(s) == "needs_review" for s in defn.requires)
+            or ("estimates" in defn.requires and ctx.team.unestimated)):  # Ruling S9
         status: Status = "not_configured"
         value = None
     elif n < defn.min_n:
