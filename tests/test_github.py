@@ -264,3 +264,26 @@ def test_compare_500_still_fails_sync(tmp_path):
     respx.clear()
     _mock_with_2003(httpx.Response(500))
     assert not sync_github(gh(), store, example_team(), {}, LATER).ok
+
+
+@respx.mock
+def test_shared_repo_extracts_every_configured_teams_keys(tmp_path):
+    """C1: two teams on one repo share its PR cursor, so the first team's pass must store every
+    configured team's keys, or the second team (0 new PRs) loses its links."""
+    from types import SimpleNamespace
+
+    from em.metrics.attribution import team_prs
+    from em.pipeline import _sync_source
+
+    a = example_team()
+    b = a.model_copy(update={"key": "oth", "linear_team_key": "OTH", "linear_team_id": "oth-id"})
+    mock_github(respx)
+    pulls = fx("pulls.json")
+    pulls[1]["body"] = "Implements EXA-12, unblocks OTH-7"
+    respx.get(API + R + "/pulls").mock(return_value=httpx.Response(200, json=pulls))
+    store = JsonlStore(tmp_path)
+    res = _sync_source("github", gh(), store, [a, b], {}, NOW)
+    assert res.ok
+    stored = store.load(PullRequest)
+    assert {p.number: p.linear_keys for p in stored}[42] == ["EXA-12", "OTH-7"]
+    assert [p.number for p in team_prs(SimpleNamespace(team=b, prs=stored))] == [42]

@@ -126,7 +126,7 @@ def parse_ts(s: str | None) -> datetime | None:
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
 
-def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | None, since: str):
+def _fetch_prs(client: GitHubClient, repo: str, keys: list[str], cursor: str | None, since: str):
     prs: list[PullRequest] = []
     reviews: list[PrReview] = []
     floor = cursor or since
@@ -155,7 +155,7 @@ def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | 
             first_commit_at=min(dates) if dates else None,
             additions=sum(f.get("additions", 0) for f in files),
             deletions=sum(f.get("deletions", 0) for f in files),
-            linear_keys=extract_linear_keys(f"{head_ref}\n{title}\n{body}", [team.linear_team_key]),
+            linear_keys=extract_linear_keys(f"{head_ref}\n{title}\n{body}", keys),
             reverts_shas=shas, reverts_pr=rpr, updated_at=parse_ts(updated),
             files=[f["filename"] for f in files],
         ))
@@ -247,7 +247,13 @@ def _fetch_deploys(client: GitHubClient, rc: RepoConfig, since: str, stored: lis
     return deploys
 
 
-def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime) -> SyncResult:
+def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
+                linear_keys: list[str] | None = None) -> SyncResult:
+    """Sync the team's repos. `linear_keys` are the Linear team keys extracted from each PR
+    (default: the team's own). A repo's PR cursor is shared by every team that lists the repo,
+    so the pipeline passes every configured team's key: the first team's pass is the only
+    one that sees a PR."""
+    keys = linear_keys if linear_keys is not None else [team.linear_team_key]
     since = backfill_since(now, team.backfill_months)
     old = {f"github:{rc.name}": cursors[f"github:{rc.name}"] for rc in team.repos if f"github:{rc.name}" in cursors}
     prs: list[PullRequest] = []
@@ -259,7 +265,7 @@ def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, curso
         for rc in team.repos:
             key = f"github:{rc.name}"
             cur = cursors.get(key)
-            r_prs, r_revs = _fetch_prs(client, rc.name, team, cur, since)
+            r_prs, r_revs = _fetch_prs(client, rc.name, keys, cur, since)
             prs += r_prs
             reviews += r_revs
             deploys += _fetch_deploys(client, rc, since, [d for d in stored if d.repo == rc.name])

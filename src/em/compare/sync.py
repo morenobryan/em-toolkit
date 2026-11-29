@@ -239,7 +239,9 @@ def _sync_team(entry: CompareTeam, cfg: CompareConfig, data_dir: Path, now: date
         names = ", ".join(f"{r.name} ({r.attribution})" for r in bad)
         gres = SyncResult("github", False, error=f"attribution mode unsupported for comparison teams: {names}")
     else:
-        gres = sync_github(github, target, runtime, cursors, now)  # type: ignore[arg-type]
+        # Only this team's real key: the store and cursors are its own, and any other key would be
+        # rewritten to the neutral prefix by compare_keep and read as a link to this team.
+        gres = sync_github(github, target, runtime, cursors, now, linear_keys=[real])  # type: ignore[arg-type]
         if gres.ok:
             cursors.update(gres.cursors)
     persist()
