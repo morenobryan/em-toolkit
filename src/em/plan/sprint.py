@@ -169,12 +169,11 @@ def range_text(low: float | None, high: float | None, unit: str) -> str:
 
 def sprint_json(plan: SprintPlan) -> dict:
     """Sources and counts only: no person names."""
-    return {
+    out = {
         "start": plan.start.isoformat(), "end": plan.end.isoformat(), "weeks": plan.weeks,
         "source": plan.source, "cycle_number": plan.cycle_number, "days_left": plan.days_left,
         "unit": plan.unit, "unit_reason": plan.unit_reason,
         "low": plan.low, "high": plan.high, "pulled_in": plan.pulled_in, "status": plan.status,
-        "note": plan.note,
         "capacity": {"person_days": plan.capacity.person_days, "people_out": plan.capacity.people_out,
                      "sources": plan.capacity.sources, "no_data": plan.capacity.no_data},
         "calendars_not_read": plan.calendar_unreadable,
@@ -183,3 +182,6 @@ def sprint_json(plan: SprintPlan) -> dict:
         "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}
                        for c in plan.candidates],
     }
+    if plan.note:  # only when set, so a team with history reports as before
+        out["note"] = plan.note
+    return out

@@ -468,3 +468,12 @@ def test_report_and_sprint_with_no_history_say_so(tmp_path):
     assert r.exit_code == 0 and "no history yet" in r.output
     r = runner.invoke(app, ["plan", "sprint", *_base(data)])
     assert r.exit_code == 0 and "no history yet" in r.output
+
+
+def test_report_sprint_has_no_note_key_with_history(tmp_path):
+    """The sprint `note` appears only when set (no history), so a team with history reports as before."""
+    data, _ = _data(tmp_path, [TrackedProject(linear_project_id="p1", kind="fixed_date")])
+    r = runner.invoke(app, ["plan", "report", "--json", *_base(data)])
+    assert r.exit_code == 0, r.output
+    sprint = json.loads(r.output)["sprint"]
+    assert sprint["low"] is not None and "note" not in sprint
