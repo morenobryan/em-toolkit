@@ -305,3 +305,48 @@ def test_duplicate_id_after_a_crash_loads_the_newer_copy(tmp_path, monkeypatch):
         s.upsert([issue("a", title="new", created="2026-10-03")])  # moved to the earlier partition
     assert old.exists() and (tmp_path / "raw/linear/issues/2026-10.jsonl").exists()
     assert [i.title for i in s.load(Issue)] == ["new"]
+
+
+def test_crash_after_rewriting_a_moved_records_old_partition_keeps_the_new_copy(tmp_path, monkeypatch):
+    """Review repro (dup_load_order.py): c1 moves to October while c2, still in November, changes
+    in the same upsert. A crash before the drop must not leave the stale c1 in the newer file."""
+    import time
+
+    import pytest
+
+    from em.model import Cycle
+
+    def cyc(i, start, n):
+        return Cycle(id=i, team_id="t", number=n, starts_at=datetime(*start, tzinfo=timezone.utc),
+                     ends_at=datetime(*start, 20, tzinfo=timezone.utc))
+
+    s = JsonlStore(tmp_path)
+    s.upsert([cyc("c1", (2026, 11, 3), 1), cyc("c2", (2026, 11, 10), 2)])
+    time.sleep(0.01)
+
+    def boom(*a, **k):
+        raise KeyboardInterrupt("crash")
+
+    monkeypatch.setattr(s, "_drop_moved", boom)
+    with pytest.raises(KeyboardInterrupt):
+        s.upsert([cyc("c1", (2026, 10, 27), 1), cyc("c2", (2026, 11, 10), 3)])
+    got = {c.id: c for c in JsonlStore(tmp_path).load(Cycle)}
+    assert got["c1"].starts_at == datetime(2026, 10, 27, tzinfo=timezone.utc) and got["c2"].number == 3
+
+
+def test_two_partitions_swapping_records_lose_nothing_on_a_crash(tmp_path, monkeypatch):
+    import pytest
+    s = JsonlStore(tmp_path)
+    s.upsert([issue("a", title="a0", created="2026-10-03"), issue("b", title="b0", created="2026-11-03")])
+
+    def boom(*a, **k):
+        raise KeyboardInterrupt("crash")
+
+    monkeypatch.setattr(s, "_drop_moved", boom)
+    with pytest.raises(KeyboardInterrupt):
+        s.upsert([issue("a", title="a1", created="2026-11-04"), issue("b", title="b1", created="2026-10-04")])
+    assert sorted(i.title for i in JsonlStore(tmp_path).load(Issue)) == ["a1", "b1"]
+    monkeypatch.undo()
+    s.upsert([issue("a", title="a1", created="2026-11-04"), issue("b", title="b1", created="2026-10-04")])
+    for f in (tmp_path / "raw/linear/issues").glob("*.jsonl"):
+        assert len(f.read_text().splitlines()) == 1  # one copy each after a clean upsert

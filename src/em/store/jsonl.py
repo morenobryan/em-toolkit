@@ -68,15 +68,28 @@ class JsonlStore:
                 del groups[(cls, prev)][rec.id]
             home[cls][rec.id] = part
             groups[(cls, part)][rec.id] = _line(rec)  # last write wins
+        # Each partition being written: its current lines, and the ids it holds whose incoming
+        # copy lives in another partition (moved). Partitions receiving moved records are written
+        # first; a rewrite strips a moved id once its new partition is written (two partitions
+        # swapping records leave the rest to _drop_moved). So a crash never leaves an id in no
+        # file, and the newest file never holds a stale copy.
+        current = {key: self._read_lines(self._dir(key[0]) / f"{key[1]}.jsonl") for key in groups}
+        moved = {key: [k for k in lines if home[key[0]].get(k, key[1]) != key[1]] for key, lines in current.items()}
+        receiving = {(key[0], home[key[0]][k]) for key, ids in moved.items() for k in ids}
         changed = 0
-        for (cls, part), incoming in sorted(groups.items(), key=lambda kv: (kv[0][0].ENTITY, kv[0][1])):
-            path = self._dir(cls) / f"{part}.jsonl"
-            current = self._read_lines(path)
-            diff = sum(1 for k, v in incoming.items() if current.get(k) != v)
-            if diff == 0:
+        written: set[tuple[type[Record], str]] = set()
+        for key in sorted(groups, key=lambda kv: (kv not in receiving, kv[0].ENTITY, kv[1])):
+            cls, part = key
+            incoming, lines = groups[key], current[key]
+            strip = [k for k in moved[key] if (cls, home[cls][k]) in written]
+            diff = sum(1 for k, v in incoming.items() if lines.get(k) != v)
+            written.add(key)
+            if diff == 0 and not strip:
                 continue
-            current.update(incoming)
-            atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
+            for k in strip:
+                del lines[k]
+            lines.update(incoming)
+            atomic_write(self._dir(cls) / f"{part}.jsonl", "".join(lines[k] + "\n" for k in sorted(lines)))
             changed += diff
         # Only once the new partitions are written (M7): a failure in between leaves a moved record
         # in its old partition rather than in none.
