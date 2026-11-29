@@ -9,6 +9,7 @@ from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import typer
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from em.ceremonies.capture import CaptureError, validate_capture_detail
@@ -24,6 +25,8 @@ from em.ceremonies.config import (
 from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
+from em.pipeline import select_team
+from em.workweek import DATA_CEREMONIES
 from em.cliutil import AllTeamsOpt, ConfigOpt, DataOpt, JsonOpt, emit, fail, team_files
 
 ceremonies_app = typer.Typer(help="Ceremonies (1:1s, retros, dailies).", no_args_is_help=True)
@@ -151,10 +154,21 @@ def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] =
 
 
 def _load_cer(config: Path, data: Path) -> CeremoniesConfig:
+    """The ceremonies config for the date helpers. Without the data repo's own ceremonies.yaml the
+    synthetic example is read, but its timezone is never used: the team config's timezone is, or
+    the command fails."""
     path = ceremonies_path(config, data)
     if not path.exists():
         fail(f"no ceremonies config at {path}")
-    return load_ceremonies(path)
+    cfg = load_ceremonies(path)
+    if path != Path(data) / DATA_CEREMONIES:
+        try:
+            tz = select_team(config, data, None).timezone
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            fail("no ceremonies config in the data repo and no usable team config to take the timezone from "
+                 f"({exc}); run em-ceremonies-setup or add the team config")
+        cfg = cfg.model_copy(update={"timezone": tz})
+    return cfg
 
 
 def _aware(text: str, tz: ZoneInfo, what: str) -> datetime:

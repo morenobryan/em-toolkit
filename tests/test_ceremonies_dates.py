@@ -3,6 +3,8 @@ import json
 from typer.testing import CliRunner
 
 from em.cli import app
+from em.config import save_team
+from fixtures.synth import synth_config
 
 
 def _setup(tmp_path, holidays="[]"):
@@ -11,7 +13,9 @@ def _setup(tmp_path, holidays="[]"):
     (cfgdir / "ceremonies.example.yaml").write_text(
         f"team: t\nbryan_email: b@corp.test\ntimezone: Europe/Berlin\nholidays: {holidays}\n")
     data = tmp_path / "data"
-    data.mkdir()
+    (data / "config" / "teams").mkdir(parents=True)
+    # The helpers take the timezone from the team config (never the example file's).
+    save_team(synth_config().model_copy(update={"timezone": "Europe/Berlin"}), data / "config" / "teams" / "exa.yaml")
     return ["--config", str(cfgdir), "--data", str(data), "--json"], data
 
 
@@ -73,6 +77,7 @@ def test_unset_manager_email_and_by_person(tmp_path):
 
 def test_check_fails_on_seed_values(tmp_path):
     args, data = _setup(tmp_path)
+    (data / "config" / "teams" / "exa.yaml").unlink()  # the synthetic team config holds @example.com too
     plain = args[:-1]
     (tmp_path / "config/ceremonies.example.yaml").write_text(
         "team: exa\nbryan_email: bryan@example.com\ntimezone: Europe/Berlin\n")
@@ -128,3 +133,25 @@ def test_is_past(tmp_path):
     assert _run(args, "is-past", "--at", when, "--now", "2026-11-27T15:46:00Z")[1] == {"past": True}
     assert _run(args, "is-past", "--at", "2000-01-01T00:00:00Z")[1] == {"past": True}
     assert _run(args, "is-past", "--at", "nope")[0].exit_code == 1
+
+
+def test_without_a_ceremonies_file_the_team_timezone_is_used_not_the_examples(tmp_path):
+    args, data = _setup(tmp_path)
+    save_team(synth_config().model_copy(update={"timezone": "America/New_York"}),
+              data / "config" / "teams" / "exa.yaml")
+    r, out = _run(args, "local-date", "--at", "2026-11-28T03:00:00Z")  # 22:00 on the 27th in New York
+    assert r.exit_code == 0 and out["date"] == "2026-11-27"
+
+
+def test_without_ceremonies_or_team_config_the_helpers_fail_clearly(tmp_path):
+    args, data = _setup(tmp_path)
+    (data / "config" / "teams" / "exa.yaml").unlink()
+    r, _ = _run(args, "local-date", "--at", "2026-11-28T03:00:00Z")
+    assert r.exit_code == 1 and "no usable team config" in r.output
+
+
+def test_the_data_repos_ceremonies_timezone_wins(tmp_path):
+    args, data = _setup(tmp_path)
+    (data / "config" / "ceremonies.yaml").write_text("team: t\nbryan_email: b@corp.test\ntimezone: Asia/Tokyo\n")
+    r, out = _run(args, "local-date", "--at", "2026-11-27T20:00:00Z")
+    assert out["date"] == "2026-11-28"
