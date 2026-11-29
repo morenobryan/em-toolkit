@@ -46,15 +46,15 @@ from zoneinfo import ZoneInfo
 from em.config import Person, TeamConfig
 from em.metrics.attribution import is_bot, same_login
 from em.metrics.timeline import points
-from em.model import Issue, PrReview, PullRequest, Record, TeamSettings
-from em.people.availability import TimeOffCoverage, week_availability, week_known
+from em.model import Issue, PrReview, PullRequest, Record, TeamSettings, TimeOffCoverage
+from em.people.availability import week_availability, week_known
 from em.people.config import PeopleConfig, load_people
 from em.people.roles import LevelEntry, RoleChange, level_on
 from em.people.stuck import person_status
 from em.periods import Period, weeks_between
 from em.pipeline import sync_explicit
 from em.plan.timeoff import active_time_off
-from em.stats.summary import _pct
+from em.stats.summary import percentile
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
@@ -203,7 +203,7 @@ def _samples(act: _Activity, kind: str, identity: str, lvl: str, report: str | N
         if KIND[m] != kind:
             continue
         if m == "cycle_time_small":
-            value = raw = _pct(act.cycle_days, 50)
+            value = raw = percentile(act.cycle_days, 50)
             adj = False
         else:
             value = sum(act.counts[m]) / denom if denom > 0 else None
@@ -338,7 +338,7 @@ def _range(counted: list[_Sample], cfg: PeopleConfig, weeks: int) -> dict:
         return _few(cfg)
     unadj = _unadjusted(counted)
     values = [_val(s, unadj) for s in counted]
-    return {"status": "ok", "p25": _pct(values, 25), "p75": _pct(values, 75), "n_peers": len(counted),
+    return {"status": "ok", "p25": percentile(values, 25), "p75": percentile(values, 75), "n_peers": len(counted),
             "weeks": weeks}
 
 

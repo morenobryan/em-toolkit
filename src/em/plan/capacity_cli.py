@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
-import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from em.config import TeamConfig, load_team
-from em.pipeline import load_holidays, teams_dir
+from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, TeamOpt, fail, now_or, pick_team
+from em.pipeline import load_holidays
 from em.plan.capacity import person_days
 from em.plan.timeoff import (
     TimeOffEntry,
@@ -29,46 +28,12 @@ capacity_app = typer.Typer(help="Team capacity and time off.", no_args_is_help=T
 pto_app = typer.Typer(help="Per-person time off (private data store).", no_args_is_help=True)
 capacity_app.add_typer(pto_app, name="pto")
 
-ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
-DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
-TeamOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (required with several teams).")]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
-NowOpt = Annotated[Optional[str], typer.Option("--now", help="Override the current time (ISO 8601); for tests.")]
-
-
-def _fail(msg: str, code: int = 1):
-    typer.echo(f"error: {msg}", err=True)
-    raise typer.Exit(code)
-
-
-def _now(raw: str | None) -> datetime:
-    if raw is None:
-        return datetime.now(UTC)
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
-
-
-def _team(config: Path, data: Path, team: str | None) -> TeamConfig:
-    try:
-        teams = [load_team(p) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
-    if team is not None:
-        teams = [t for t in teams if t.key == team]
-        if not teams:
-            _fail(f"unknown team: {team}")
-    if not teams:
-        _fail("no team configured: add a team with em-setup first")
-    if len(teams) > 1:
-        _fail("several teams configured; pass --team " + " | ".join(t.key for t in teams))
-    return teams[0]
-
 
 def _date(raw: str) -> date:
     try:
         return date.fromisoformat(raw)
     except ValueError:
-        _fail(f"invalid date: {raw!r} (expected YYYY-MM-DD)")
+        fail(f"invalid date: {raw!r} (expected YYYY-MM-DD)")
 
 
 def _echo_json(obj) -> None:
@@ -88,11 +53,11 @@ def pto_add(
     start_s, _, end_s = span.partition("..")
     start = _date(start_s)
     end = _date(end_s) if end_s else start
-    cfg = _team(config, data, team)
+    cfg = pick_team(config, data, team)
     try:
-        rec = add_time_off(JsonlStore(data), cfg, person, start, end, half, _now(now), note)
+        rec = add_time_off(JsonlStore(data), cfg, person, start, end, half, now_or(now), note)
     except ValueError as exc:
-        _fail(str(exc))
+        fail(str(exc))
     typer.echo(f"added: {rec.id}")
 
 
@@ -100,8 +65,8 @@ def pto_add(
 def pto_remove(id: Annotated[str, typer.Argument(help="Record id, as shown by `pto list`.")],
                data: DataOpt = Path("data"), now: NowOpt = None) -> None:
     """Remove a time-off record (kept as a tombstone)."""
-    if not remove_time_off(JsonlStore(data), id, _now(now)):
-        _fail(f"no active time-off record {id!r}")
+    if not remove_time_off(JsonlStore(data), id, now_or(now)):
+        fail(f"no active time-off record {id!r}")
     typer.echo(f"removed: {id}")
 
 
@@ -133,18 +98,18 @@ def pto_import(
     """Sync calendar or HR time off for a window (never touches manual records). Only the
     `--people` given have their records replaced; the others' are kept."""
     if source not in ("calendar", "hr"):
-        _fail("source must be calendar or hr")
+        fail("source must be calendar or hr")
     if source == "calendar" and people is None:
-        _fail("--source calendar needs --people: the ids of the members whose calendars were read")
+        fail("--source calendar needs --people: the ids of the members whose calendars were read")
     read = [p.strip() for p in people.split(",") if p.strip()] if people is not None else None
     window = (_date(from_), _date(to))
-    cfg = _team(config, data, team)
+    cfg = pick_team(config, data, team)
     store = JsonlStore(data)
     try:
         entries = TypeAdapter(list[TimeOffEntry]).validate_json(Path(file).read_text(encoding="utf-8"))
-        changed = import_time_off(store, cfg, entries, source, window, _now(now), read)  # type: ignore[arg-type]
+        changed = import_time_off(store, cfg, entries, source, window, now_or(now), read)  # type: ignore[arg-type]
     except (ValidationError, ValueError, OSError) as exc:
-        _fail(f"invalid input: {exc}")
+        fail(f"invalid input: {exc}")
     typer.echo(f"{changed} records changed")
     if source == "calendar" and (n := calendar_unreadable(store)):
         typer.echo(unreadable_text(n))
@@ -159,11 +124,11 @@ def capacity_show(
 ) -> None:
     """Show person-days, people out and sources for [from, to). Names never appear."""
     start, end = _date(from_), _date(to)
-    cfg = _team(config, data, team)
+    cfg = pick_team(config, data, team)
     try:
         holidays = load_holidays(config, data)
     except Exception as exc:  # fail rather than silently planning with no holidays
-        _fail(f"cannot load holidays: {exc}")
+        fail(f"cannot load holidays: {exc}")
     store = JsonlStore(data)
     cap = person_days(cfg, start, end, holidays, active_time_off(store))
     out = {"from": start.isoformat(), "to": end.isoformat(), "person_days": round(cap.person_days, 2),

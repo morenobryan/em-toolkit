@@ -5,7 +5,6 @@ format. Nothing is computed while rendering, and only the "Built" text depends o
 
 from __future__ import annotations
 
-import html
 import json
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -13,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 from em.config import Catalogue, TeamConfig
 from em.health.colour import (
-    SPARKLINE_LEN,
     AreaColour,
     Colour,
     MetricColour,
@@ -25,6 +23,7 @@ from em.health.colour import (
 from em.health.config import HealthConfig
 from em.health.rows import latest_rows
 from em.health.stale import Staleness, stale_after, staleness
+from em.render import CSS, STALE_SCRIPT, escape, format_value, sparkline, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
@@ -117,36 +116,6 @@ def render_json(model: DashboardModel) -> str:
 
 # --------------------------------------------------------------------------- html
 
-CSS = """
-:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#1c2128;--muted:#5b6573;--card:#fff;--line:#d8dde3;
---red:#b42318;--yellow:#946200;--green:#1a7f37;--grey:#5b6573;--banner:#fff4d6}
-@media (prefers-color-scheme:dark){:root{--bg:#12161b;--fg:#e6e9ed;--muted:#a0a9b5;--card:#1b2128;
---line:#323a44;--red:#ff8b82;--yellow:#e3b341;--green:#56d364;--grey:#a0a9b5;--banner:#3a3014}}
-*{box-sizing:border-box}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);
-font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1100px;margin:0 auto}
-h1{margin:0 0 4px;font-size:1.5rem}
-.meta{color:var(--muted);font-size:.875rem;margin:0 0 12px}
-.banner{background:var(--banner);border:1px solid var(--yellow);border-radius:8px;padding:8px 12px;margin:0 0 12px}
-.overall{font-size:1.25rem;font-weight:600;margin:0 0 12px}
-.ribbon{list-style:none;margin:0 0 16px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.ribbon li{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-@media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:600px){.grid{grid-template-columns:1fr}}
-details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
-summary{cursor:pointer;font-weight:600}
-.red{color:var(--red)}.yellow{color:var(--yellow)}.green{color:var(--green)}.grey{color:var(--grey)}
-ul.metrics{list-style:none;margin:8px 0 0;padding:0}
-ul.metrics li{padding:6px 0;border-top:1px solid var(--line)}
-.id{font-weight:600}.reason{display:block;color:var(--muted);font-size:.875rem}
-.note{display:block;color:var(--muted);font-size:.8125rem;font-style:italic}
-svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
-svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
-svg.spark circle{fill:currentColor}
-""".strip()
-
 # Added to the page only when the learning section is shown, so the page without it is unchanged.
 LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
                 ".learning table{border-collapse:collapse;width:100%}"
@@ -155,86 +124,26 @@ LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
-# Ruling Q7: the page's one inline script (no external scripts, spec §7.6). Constant text: only the
-# banner's data attributes change with the build time.
-STALE_SCRIPT = (
-    '<script>(function(){var b=document.getElementById("stale-check");'
-    'if(!b)return;var t=Date.parse(b.dataset.staleAfter);'
-    'if(!isNaN(t)&&Date.now()>=t){b.textContent="Data may be out of date: the page has not refreshed since "'
-    '+b.dataset.built;b.hidden=false}})();</script>'
-)
-
-
-def _e(s: object) -> str:
-    return html.escape(str(s))
-
-
-def _stamp(dt: datetime, tz: str) -> str:
-    return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
-
-
 def _tag(colour: str) -> str:
-    return f'<span class="{_e(colour)}">{SYMBOLS[colour]} {LABELS[colour]}</span>'
-
-
-def sparkline(values: list[float | None], length: int = SPARKLINE_LEN, label: str = "periods") -> str:
-    """Inline SVG: one polyline per run of consecutive values (None breaks the line), right-aligned
-    on `length` slots."""
-    w, h, pad = 120.0, 24.0, 3.0
-    vals = values[-length:]
-    offset = length - len(vals)
-    known = [v for v in vals if v is not None]
-    lo, hi = (min(known), max(known)) if known else (0.0, 0.0)
-
-    def pt(i: int, v: float) -> tuple[float, float]:
-        x = pad + (i + offset) * (w - 2 * pad) / (length - 1)
-        y = h / 2 if hi == lo else h - pad - (v - lo) * (h - 2 * pad) / (hi - lo)
-        return x, y
-
-    runs: list[list[tuple[float, float]]] = []
-    cur: list[tuple[float, float]] = []
-    for i, v in enumerate(vals):
-        if v is None:
-            if cur:
-                runs.append(cur)
-            cur = []
-        else:
-            cur.append(pt(i, v))
-    if cur:
-        runs.append(cur)
-    parts = []
-    for run in runs:
-        if len(run) == 1:
-            parts.append(f'<circle cx="{run[0][0]:.1f}" cy="{run[0][1]:.1f}" r="2"/>')
-        else:
-            parts.append('<polyline points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in run) + '"/>')
-    return (f'<svg class="spark" viewBox="0 0 {w:g} {h:g}" role="img" aria-label="Last {length} '
-            f'{label}">' + "".join(parts) + "</svg>")
-
-
-def _value(value: float, unit: str) -> str:
-    """A fraction as a whole percentage ("23%"); anything else as the number and its unit."""
-    if unit == "fraction":
-        return f"{value * 100:.0f}%"
-    return f"{value:g}{(' ' + _e(unit)) if unit else ''}"
+    return f'<span class="{escape(colour)}">{SYMBOLS[colour]} {LABELS[colour]}</span>'
 
 
 def _metric_li(m: MetricColour) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     value = ""
     if m.value is not None and not health:
-        value = f" <span>{_value(m.value, m.unit)}</span>"
-    note = f'<span class="note">{_e(HEALTH_CHECK_NOTE)}</span>' if health else ""
-    period = f" ({_e(m.period)})" if m.period and not health else ""
-    return (f'<li><span class="id">{_e(m.metric_id)}</span>{value}{period} '
+        value = f" <span>{format_value(m.value, m.unit)}</span>"
+    note = f'<span class="note">{escape(HEALTH_CHECK_NOTE)}</span>' if health else ""
+    period = f" ({escape(m.period)})" if m.period and not health else ""
+    return (f'<li><span class="id">{escape(m.metric_id)}</span>{value}{period} '
             f'{_tag(m.colour)}{sparkline(m.sparkline)}'
-            f'<span class="reason">{_e(m.reason)}</span>{note}</li>')
+            f'<span class="reason">{escape(m.reason)}</span>{note}</li>')
 
 
 def _tile(a: AreaColour, rank: int | None) -> str:
     badge = f" {BADGES[rank]}" if rank else ""
     items = "".join(_metric_li(m) for m in a.metrics)
-    return (f'<details><summary>{_tag(a.colour)} {_e(a.name)}{badge}</summary>'
+    return (f'<details><summary>{_tag(a.colour)} {escape(a.name)}{badge}</summary>'
             f'<ul class="metrics">{items}</ul></details>')
 
 
@@ -252,27 +161,27 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
                 continue
             mid, u = m["metric"], units.get(m["metric"], "")
             n = max(n, m.get("n_teams") or 0)
-            rows.append(f"<tr><td>{_e(d.label(mid))}</td><td>{d.fmt_value(d.ours_value(m['ours']), mid, u)}</td>"
-                        f"<td>{d.fmt_range(m['p25'], m['p75'], mid, u)}</td><td>{_e(m['n_teams'])}</td>"
-                        f"<td>{_e(d.POSITION_WORDS.get(m['position'], ''))}</td></tr>")
+            rows.append(f"<tr><td>{escape(d.label(mid))}</td><td>{d.fmt_value(d.ours_value(m['ours']), mid, u)}</td>"
+                        f"<td>{d.fmt_range(m['p25'], m['p75'], mid, u)}</td><td>{escape(m['n_teams'])}</td>"
+                        f"<td>{escape(d.POSITION_WORDS.get(m['position'], ''))}</td></tr>")
     if not rows:
         return ""
     gaps = []
     for g in learning.get("gaps", []):
         mid, u = g["metric"], units.get(g["metric"], "")
         r = g["range"]
-        gaps.append(f'<li><span class="id">{_e(d.label(mid))}</span>: ours '
+        gaps.append(f'<li><span class="id">{escape(d.label(mid))}</span>: ours '
                     f'{d.fmt_value(d.ours_value(g["ours"]), mid, u)}; company range '
                     f'{d.fmt_range(r["p25"], r["p75"], mid, u)}; top-quarter teams: '
                     f'{d.fmt_value(g["top_quarter"], mid, u, sig=d.COMPANY_SIGNIFICANT)}'
-                    f'<span class="reason">{_e(g["why"])}</span><span class="reason">{_e(g["practice"])}</span></li>')
-    div = [f'<li>{_e(d.label(x["metric"]))}: ours {_e(d.TREND_WORDS[x["our_trend"]])}, company '
-           f'{_e(d.TREND_WORDS[x["company_trend"]])}</li>' for x in learning.get("diverging", [])]
-    meta = [f"Last {_e(learning.get('window_weeks'))} weeks"]
+                    f'<span class="reason">{escape(g["why"])}</span><span class="reason">{escape(g["practice"])}</span></li>')
+    div = [f'<li>{escape(d.label(x["metric"]))}: ours {escape(d.TREND_WORDS[x["our_trend"]])}, company '
+           f'{escape(d.TREND_WORDS[x["company_trend"]])}</li>' for x in learning.get("diverging", [])]
+    meta = [f"Last {escape(learning.get('window_weeks'))} weeks"]
     if learning.get("company_data_as_of"):
-        meta.append(f"Company data as of {_e(_stamp(datetime.fromisoformat(learning['company_data_as_of']), tz))}")
+        meta.append(f"Company data as of {escape(stamp(datetime.fromisoformat(learning['company_data_as_of']), tz))}")
     if learning.get("excluded_teams"):
-        meta.append(_e(d.excluded_text(learning["excluded_teams"])))
+        meta.append(escape(d.excluded_text(learning["excluded_teams"])))
     return ('<section class="learning"><h2>Learning from other teams</h2>\n'
             f'<p class="meta">{" · ".join(meta)}</p>\n'
             '<div class="tw"><table><thead><tr><th>Metric</th><th>Ours</th><th>Company range</th><th>Teams</th>'
@@ -280,7 +189,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             + (f'<h3>Biggest gaps</h3>\n<ul class="metrics">{"".join(gaps)}</ul>\n' if gaps else "")
             + '<h3>Diverging trends</h3>\n'
             + (f'<ul class="metrics">{"".join(div)}</ul>\n' if div else '<p class="meta">None in the window.</p>\n')
-            + f'<p class="meta">{_e(LEARNING_FOOTER.format(n=n))}</p></section>\n')
+            + f'<p class="meta">{escape(LEARNING_FOOTER.format(n=n))}</p></section>\n')
 
 
 def render_html(model: DashboardModel) -> str:
@@ -289,19 +198,19 @@ def render_html(model: DashboardModel) -> str:
     css = CSS + ("\n" + LEARNING_CSS if learning else "")
     colour, reds, yellows = model.overall
     ranks = {a.area_id: i for i, a, _ in model.address_first}
-    asof = (f"Data as of {_stamp(model.data_as_of, model.timezone)}" if model.data_as_of
+    asof = (f"Data as of {stamp(model.data_as_of, model.timezone)}" if model.data_as_of
             else "Data as of: no successful sync yet")
     banner = ""
     if model.stale.stale:
-        banner = f'<p class="banner" role="alert">Data may be out of date: {_e(model.stale.reason)}</p>'
+        banner = f'<p class="banner" role="alert">Data may be out of date: {escape(model.stale.reason)}</p>'
     elif model.stale_after is not None:
         after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
-        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{_e(after)}" '
-                  f'data-built="{_e(_stamp(model.built_at, model.timezone))}"></p>')
+        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
+                  f'data-built="{escape(stamp(model.built_at, model.timezone))}"></p>')
     ribbon = ""
     if model.address_first:
         ribbon = ('<ul class="ribbon" aria-label="Address first">'
-                  + "".join(f"<li>{BADGES[i]} {_e(a.name)} {_tag(a.colour)}: {_e(m.reason)}</li>"
+                  + "".join(f"<li>{BADGES[i]} {escape(a.name)} {_tag(a.colour)}: {escape(m.reason)}</li>"
                             for i, a, m in model.address_first) + "</ul>")
     tiles = "".join(_tile(a, ranks.get(a.area_id)) for a in model.areas)
     return (
@@ -310,8 +219,8 @@ def render_html(model: DashboardModel) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<title>Team health</title>"
         f"<style>{css}</style></head><body><main>\n"
-        f"<h1>{_e(model.team)}</h1>\n"
-        f'<p class="meta">{_e(asof)} · Built {_e(_stamp(model.built_at, model.timezone))}</p>\n'
+        f"<h1>{escape(model.team)}</h1>\n"
+        f'<p class="meta">{escape(asof)} · Built {escape(stamp(model.built_at, model.timezone))}</p>\n'
         f"{banner}\n"
         f'<p class="overall">Overall: {_tag(colour)} · {reds} red, {yellows} yellow areas</p>\n'
         f"{ribbon}\n"

@@ -16,8 +16,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from em.model import Record, UtcDatetime
-from em.people.availability import TimeOffCoverage
+from em.model import Record, UtcDatetime, TimeOffCoverage
 from em.people.roles import LevelEntry, RoleChange
 from em.store.jsonl import JsonlStore
 

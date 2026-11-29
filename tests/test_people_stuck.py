@@ -6,8 +6,7 @@ from typer.testing import CliRunner
 
 from em.cli import app
 from em.config import save_team
-from em.model import IssueComment
-from em.people.availability import TimeOffCoverage
+from em.model import IssueComment, TimeOffCoverage
 from em.people.config import PeopleConfig, StuckConfig, save_people, writable_people_path
 from em.people.questions import SLIPPING_QUESTIONS, STUCK_QUESTIONS, pick
 from em.people.stuck import last_movement, person_status, stuck_issues, waiting_issues

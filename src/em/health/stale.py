@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import is_working_day
+from em.calendar import is_working_day
 from em.health.config import HealthConfig
 
 

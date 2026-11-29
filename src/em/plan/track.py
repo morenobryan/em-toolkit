@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import ClassVar, Literal
 from zoneinfo import ZoneInfo
 
-from em.ceremonies.workdays import is_working_day, next_working_day, previous_working_day
+from em.calendar import is_working_day, next_working_day, previous_working_day
 from em.compute import write_snapshots
 from em.config import TeamConfig
 from em.health.followthrough import point_in_time_row

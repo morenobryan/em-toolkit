@@ -160,7 +160,7 @@ def _cycles_and_projects(team: dict) -> tuple[list[Cycle], list[Project], list[P
     return cycles, projects, milestones
 
 
-def _parse_settings(team: dict):
+def parse_settings(team: dict):
     ts = TeamSettings(
         id=team["id"],
         estimation_type=team["issueEstimationType"],
@@ -178,7 +178,7 @@ def _next_cursor(conn: dict) -> str | None:
     return info.get("endCursor") if info.get("hasNextPage") else None
 
 
-def _fetch_team(client: LinearClient, team_id: str) -> dict:
+def fetch_team(client: LinearClient, team_id: str) -> dict:
     """The team with every sub-connection fully paginated (nodes merged into one list)."""
     data = client.query(SETTINGS_QUERY, {"teamId": team_id})
     if not data.get("team"):
@@ -201,7 +201,7 @@ def _fetch_team(client: LinearClient, team_id: str) -> dict:
 
 
 def fetch_settings(client: LinearClient, team_id: str):
-    return _parse_settings(_fetch_team(client, team_id))
+    return parse_settings(fetch_team(client, team_id))
 
 
 _EVENT_FIELDS = (
@@ -292,8 +292,8 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         since = backfill_since(now, team.backfill_months)
     try:
         issues, events, comments = fetch_issues(client, team.linear_team_id, since)
-        team_node = _fetch_team(client, team.linear_team_id)
-        settings, states, labels, users = _parse_settings(team_node)
+        team_node = fetch_team(client, team.linear_team_id)
+        settings, states, labels, users = parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")

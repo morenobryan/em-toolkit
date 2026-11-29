@@ -18,9 +18,10 @@ from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
 from em.ceremonies.config import CAPABILITY_KEYS, CeremoniesConfig, ceremonies_path, load_ceremonies, save_ceremonies, writable_ceremonies_path
+from em.cliutil import ConfigOpt, DataOpt, JsonOpt, NowOpt, emit, fail, now_or, one_team, team_files, tokens
 from em.compute import ISSUE_AREAS, build_context, compute_all, write_snapshots
 from em.config import (
-    SECTIONS, ProcessChange, TeamConfig, load_catalogue, load_storage, load_team, save_team,
+    SECTIONS, ProcessChange, load_catalogue, load_storage, load_team, save_team,
 )
 from em.datarepo import DataRepoError, pull, push
 from em.health.config import load_after_hours
@@ -31,11 +32,9 @@ from em.people.cli import register as register_people
 from em.plan.capacity_cli import capacity_app
 from em.compare.cli import compare_app
 from em.plan.cli import plan_app
-from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run, teams_dir
+from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, load_holidays, run
 from em.query import describe, rows
 from em.runlog import RunRecord, last_success
-from em.sources.github import GitHubClient
-from em.sources.linear import LinearClient
 from em.store.jsonl import JsonlStore
 from em.store.sqlite import rebuild
 from em.team import fit_ramp_curve
@@ -65,51 +64,10 @@ app.add_typer(plan_app, name="plan")
 app.add_typer(capacity_app, name="capacity")
 app.add_typer(compare_app, name="compare")
 
-ConfigOpt = Annotated[Path, typer.Option("--config", help="Config directory.")]
-DataOpt = Annotated[Path, typer.Option("--data", help="Data directory.")]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output (sorted keys).")]
-NowOpt = Annotated[Optional[str], typer.Option("--now", help="Override the current time (ISO 8601); for tests.")]
 TeamOpt = Annotated[Optional[str], typer.Option("--team", help="Team key (default: every team).")]
 
 
 # ------------------------------------------------------------------ helpers
-
-
-def _emit(obj, as_json: bool, human) -> None:
-    if as_json:
-        typer.echo(json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False, default=str))
-    else:
-        human(obj)
-
-
-def _fail(msg: str, code: int = 1):
-    typer.echo(f"error: {msg}", err=True)
-    raise typer.Exit(code)
-
-
-def _now(raw: str | None) -> datetime:
-    if raw is None:
-        return datetime.now(UTC)
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
-
-
-def _team_files(config: Path, data: Path, team: str | None = None) -> list[tuple[Path, TeamConfig]]:
-    """(path, config) of each team file, from <data>/config/teams when it exists (Ruling R10),
-    else <config>/teams. Commands that change a team write back to the same path."""
-    out = [(p, load_team(p)) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
-    if team is not None:
-        out = [(p, t) for p, t in out if t.key == team]
-        if not out:
-            _fail(f"unknown team: {team}")
-    return out
-
-
-def _tokens(sources: set[str]):
-    linear = os.environ.get("LINEAR_API_KEY")
-    github = os.environ.get("GITHUB_TOKEN")
-    return (LinearClient(linear) if linear and "linear" in sources else None,
-            GitHubClient(github) if github and "github" in sources else None)
 
 
 def _contexts(config: Path, data: Path, now: datetime, team: str | None):
@@ -119,7 +77,7 @@ def _contexts(config: Path, data: Path, now: datetime, team: str | None):
     holidays = load_holidays(config, data)
     hours = load_after_hours(config)
     return store, [(t, build_context(store, t, catalogue, now, freshness, holidays, hours))
-                   for _, t in _team_files(config, data, team)]
+                   for _, t in team_files(config, data, team)]
 
 
 def _record_dict(rec: RunRecord) -> dict:
@@ -149,7 +107,7 @@ def data_pull(config: ConfigOpt = Path("config"), data: DataOpt = Path("data")) 
         # EM_DATA_REMOTE overrides the remote URL (tests use a local bare repo).
         path = pull(_storage(config, data), remote_url=os.environ.get("EM_DATA_REMOTE"))
     except (subprocess.CalledProcessError, DataRepoError) as e:
-        _fail(f"data pull failed: {getattr(e, 'stderr', None) or e}")
+        fail(f"data pull failed: {getattr(e, 'stderr', None) or e}")
     typer.echo(f"data branch ready at {path}")
 
 
@@ -162,7 +120,7 @@ def data_push(
     try:
         pushed = push(_storage(config, data), message)
     except (subprocess.CalledProcessError, DataRepoError) as e:
-        _fail(f"data push failed: {e}")
+        fail(f"data push failed: {e}")
     typer.echo("pushed" if pushed else "nothing to push")
 
 
@@ -179,11 +137,11 @@ def sync(
 ) -> None:
     """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
     if source is not None and source not in SOURCES:
-        _fail(f"unknown source: {source} (expected one of {', '.join(SOURCES)})")
+        fail(f"unknown source: {source} (expected one of {', '.join(SOURCES)})")
     wanted = {source} if source else set(SOURCES)
-    linear, github = _tokens(wanted)
-    rec = run(config, data, _now(now), linear, github, wanted, compute=False, full_history=full_history)
-    _emit(_record_dict(rec), json_out, _print_run)
+    linear, github = tokens(wanted)
+    rec = run(config, data, now_or(now), linear, github, wanted, compute=False, full_history=full_history)
+    emit(_record_dict(rec), json_out, _print_run)
     raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
 
 
@@ -196,7 +154,7 @@ def compute(
     teams, catalogue, bands = load_config(config, data)
     store = JsonlStore(data)
     last = last_success(store)
-    res = compute_all(store, teams, catalogue, _now(now), data_as_of(last), set(), last, bands,
+    res = compute_all(store, teams, catalogue, now_or(now), data_as_of(last), set(), last, bands,
                       load_holidays(config, data), after_hours=load_after_hours(config))
     rebuild(store, data / "cache.sqlite")
     out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
@@ -206,7 +164,7 @@ def compute(
         for p in o["proposals"]:
             typer.echo(f"proposed process change {p['date']}: {p['note']}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 @app.command("run")
@@ -215,9 +173,9 @@ def run_cmd(
     now: NowOpt = None,
 ) -> None:
     """Sync, compute, rebuild the cache and log the run. Exit code: 0 ok, 2 partial, 1 failed."""
-    linear, github = _tokens(set(SOURCES))
-    rec = run(config, data, _now(now), linear, github)
-    _emit(_record_dict(rec), json_out, _print_run)
+    linear, github = tokens(set(SOURCES))
+    rec = run(config, data, now_or(now), linear, github)
+    emit(_record_dict(rec), json_out, _print_run)
     raise typer.Exit({"ok": 0, "partial": 2, "failed": 1}[rec.status])
 
 
@@ -239,17 +197,17 @@ def query(
         items = [{"id": m.id, "area": m.area, "unit": m.unit, "period_kind": m.period_kind,
                   "cross_team_safe": m.cross_team_safe}
                  for m in catalogue.metrics]
-        _emit(items, json_out, lambda xs: [typer.echo(f"{x['id']:40s} {x['unit']:10s} {x['period_kind']}")
+        emit(items, json_out, lambda xs: [typer.echo(f"{x['id']:40s} {x['unit']:10s} {x['period_kind']}")
                                            for x in xs])
         return
     if describe_:
         if not metric:
-            _fail("--describe needs a METRIC")
+            fail("--describe needs a METRIC")
         try:
             info = describe(catalogue, metric)
         except KeyError:
-            _fail(f"unknown metric: {metric}")
-        _emit(info, json_out, lambda d: [typer.echo(f"{k}: {v}") for k, v in sorted(d.items())])
+            fail(f"unknown metric: {metric}")
+        emit(info, json_out, lambda d: [typer.echo(f"{k}: {v}") for k, v in sorted(d.items())])
         return
     store = JsonlStore(data)
     db = data / "cache.sqlite"
@@ -262,7 +220,7 @@ def query(
             typer.echo(f"{r['metric_id']} {r['team']} {r['period']}{seg} value={r['value']} "
                        f"n={r['n']} status={r['status']}")
 
-    _emit(result, json_out, human)
+    emit(result, json_out, human)
 
 
 # ----------------------------------------------------------------- forecast
@@ -270,21 +228,21 @@ def query(
 
 def _forecast(config, data, now, team, unit, json_out, fn) -> None:
     if unit not in ("items", "points"):
-        _fail("--unit must be items or points")
-    _, ctxs = _contexts(config, data, _now(now), team)
+        fail("--unit must be items or points")
+    _, ctxs = _contexts(config, data, now_or(now), team)
     out = {}
     for t, ctx in ctxs:
         try:
             f = fn(ctx)
         except ValueError as e:
-            _fail(f"{t.key}: cannot forecast ({e})")
+            fail(f"{t.key}: cannot forecast ({e})")
         out[t.key] = {"p50": f.p50, "p85": f.p85, "p95": f.p95, "unit": unit}
 
     def human(o):
         for key, f in o.items():
             typer.echo(f"{key} ({f['unit']}): P50 {f['p50']:g}  P85 {f['p85']:g}  P95 {f['p95']:g}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 @forecast_app.command("how-many")
@@ -320,8 +278,8 @@ def ramp_fit(
     now: NowOpt = None,
 ) -> None:
     """Fit the ramp-up curve from joiners' completions (needs >= 4 joiners with 6 months of data)."""
-    store, ctxs = _contexts(config, data, _now(now), team)
-    paths = {t.key: p for p, t in _team_files(config, data, team)}
+    store, ctxs = _contexts(config, data, now_or(now), team)
+    paths = {t.key: p for p, t in team_files(config, data, team)}
     out: dict = {}
     for t, ctx in ctxs:
         by_linear = {p.linear_id: p.id for p in t.people if p.linear_id}
@@ -347,7 +305,7 @@ def ramp_fit(
                 typer.echo(f"{key}: {', '.join(f'{x:.2f}' for x in r['fitted'])}"
                            + (" (written)" if r["written"] else " (not written; use --write)"))
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 # ----------------------------------------------------------------- baseline
@@ -369,15 +327,15 @@ def baseline_reset(
     try:
         day = date.fromisoformat(from_)
     except ValueError:
-        _fail(f"--from must be YYYY-MM-DD, got {from_}")
+        fail(f"--from must be YYYY-MM-DD, got {from_}")
     if metric != "all":
         catalogue = load_catalogue(config / "metrics.yaml")
         try:
             catalogue.get(metric)
         except KeyError:
-            _fail(f"unknown metric: {metric}")
+            fail(f"unknown metric: {metric}")
     store = JsonlStore(data)
-    for path, t in _team_files(config, data, team):
+    for path, t in team_files(config, data, team):
         t.process_changes.append(ProcessChange(date=day, note=note, metrics="all" if metric == "all" else [metric]))
         save_team(t, path)
         if series_start:
@@ -395,7 +353,7 @@ def baseline_reset(
 def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                   json_out: JsonOpt = False) -> None:
     """Review status of each config section."""
-    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in _team_files(config, data, team)}
+    out = {t.key: {s: t.section_status(s) for s in (*SECTIONS, "timezone")} for _, t in team_files(config, data, team)}
 
     def human(o):
         for key, secs in o.items():
@@ -403,7 +361,7 @@ def config_status(team: TeamOpt = None, config: ConfigOpt = Path("config"), data
             for s, st in secs.items():
                 typer.echo(f"  {s:12s} {st}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 @config_app.command("set-status")
@@ -416,11 +374,11 @@ def config_set_status(
 ) -> None:
     """Set a section's (or one repo's/person's) review status."""
     if section not in (*SECTIONS, "timezone"):
-        _fail(f"unknown section: {section}")
+        fail(f"unknown section: {section}")
     if status not in ("detected", "confirmed", "needs_review"):
-        _fail(f"unknown status: {status}")
+        fail(f"unknown status: {status}")
     touched = 0
-    for path, t in _team_files(config, data, team):
+    for path, t in team_files(config, data, team):
         if section == "timezone":
             if entry is not None:
                 continue
@@ -444,7 +402,7 @@ def config_set_status(
             touched += 1
             typer.echo(f"{t.key}: {section}{'/' + entry if entry else ''} -> {status}")
     if not touched:
-        _fail("nothing matched" + (f" entry {entry}" if entry else ""))
+        fail("nothing matched" + (f" entry {entry}" if entry else ""))
 
 
 # ------------------------------------------------------------------- detect
@@ -468,13 +426,13 @@ def detect(
     from em.detect import detect_team, merge_team, review_items
     from em.sources import SourceError
 
-    linear, github = _tokens({"linear", "github"})
+    linear, github = tokens({"linear", "github"})
     if linear is None or github is None:
-        _fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
+        fail("LINEAR_API_KEY and GITHUB_TOKEN must be set")
     try:
-        cfg, todo = detect_team(linear, github, team_key, _now(now))
+        cfg, todo = detect_team(linear, github, team_key, now_or(now))
     except SourceError as e:
-        _fail(str(e))
+        fail(str(e))
     target = out if out is not None else (data / DATA_TEAMS / f"{cfg.key}.yaml" if write else None)
     if target is not None:
         # A team file kept in the code repo by an older setup is merged once, so its
@@ -492,7 +450,7 @@ def detect(
         for t in o["needs_review"]:
             typer.echo(f"  - {t}")
 
-    _emit({"needs_review": sorted(todo), "path": str(target) if target else None}, json_out, human)
+    emit({"needs_review": sorted(todo), "path": str(target) if target else None}, json_out, human)
 
 
 # ------------------------------------------------------------------ ceremonies
@@ -505,9 +463,9 @@ def ceremonies_show(config: ConfigOpt = Path("config"), data: DataOpt = Path("da
     import yaml
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     cfg = load_ceremonies(path)
-    _emit(cfg.model_dump(mode="json"), as_json,
+    emit(cfg.model_dump(mode="json"), as_json,
           lambda d: typer.echo(f"# read {path} ({'example fallback' if path.name == 'ceremonies.example.yaml' else 'data repo'})\n"
                                + yaml.safe_dump(d, sort_keys=False)))
 
@@ -517,9 +475,9 @@ def ceremonies_set_capability(key: str, value: str, config: ConfigOpt = Path("co
                               data: DataOpt = Path("data")) -> None:
     """Record a connector capability: ok, missing or unknown."""
     if key not in CAPABILITY_KEYS:
-        _fail(f"unknown capability {key!r}; expected one of {', '.join(CAPABILITY_KEYS)}")
+        fail(f"unknown capability {key!r}; expected one of {', '.join(CAPABILITY_KEYS)}")
     if value not in ("ok", "missing", "unknown"):
-        _fail("value must be ok, missing or unknown")
+        fail("value must be ok, missing or unknown")
     path = writable_ceremonies_path(config, data)
     cfg = load_ceremonies(path)
     cfg.capabilities[key] = value  # type: ignore[assignment]
@@ -537,7 +495,7 @@ def _edit_ceremonies(config: Path, data: Path, mutate) -> None:
             return
         cfg = CeremoniesConfig.model_validate(raw)
     except (_VE, KeyError, ValueError) as exc:
-        _fail(f"rejected: {exc}")
+        fail(f"rejected: {exc}")
     save_ceremonies(cfg, path)
 
 
@@ -551,7 +509,7 @@ def ceremonies_set_notion(key: str, value: str, config: ConfigOpt = Path("config
                           data: DataOpt = Path("data")) -> None:
     """Record a Notion database id (or the template id) in the data-repo config."""
     if key not in _NOTION_KEYS:
-        _fail(f"unknown notion key {key!r}; expected one of {', '.join(_NOTION_KEYS)}")
+        fail(f"unknown notion key {key!r}; expected one of {', '.join(_NOTION_KEYS)}")
     _edit_ceremonies(config, data, lambda raw: raw["notion"].__setitem__(key, value))
     typer.echo(f"notion.{key}: {value}")
 
@@ -583,11 +541,11 @@ def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] =
     parts = key.split(".")
     ok = key in _SETTABLE or (len(parts) == 3 and parts[0] == "notes" and parts[1] in ("by_type", "by_person"))
     if not ok:
-        _fail(f"unknown key {key!r}; expected one of {', '.join(_SETTABLE)}, notes.by_type.<type>, notes.by_person.<id>")
+        fail(f"unknown key {key!r}; expected one of {', '.join(_SETTABLE)}, notes.by_type.<type>, notes.by_person.<id>")
     if unset == (value is not None):
-        _fail("give exactly one of VALUE or --unset")
+        fail("give exactly one of VALUE or --unset")
     if unset and not (key == "manager_email" or len(parts) == 3):
-        _fail(f"{key} is required and cannot be unset")
+        fail(f"{key} is required and cannot be unset")
 
     def mutate(raw):
         node = raw
@@ -620,7 +578,7 @@ def ceremonies_set(key: str, value: Annotated[Optional[str], typer.Argument()] =
 def _load_cer(config: Path, data: Path) -> CeremoniesConfig:
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     return load_ceremonies(path)
 
 
@@ -628,7 +586,7 @@ def _aware(text: str, tz: ZoneInfo, what: str) -> datetime:
     try:
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
-        _fail(f"invalid {what} {text!r}; expected an ISO datetime")
+        fail(f"invalid {what} {text!r}; expected an ISO datetime")
     return dt.astimezone(tz) if dt.tzinfo else dt.replace(tzinfo=tz)
 
 
@@ -637,12 +595,12 @@ def ceremonies_capture_window(now: Annotated[str, typer.Option("--now", help="IS
                               config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                               json_out: JsonOpt = False) -> None:
     """Start (00:00 local) of the previous working day before --now: fetch events ended since then."""
-    from em.ceremonies.workdays import previous_working_day
+    from em.calendar import previous_working_day
     cfg = _load_cer(config, data)
     tz = ZoneInfo(cfg.timezone)
     day = previous_working_day(_aware(now, tz, "--now").date(), cfg.holidays)
     out = {"fetch_since": datetime.combine(day, time(0, 0), tzinfo=tz).isoformat()}
-    _emit(out, json_out, lambda o: typer.echo(o["fetch_since"]))
+    emit(out, json_out, lambda o: typer.echo(o["fetch_since"]))
 
 
 @ceremonies_app.command("notes-cutoff")
@@ -651,14 +609,14 @@ def ceremonies_notes_cutoff(ended: Annotated[str, typer.Option("--ended", help="
                             json_out: JsonOpt = False) -> None:
     """first_try_at = ended + capture.first_try_minutes; cutoff = 07:00 local on the next working
     day after the meeting's local end date. Both in the team timezone."""
-    from em.ceremonies.workdays import next_working_day as _nwd
+    from em.calendar import next_working_day as _nwd
     cfg = _load_cer(config, data)
     tz = ZoneInfo(cfg.timezone)
     end = _aware(ended, tz, "--ended")
     day = _nwd(end.date(), cfg.holidays)
     out = {"cutoff": datetime.combine(day, time(7, 0), tzinfo=tz).isoformat(),
            "first_try_at": (end + timedelta(minutes=cfg.capture.first_try_minutes)).isoformat()}
-    _emit(out, json_out, lambda o: typer.echo(f"first try {o['first_try_at']}, cutoff {o['cutoff']}"))
+    emit(out, json_out, lambda o: typer.echo(f"first try {o['first_try_at']}, cutoff {o['cutoff']}"))
 
 
 @ceremonies_app.command("previous-working-day")
@@ -666,13 +624,13 @@ def ceremonies_previous_working_day(date_: Annotated[str, typer.Option("--date",
                                     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                                     json_out: JsonOpt = False) -> None:
     """The working day before --date (Monday -> Friday), skipping weekends and configured holidays."""
-    from em.ceremonies.workdays import previous_working_day as _pwd
+    from em.calendar import previous_working_day as _pwd
     cfg = _load_cer(config, data)
     try:
         d = date.fromisoformat(date_)
     except ValueError:
-        _fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
-    _emit({"date": _pwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+        fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
+    emit({"date": _pwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
 
 
 @ceremonies_app.command("is-past")
@@ -685,7 +643,7 @@ def ceremonies_is_past(at: Annotated[str, typer.Option("--at", help="ISO datetim
     tz = ZoneInfo(cfg.timezone)
     t = _aware(at, tz, "--at")
     n = _aware(now, tz, "--now") if now else datetime.now(tz)
-    _emit({"past": n >= t}, json_out, lambda o: typer.echo("past" if o["past"] else "not yet"))
+    emit({"past": n >= t}, json_out, lambda o: typer.echo("past" if o["past"] else "not yet"))
 
 
 @ceremonies_app.command("next-working-day")
@@ -693,13 +651,13 @@ def ceremonies_next_working_day(date_: Annotated[str, typer.Option("--date", hel
                                 config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                                 json_out: JsonOpt = False) -> None:
     """The next working day after --date, skipping weekends and configured holidays."""
-    from em.ceremonies.workdays import next_working_day as _nwd
+    from em.calendar import next_working_day as _nwd
     cfg = _load_cer(config, data)
     try:
         d = date.fromisoformat(date_)
     except ValueError:
-        _fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
-    _emit({"date": _nwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+        fail(f"invalid --date {date_!r}; expected YYYY-MM-DD")
+    emit({"date": _nwd(d, cfg.holidays).isoformat()}, json_out, lambda o: typer.echo(o["date"]))
 
 
 @ceremonies_app.command("working-days-between")
@@ -708,13 +666,13 @@ def ceremonies_working_days_between(from_: Annotated[str, typer.Option("--from",
                                     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                                     json_out: JsonOpt = False) -> None:
     """Working days after --from up to and including --to (0 if --to is not later); holidays skipped."""
-    from em.ceremonies.workdays import working_days_overdue
+    from em.calendar import working_days_overdue
     cfg = _load_cer(config, data)
     try:
         a, b = date.fromisoformat(from_), date.fromisoformat(to)
     except ValueError:
-        _fail("invalid --from/--to; expected YYYY-MM-DD")
-    _emit({"days": working_days_overdue(a, b, cfg.holidays)}, json_out, lambda o: typer.echo(o["days"]))
+        fail("invalid --from/--to; expected YYYY-MM-DD")
+    emit({"days": working_days_overdue(a, b, cfg.holidays)}, json_out, lambda o: typer.echo(o["days"]))
 
 
 @ceremonies_app.command("today")
@@ -725,7 +683,7 @@ def ceremonies_today(now: Annotated[str | None, typer.Option("--now", help="ISO 
     cfg = _load_cer(config, data)
     tz = ZoneInfo(cfg.timezone)
     dt = _aware(now, tz, "--now") if now else datetime.now(tz)
-    _emit({"date": dt.astimezone(tz).date().isoformat()}, json_out, lambda o: typer.echo(o["date"]))
+    emit({"date": dt.astimezone(tz).date().isoformat()}, json_out, lambda o: typer.echo(o["date"]))
 
 
 @ceremonies_app.command("local-date")
@@ -735,7 +693,7 @@ def ceremonies_local_date(at: Annotated[str, typer.Option("--at", help="ISO date
     """The team-local date of a timestamp (UTC timestamps may fall on another local day)."""
     cfg = _load_cer(config, data)
     tz = ZoneInfo(cfg.timezone)
-    _emit({"date": _aware(at, tz, "--at").astimezone(tz).date().isoformat()}, json_out,
+    emit({"date": _aware(at, tz, "--at").astimezone(tz).date().isoformat()}, json_out,
           lambda o: typer.echo(o["date"]))
 
 
@@ -753,7 +711,7 @@ def ceremonies_check(config: ConfigOpt = Path("config"), data: DataOpt = Path("d
         for f in [real, *sorted((Path(data) / "config").rglob("*.yaml"))]:
             if f.exists() and "@example.com" in f.read_text():
                 problems.append(f"{f}: contains an @example.com value")
-    _emit({"ok": not problems, "problems": sorted(set(problems))}, json_out,
+    emit({"ok": not problems, "problems": sorted(set(problems))}, json_out,
           lambda o: typer.echo("ok" if o["ok"] else "\n".join(o["problems"])))
     if problems:
         raise typer.Exit(1)
@@ -768,21 +726,21 @@ def ceremonies_validate_capture(
     """Strictly validate an extracted capture before anything is written."""
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     cfg = load_ceremonies(path)
     try:
         raw = json.loads(Path(file).read_text())
         known = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
         from em.health.config import load_health_topics
-        member_ids = [p.id for _, t in _team_files(config, data, None) for p in t.people] or None
+        member_ids = [p.id for _, t in team_files(config, data, None) for p in t.people] or None
         result, questions, low = validate_capture_detail(raw, known, cfg, load_health_topics(config), member_ids)
     except CaptureError as exc:
-        _fail(f"capture rejected: {exc}")
+        fail(f"capture rejected: {exc}")
     except (ValidationError, ValueError, OSError) as exc:
-        _fail(f"invalid capture input: {exc}")
+        fail(f"invalid capture input: {exc}")
     out = {"result": result.model_dump(mode="json"), "questions": questions,
            "low_confidence": [{"question": q, "item": n.model_dump(mode="json")} for q, n in zip(questions, low)]}
-    _emit(out, True, lambda d: None)
+    emit(out, True, lambda d: None)
 
 
 # ------------------------------------------------------------------ meetings
@@ -795,24 +753,24 @@ def meetings_classify(events: Annotated[Path, typer.Option("--events", help="JSO
     """Classify saved calendar events as report 1:1, manager 1:1, retro or daily."""
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     cfg = load_ceremonies(path)
-    teams = _team_files(config, data, team)
+    teams = team_files(config, data, team)
     if not teams:
-        _fail("no teams configured")
+        fail("no teams configured")
     if len(teams) > 1:
-        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+        fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
     try:
         evs = TypeAdapter(list[CalendarEvent]).validate_json(Path(events).read_text())
     except (ValidationError, OSError) as exc:
-        _fail(f"invalid events file {events}: {exc}")
+        fail(f"invalid events file {events}: {exc}")
     out = [c.model_dump(mode="json") for c in classify(evs, cfg, teams[0][1])]
 
     def human(rows_):
         for c in rows_:
             typer.echo(f"{c['start']}  {c['type']}  {c['person_id'] or '-'}  {c['event_id']}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 # ------------------------------------------------------------------- nudges
@@ -826,21 +784,21 @@ def nudges_due(items: Annotated[Path, typer.Option("--items", help="JSON array o
     """Decide which overdue action items get a nudge draft and which are only listed for Bryan."""
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     cfg = load_ceremonies(path)
-    teams = _team_files(config, data, team)
+    teams = team_files(config, data, team)
     if not teams:
-        _fail("no teams configured")
+        fail("no teams configured")
     if len(teams) > 1:
-        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
+        fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
     try:
         day = date.fromisoformat(today)
     except ValueError:
-        _fail(f"invalid --today {today!r}; expected YYYY-MM-DD")
+        fail(f"invalid --today {today!r}; expected YYYY-MM-DD")
     try:
         parsed = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
     except (ValidationError, OSError) as exc:
-        _fail(f"invalid items file {items}: {exc}")
+        fail(f"invalid items file {items}: {exc}")
     drafts, for_bryan = select_nudges(parsed, day, cfg, teams[0][1])
     out = {"drafts": [d.model_dump(mode="json") for d in drafts],
            "for_bryan": [f.model_dump(mode="json") for f in for_bryan]}
@@ -851,7 +809,7 @@ def nudges_due(items: Annotated[Path, typer.Option("--items", help="JSON array o
         for f in o["for_bryan"]:
             typer.echo(f"bryan  {f['item_id']}  {f['reason']}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 # ------------------------------------------------------------------- person
@@ -864,12 +822,12 @@ def person_facts_cmd(person: Annotated[str, typer.Option("--person", help="Perso
     """Last N closed weeks vs the person's own previous M weeks (plain facts, no signals)."""
     path = ceremonies_path(config, data)
     weeks = load_ceremonies(path).person_facts if path.exists() else None
-    _, ctxs = _contexts(config, data, _now(now), team)
+    _, ctxs = _contexts(config, data, now_or(now), team)
     found = [ctx for t, ctx in ctxs if any(p.id == person for p in t.people)]
     if not found:
-        _fail(f"unknown person: {person}")
+        fail(f"unknown person: {person}")
     if len(found) > 1:
-        _fail(f"{person} is in several teams; pass --team " + " | ".join(c.team.key for c in found))
+        fail(f"{person} is in several teams; pass --team " + " | ".join(c.team.key for c in found))
     kw = {"current_weeks": weeks.current_weeks, "previous_weeks": weeks.previous_weeks} if weeks else {}
     out = person_facts(found[0], person, **kw).model_dump(mode="json")
 
@@ -881,21 +839,13 @@ def person_facts_cmd(person: Annotated[str, typer.Option("--person", help="Perso
             typer.echo(f"  {f['id']}: current {f['current']} (n={f['n_current']}), "
                        f"previous median {f['previous_median']} (n={f['n_previous']})")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 # ------------------------------------------------------------------ dashboard
 
 dashboard_app = typer.Typer(help="Team-health dashboard.", no_args_is_help=True)
 app.add_typer(dashboard_app, name="dashboard")
-
-
-def _one_team(teams: list[tuple[Path, TeamConfig]]) -> None:
-    """Dashboard commands work on exactly one team."""
-    if not teams:
-        _fail("no team configured: add a team with em-setup first")
-    if len(teams) > 1:
-        _fail("several teams configured; pass --team " + " | ".join(t.key for _, t in teams))
 
 
 @dashboard_app.command("set-url")
@@ -905,7 +855,7 @@ def dashboard_set_url(url: str, config: ConfigOpt = Path("config"), data: DataOp
     try:
         cfg = load_dashboard(config, data)
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     save_dashboard(cfg.model_copy(update={"artifact_url": url}), writable_dashboard_path(data))
     typer.echo(f"artifact_url: {url}")
 
@@ -916,11 +866,11 @@ def dashboard_set_republish(mode: Annotated[str, typer.Argument(help="auto | man
     """Record whether the sync schedule republishes the page (auto) or Bryan does (manual)."""
     from em.health.config import load_dashboard, save_dashboard, writable_dashboard_path
     if mode not in ("auto", "manual"):
-        _fail("mode must be auto or manual")
+        fail("mode must be auto or manual")
     try:
         cfg = load_dashboard(config, data)
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     save_dashboard(cfg.model_copy(update={"republish": mode}), writable_dashboard_path(data))
     typer.echo(f"republish: {mode}")
 
@@ -934,7 +884,7 @@ def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Pa
         health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
         dash = load_dashboard(config, data)
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     out = {"health": health.model_dump(mode="json"), "dashboard": dash.model_dump(mode="json")}
 
     def human(o):
@@ -944,7 +894,7 @@ def dashboard_show_config(config: ConfigOpt = Path("config"), data: DataOpt = Pa
             typer.echo(f"{a['order']}. {a['name']} (weight {a['weight']}): {', '.join(m['id'] for m in a['metrics'])}")
         typer.echo(f"health-check topics: {', '.join(o['health']['health_check_topics'])}")
 
-    _emit(out, json_out, human)
+    emit(out, json_out, human)
 
 
 @dashboard_app.command("build")
@@ -957,24 +907,24 @@ def dashboard_build(
     from em.health.config import load_health
     from em.health.page import build_model, render_html, render_json
     if out is None and not json_out:
-        _fail("pass --out FILE (or --json)")
-    teams = _team_files(config, data, team)
-    _one_team(teams)
+        fail("pass --out FILE (or --json)")
+    teams = team_files(config, data, team)
+    one_team(teams)
     try:
         catalogue = load_catalogue(Path(config) / "metrics.yaml")
         health = load_health(Path(config) / "health.yaml", catalogue)
     except (OSError, ValueError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     from em.compare.report import learning_report
     store, holidays = JsonlStore(data), load_holidays(config, data)
     try:  # None unless cross-team comparison is enabled and approved
-        learning = learning_report(store, data, config, teams[0][1], _now(now), holidays)
+        learning = learning_report(store, data, config, teams[0][1], now_or(now), holidays)
     except Exception as exc:  # noqa: BLE001  any compare failure must not break the dashboard (C13, C-1)
         # Fixed text only: a config error message can quote a private label (it reaches unattended runs).
         typer.echo(f"warning: learning view skipped ({type(exc).__name__}); run `em compare status` to check",
                    err=True)
         learning = None
-    model = build_model(store, teams[0][1], health, catalogue, _now(now), holidays, learning=learning)
+    model = build_model(store, teams[0][1], health, catalogue, now_or(now), holidays, learning=learning)
     if json_out:
         typer.echo(render_json(model), nl=False)
         return
@@ -993,19 +943,19 @@ def dashboard_followthrough(
 ) -> None:
     """Write the follow-through counts as point-in-time snapshots (idempotent)."""
     from em.health.followthrough import LinearTicket, followthrough_rows
-    teams = _team_files(config, data, team)
-    _one_team(teams)
+    teams = team_files(config, data, team)
+    one_team(teams)
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path} (needed for holidays)")
+        fail(f"no ceremonies config at {path} (needed for holidays)")
     try:
         holidays = load_ceremonies(path).holidays
         day = date.fromisoformat(today)
         action_items = TypeAdapter(list[ActionItem]).validate_json(Path(items).read_text())
         linear = TypeAdapter(list[LinearTicket]).validate_json(Path(tickets).read_text())
     except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
-        _fail(f"invalid input: {exc}")
-    rows = followthrough_rows(action_items, linear, day, teams[0][1], holidays, _now(now))
+        fail(f"invalid input: {exc}")
+    rows = followthrough_rows(action_items, linear, day, teams[0][1], holidays, now_or(now))
     typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")
 
 
@@ -1020,20 +970,20 @@ def dashboard_health_check(
     from em.ceremonies.capture import CaptureResult, validate_health_check
     from em.health.config import load_health
     from em.health.healthcheck import health_check_rows
-    teams = _team_files(config, data, team)
-    _one_team(teams)
+    teams = team_files(config, data, team)
+    one_team(teams)
     path = ceremonies_path(config, data)
     if not path.exists():
-        _fail(f"no ceremonies config at {path}")
+        fail(f"no ceremonies config at {path}")
     try:
         health = load_health(Path(config) / "health.yaml", load_catalogue(Path(config) / "metrics.yaml"))
         result = CaptureResult.model_validate_json(Path(file).read_text())
         if not result.health_check:
-            _fail("health check rejected: no health_check entries in the file")
+            fail("health check rejected: no health_check entries in the file")
         validate_health_check(result, load_ceremonies(path).evidence_max_chars, health.health_check_topics)
-        rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, _now(now))
+        rows = health_check_rows(result, date.fromisoformat(rated_on), teams[0][1], health, now_or(now))
     except CaptureError as exc:
-        _fail(f"health check rejected: {exc}")
+        fail(f"health check rejected: {exc}")
     except (ValidationError, ValueError, OSError, yaml.YAMLError) as exc:
-        _fail(f"invalid input: {exc}")
+        fail(f"invalid input: {exc}")
     typer.echo(f"{write_snapshots(JsonlStore(data), rows)} rows changed")

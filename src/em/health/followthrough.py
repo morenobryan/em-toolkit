@@ -11,7 +11,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from em.ceremonies.items import ActionItem
-from em.ceremonies.workdays import working_days_overdue
+from em.calendar import working_days_overdue
 from em.config import ConfigModel, TeamConfig
 from em.metrics.rows import MetricRow
 from em.periods import week_id, week_period

@@ -10,8 +10,7 @@ from typer.testing import CliRunner
 
 from em.cli import app
 from em.config import save_team
-from em.model import Project, ProjectMilestone
-from em.people.availability import TimeOffCoverage
+from em.model import Project, ProjectMilestone, TimeOffCoverage
 from em.people.config import EvidenceConfig, PeopleConfig, save_people, writable_people_path
 from em.people.evidence import (
     FORGET_WARNING,

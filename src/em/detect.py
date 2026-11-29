@@ -15,7 +15,7 @@ from em.config import (
 from em.model import Issue, LinearUser
 from em.sources import SourceError, backfill_since
 from em.sources.github import GitHubClient
-from em.sources.linear import LinearClient, _parse_settings, _fetch_team, fetch_issues
+from em.sources.linear import LinearClient, parse_settings, fetch_team, fetch_issues
 
 TEAM_QUERY = """
 query TeamByKey($key: String!) {
@@ -224,7 +224,7 @@ def review_items(cfg: TeamConfig) -> list[str]:
 
 def detect_team(linear: LinearClient, github: GitHubClient, team_key: str, now: datetime) -> tuple[TeamConfig, list[str]]:
     team = _find_team(linear, team_key)
-    settings, states, labels, users = _parse_settings(_fetch_team(linear, team["id"]))
+    settings, states, labels, users = parse_settings(fetch_team(linear, team["id"]))
     since = backfill_since(now, 12)
     issues, _, _ = fetch_issues(linear, team["id"], since)
 

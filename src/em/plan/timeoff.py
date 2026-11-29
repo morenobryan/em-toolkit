@@ -6,8 +6,7 @@ from datetime import date, datetime
 from typing import ClassVar, Literal
 
 from em.config import ConfigModel, TeamConfig
-from em.model import Record, UtcDatetime
-from em.people.availability import TimeOffCoverage
+from em.model import Record, UtcDatetime, TimeOffCoverage
 from em.store.jsonl import JsonlStore
 
 TimeOffSource = Literal["manual", "calendar", "hr"]

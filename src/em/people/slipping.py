@@ -33,15 +33,16 @@ from em.metrics.attribution import same_login
 from em.metrics.flow import done_between
 from em.metrics.rows import ComputeContext
 from em.metrics.timeline import IssueTimeline
-from em.people.availability import TimeOffCoverage, week_availability, week_known
+from em.model import TimeOffCoverage
+from em.people.availability import week_availability, week_known
 from em.people.config import PeopleConfig
 from em.people.questions import SLIPPING_QUESTIONS, pick
 from em.people.roles import RoleChange, baseline_start
-from em.people.stuck import FRESH_SOURCES, _find, data_fresh_until, person_status, stuck_issues, synced_on, waiting_issues
+from em.people.stuck import FRESH_SOURCES, find_person, data_fresh_until, person_status, stuck_issues, synced_on, waiting_issues
 from em.periods import Period
 from em.plan.history import choose_unit
 from em.plan.timeoff import TimeOff
-from em.stats.summary import _pct
+from em.stats.summary import percentile
 from em.stats.xmr import xmr
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
@@ -144,7 +145,7 @@ def output_series(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, per
     time_off = [r for r in time_off if not r.removed]
     estimates_ok = team.section_status("estimates") != "needs_review" and team.estimates.scale != "none"
     unit, _ = choose_unit(store, team.key, "auto", estimates_ok)
-    who = _find(ctx, person)
+    who = find_person(ctx, person)
 
     def week(p: Period) -> _Week:
         days = local_dates(p, tz)
@@ -186,8 +187,8 @@ def slipping(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: 
     usable = [w for w in window if not w.excluded and w.known]
     win_vals = [w.value for w in usable]
     common = dict(person=person, unit=unit, window=[_entry(w, sc.min_availability) for w in window], baseline_n=len(base),
-                  baseline_median=_pct(base_vals, 50), baseline_q1=_pct(base_vals, 25),
-                  window_median=_pct(win_vals, 50))
+                  baseline_median=percentile(base_vals, 50), baseline_q1=percentile(base_vals, 25),
+                  window_median=percentile(win_vals, 50))
     common["facts"] = facts_line(unit, common["window_median"], common["baseline_median"], len(window), len(base))
     context = _context(ctx, store, cfg, who, holidays, time_off, window, base, estimates_ok, coverage, unit)
 

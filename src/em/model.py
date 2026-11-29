@@ -221,3 +221,17 @@ ALL_RECORDS: list[type[Record]] = [
     Issue, IssueEvent, Cycle, Project, State, Label, TeamSettings, LinearUser,
     PullRequest, PrReview, Deploy,
 ]
+
+
+class TimeOffCoverage(Record):
+    """A person's time off was read from `source` for start..end (inclusive), so absence of records means none."""
+
+    SOURCE: ClassVar[str] = "em"
+    ENTITY: ClassVar[str] = "time_off_coverage"
+
+    id: str  # f"{source}:{person}:{start}:{end}"
+    person: str
+    source: str
+    start: date
+    end: date  # inclusive
+    recorded_at: UtcDatetime

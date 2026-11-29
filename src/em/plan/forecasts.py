@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from em.metrics.forecast import Unit, _closed_weeks
+from em.metrics.forecast import Unit, closed_weeks
 from em.metrics.rows import ComputeContext, MetricRow, make_row
 from em.model import Issue, Project, ProjectMilestone
 from em.periods import Period
@@ -439,7 +439,7 @@ def backtest_rows(ctx: ComputeContext, store: JsonlStore, unit: Unit) -> list[Me
     keyed on every param that affects it and a fingerprint of the project's series. The saved
     state keeps only this run's keys for this unit; other units' entries are left alone, since
     the sync makes one call per unit."""
-    closed = _closed_weeks(ctx)
+    closed = closed_weeks(ctx)
     if not closed:
         return []
     trials = ctx.catalogue.params.plan_backtest_trials

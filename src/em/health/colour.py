@@ -10,11 +10,11 @@ from typing import Literal
 
 from em.health.config import Area, HealthConfig, MetricRef
 from em.metrics.rows import MetricRow
+from em.render import SPARKLINE_LEN
 
 Colour = Literal["red", "yellow", "green", "grey"]
 
 SEVERITY: dict[str, int] = {"red": 0, "yellow": 1, "green": 2, "grey": 3}
-SPARKLINE_LEN = 12
 MAX_ADDRESS_FIRST = 3
 WITHIN = "Within normal range"
 NO_DATA = "No data"
