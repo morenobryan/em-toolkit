@@ -23,7 +23,7 @@ from em.config import save_team
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world
 from fixtures.synth import REPO, synth_config
-from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config"

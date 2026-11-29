@@ -11,36 +11,52 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field, field_serializer, model_serializer
+from pydantic.functional_serializers import PlainSerializer
+from typing import Annotated
 
 from em.compare.vp_page import render_html
 from em.config import save_team
-from em.model import Issue, TimeOffCoverage
+from em.model import Cycle, Issue, TimeOffCoverage
 from em.people.config import PeopleConfig, StuckConfig, save_people, writable_people_path
 from em.compare.config import load_compare
 from em.people.evidence import EvidenceEntry, add_manual, new_entry, set_status, upsert_suggestions
 from em.people.roles import LevelEntry, RoleChange
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
 from em.plan.timeoff import TimeOff, add_time_off
-from em.public import SHAREABLE, PublicModel, assert_public
+from em.periods import week_period
+from em.public import PublicModel, assert_public
+from em.shareable import SHAREABLE
 from em.store.jsonl import JsonlStore
 from fixtures.planfix import plan_ctx
-from fixtures.synth import TEAM_ID, synth_config
-from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
-from test_compare_vp_page import CONFIG, NOW, OTHER_REPO, world  # noqa: F401  (the VP world: labels, repos, ratings)
-from test_plan_page import NOTE, TODAY, _alpha, _beta, _snap
+from fixtures.synth import TEAM_ID, TZ, synth_config
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+from fixtures.planworld import NOTE, NOW, TODAY, _alpha, _beta, _snap
+from fixtures.vpworld import CONFIG, LABELS, OTHER_REPO, build_vp_world
 
-PLANTED = ("CANARY", "canary", "long_and_quiet", "slipping.", NOTE, "lin-ada", "0.31337", "4.4421")
+# Every string below is planted in the world's stored data (checked in the fixture), and must reach no output.
+PLANTED = ("CANARY", "canary", NOTE, "lin-ada", "0.31337", "4.4421", "Ada Synth", "Bo Synth", "Cy Synth", "Di Synth", "Ed Synth",
+           "alex",
+           "evidence")
+# Issue keys are what the stakeholder report is about; the VP page carries none.
+VP_ONLY = ("EXA-",)
+PLANTED_BY_OUTPUT = {"vp": (*PLANTED, *VP_ONLY, OTHER_REPO, *LABELS.values(), "example-org"),
+                     "plan_report": (*PLANTED, OTHER_REPO, *LABELS.values())}
 
 
 @pytest.fixture(scope="module")
-def shareable_world(world, tmp_path_factory):  # noqa: F811
+def shareable_world(tmp_path_factory):
     """The VP world (compare labels, another team's repo, health-check and after-hours rows) with a
     planning world and canaries in every per-person store layered on the same data directory."""
+    world = build_vp_world(tmp_path_factory.mktemp("shareable"))
     data, store = world["data"], world["store"]
     plan_ctx([_alpha(), _beta()], NOW, store_root=data)
-    store.upsert([i.model_copy(update={"assignee_id": "lin-ada"}) for i in store.load(Issue)
-                  if i.project_id in ("p1", "p2")])
+    # The current cycle holds the open Alpha issues, so the sprint plan has candidates.
+    store.upsert([Cycle(id="cyc-14", team_id=TEAM_ID, number=14, starts_at=week_period("2026-W48", TZ).start,
+                        ends_at=week_period("2026-W49", TZ).end)])
+    store.upsert([i.model_copy(update={"assignee_id": "lin-ada",
+                                       "cycle_id": "cyc-14" if i.id.startswith("o") else i.cycle_id})
+                  for i in store.load(Issue) if i.project_id in ("p1", "p2")])
     team = synth_config()
     save_planning(PlanningConfig(projects=[TrackedProject(linear_project_id="p1", kind="fixed_date"),
                                            TrackedProject(linear_project_id="p2", kind="fixed_scope")]),
@@ -67,14 +83,11 @@ def shareable_world(world, tmp_path_factory):  # noqa: F811
                         assignee_id="lin-ada", state_id="state-in-progress", created_at=started,
                         started_at=started, updated_at=started)])
     save_team(team, data / "config" / "teams" / "exa.yaml")
-    # Positive controls: the canaries are really in the stores, so a pass means they were kept out.
-    assert {"CANARY accepted evidence title", "CANARY suggested evidence title"} <= {
-        e.title for e in store.load(EvidenceEntry)}
-    assert [r.level for r in store.load(RoleChange)] == ["CANARY-LEVEL"] and store.load(LevelEntry)
-    assert store.load(TimeOffCoverage) and any(t.note == NOTE for t in store.load(TimeOff))
-    assert {t.label for t in load_compare(CONFIG, data).teams} >= {"CANARY-LABEL-ALPHA", "CANARY-LABEL-GAMMA"}
-    rows = "".join(f.read_text() for f in (data / "snapshots" / "metrics").glob("*.jsonl"))
-    assert "wellbeing.after_hours_share" in rows and "health_check.fun" in rows
+    # Positive controls: every planted string is really in the stored data, so a pass means it was kept out.
+    stored = "".join(f.read_text(encoding="utf-8") for f in sorted(data.rglob("*"))
+                     if f.is_file() and f.suffix in (".jsonl", ".yaml", ".json"))
+    for planted in (*PLANTED, *VP_ONLY, OTHER_REPO, *LABELS.values()):
+        assert planted in stored, planted
     return {"data": data, "config": CONFIG}
 
 
@@ -86,10 +99,11 @@ def test_shareable_output_has_no_canaries_and_is_public(name, shareable_world):
     text = model.model_dump_json()
     if name == "vp":
         text += render_html(model.model_dump())
-    for planted in (*PLANTED, OTHER_REPO, "CANARY-LABEL-ALPHA", "CANARY-LABEL-GAMMA", "example-org"):
+    for planted in PLANTED_BY_OUTPUT[name]:
         assert planted not in text, (name, planted)
     if name == "plan_report":  # the report is not trivially empty
         assert len(model.projects) == 2 and model.projects[0].mvp.will
+        assert model.sprint.source == "cycle" and model.sprint.candidates
     if name == "vp":
         assert model.enabled and model.areas
 
@@ -152,3 +166,53 @@ def test_assert_public_rejects_the_leak_one_level_down():
 
     with pytest.raises(TypeError, match="items.*loose|loose"):
         assert_public(Outer)
+
+
+def test_assert_public_rejects_a_computed_field_even_nested():
+    class WithComputed(PublicModel):
+        n: int
+
+        @computed_field
+        @property
+        def extra(self) -> str:
+            return "anything"
+
+    class Outer(PublicModel):
+        items: list[WithComputed]
+
+    with pytest.raises(TypeError, match="computed"):
+        assert_public(WithComputed)
+    with pytest.raises(TypeError, match="computed"):
+        assert_public(Outer)
+
+
+def test_assert_public_rejects_serializers_that_are_not_allowlisted():
+    class FieldSer(PublicModel):
+        n: int
+
+        @field_serializer("n")
+        def _ser(self, v: int) -> int:
+            return v
+
+    class ModelSer(PublicModel):
+        n: int
+
+        @model_serializer
+        def _ser(self) -> dict[str, int]:
+            return {"n": self.n, "leak": 1}
+
+    class Metadata(PublicModel):
+        n: Annotated[int, PlainSerializer(lambda v: v)]
+
+    class Outer(PublicModel):
+        inner: FieldSer | None = None
+
+    for cls in (FieldSer, ModelSer, Metadata, Outer):
+        with pytest.raises(TypeError, match="serializer"):
+            assert_public(cls)
+
+
+def test_the_real_report_models_pass_with_their_allowlisted_serializers():
+    from em.plan.track import PlanReport, ReportCapacitySources
+    assert_public(PlanReport)
+    assert_public(ReportCapacitySources)

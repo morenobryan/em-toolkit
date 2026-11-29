@@ -3,21 +3,27 @@
 `PublicModel` is the base for every payload that is shared (the VP page model, the stakeholder-update
 facts). Its fields may only be primitives, dates, `Literal`s, lists and tuples of those, or other
 `PublicModel`s, so a per-person record can never ride along in a free-form dict. `assert_public` checks
-that rule recursively; `SHAREABLE` registers every shareable builder, and `tests/test_public_outputs.py`
+that rule recursively; `em.shareable` registers every shareable builder, and `tests/test_public_outputs.py`
 runs the leak test over all of them.
 """
 
 from __future__ import annotations
 
 import types
-from collections.abc import Callable
 from datetime import date, datetime
-from pathlib import Path
 from typing import Annotated, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict
+from pydantic.functional_serializers import PlainSerializer, WrapSerializer
 
 _PRIMITIVES = (str, int, float, bool, type(None), date, datetime)
+
+# A number prints as the source computed it (3, not 3.0): a plain `float` field would coerce an int.
+Number = float | int
+
+# The only custom serialisers a public model may have, as (class name, function name). Anything else could
+# add or reshape keys the field types do not show.
+ALLOWED_SERIALIZERS = frozenset({("ReportCapacitySources", "_present_only"), ("PlanReport", "_iso_data_as_of")})
 
 
 class PublicModel(BaseModel):
@@ -64,24 +70,18 @@ def assert_public(model_cls: type[BaseModel], *, _path: str = "", _seen: set[typ
     if not (isinstance(model_cls, type) and issubclass(model_cls, PublicModel)):
         raise TypeError(f"{_path or model_cls!r}: {model_cls!r} is not a PublicModel")
     seen = _seen if _seen is not None else {model_cls}
+    where = _path or model_cls.__name__
+    if model_cls.model_computed_fields:
+        raise TypeError(f"{where}: computed fields are not allowed in a public model "
+                        f"({', '.join(model_cls.model_computed_fields)})")
+    decorators = model_cls.__pydantic_decorators__
+    for kind in (decorators.field_serializers, decorators.model_serializers):
+        for name, dec in kind.items():
+            owner = dec.cls_ref.split(":")[0].rsplit(".", 1)[-1]
+            if (owner, name) not in ALLOWED_SERIALIZERS:
+                raise TypeError(f"{where}: serializer {owner}.{name} is not allowed in a public model")
     for name, info in model_cls.model_fields.items():
-        _check(info.annotation, f"{_path}.{name}" if _path else f"{model_cls.__name__}.{name}", seen)
-
-
-# ------------------------------------------------------------------ the registry
-
-# Every shareable output: name -> builder(config_dir, data_dir, now) -> its PublicModel. The builders are
-# imported lazily so this module stays at the bottom of the import graph.
-
-
-def _vp(config: Path, data: Path, now: datetime) -> PublicModel:
-    from em.compare.cli import vp_model
-    return vp_model(config, data, None, now)
-
-
-def _plan_report(config: Path, data: Path, now: datetime) -> PublicModel:
-    from em.plan.cli import report_model
-    return report_model(config, data, None, now.isoformat())
-
-
-SHAREABLE: dict[str, Callable[[Path, Path, datetime], PublicModel]] = {"vp": _vp, "plan_report": _plan_report}
+        path = f"{_path}.{name}" if _path else f"{model_cls.__name__}.{name}"
+        if any(isinstance(m, (PlainSerializer, WrapSerializer)) for m in info.metadata):
+            raise TypeError(f"{path}: a serializer in the field metadata is not allowed in a public model")
+        _check(info.annotation, path, seen)

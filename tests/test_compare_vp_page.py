@@ -24,15 +24,14 @@ from em.people.evidence import EvidenceEntry
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world, write_compare
 from fixtures.synth import REPO, synth_config
-from test_compare_values import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
+from fixtures.vpworld import LABELS, OTHER_REPO, build_vp_world
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config"
 EXPECTED = ROOT / "tests" / "fixtures" / "compare" / "expected_vp.html"
 runner = CliRunner()
 BUILT = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
-LABELS = {"t1": "CANARY-LABEL-ALPHA", "t3": "CANARY-LABEL-GAMMA"}
-OTHER_REPO = "canary-org/secret-service"
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 KEYS = {"metric", "label", "unit", "ours", "status", "range", "n_teams", "position", "text", "trend",
@@ -227,31 +226,7 @@ def test_vp_disabled_ours_only(cdata, monkeypatch):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    root = tmp_path_factory.mktemp("vp")
-    ours, cfg, _ = compare_world(6, NOW, {"t2": {"shared": True}, "t3": {"weeks": 8}, "t4": {"weeks": 9},
-                                          "t5": {"weeks": 7}}, root=root)
-    data = root / "data"
-    cc = load_compare(CONFIG, data)
-    for t in cc.teams:
-        t.label = LABELS.get(t.key)
-        t.repos = [OTHER_REPO if r == REPO else r for r in t.repos] if t.key == "t4" else t.repos
-    cc.vp_page.focus = ["Cut PR review time"]
-    save_compare(cc, writable_compare_path(data))
-    shutil.copytree(root / "ours", data, dirs_exist_ok=True)
-    save_team(synth_config(), data / "config" / "teams" / "exa.yaml")
-    store = JsonlStore(data)
-    t = datetime(2026, 11, 20, tzinfo=UTC)
-
-    def planted(mid, value, **extras):
-        return MetricRow(metric_id=mid, team="EXA", period_kind="week", period="W47", period_start=t, value=value,
-                         n=1, coverage=1.0, method_version=1, data_as_of=t, computed_at=t, status="ok",
-                         extras=extras, signals=["CANARY-SIGNAL"])
-    write_snapshots(store, [planted("health_check.fun", 4.4421), planted("wellbeing.after_hours_share", 0.31337),
-                  planted("people.stuck", 1.0, note="CANARY-PACKET")])
-    store.upsert([EvidenceEntry(id="e1", person="alex", date=date(2026, 11, 20), theme="delivery", kind="pr",
-                                title="CANARY-EVIDENCE", link="https://x/CANARY-EVIDENCE", source="manual",
-                                source_ref="r1", status="accepted", found_at=t)])
-    return {"root": root, "data": data, "store": store, "cfg": cfg}
+    return build_vp_world(tmp_path_factory.mktemp("vp"))
 
 
 def test_vp_excludes_forbidden(world):
@@ -295,6 +270,14 @@ def test_cli_build_vp(world, tmp_path):
     assert j.exit_code == 0, j.output
     assert json.loads(j.output)["areas"] and j.output == json.dumps(json.loads(j.output), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     assert runner.invoke(app, ["compare", "build-vp", *args]).exit_code != 0  # needs --out or --json
+
+
+def test_cli_build_vp_reports_a_bad_team_before_a_bad_now(world):
+    args = ["compare", "build-vp", "--json", "--config", str(CONFIG), "--data", str(world["data"])]
+    both = runner.invoke(app, [*args, "--team", "nope", "--now", "garbage"])
+    assert both.exit_code == 1 and both.output.strip() == "error: unknown team: nope"
+    bad_now = runner.invoke(app, [*args, "--now", "garbage"])
+    assert bad_now.exit_code == 1 and bad_now.output.startswith("error: comparison failed (ValueError)")
 
 
 # ------------------------------------------------------------------ fix round 1

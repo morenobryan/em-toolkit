@@ -12,8 +12,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import ClassVar, Literal
 from zoneinfo import ZoneInfo
+
+from pydantic import field_serializer, model_serializer
 
 from em.calendar import is_working_day, next_working_day, previous_working_day
 from em.compute import write_snapshots
@@ -23,12 +26,12 @@ from em.metrics.rows import ComputeContext, MetricRow
 from em.model import Project, Record
 from em.periods import week_period
 from em.plan.config import PlanFlags, PlanningConfig, TrackedProject
+from em.plan.context import plan_context
 from em.plan.forecasts import ProjectForecast, backtest_rows, forecast_project
 from em.plan.history import ProjectSeries, project_series, update_milestone_seen
 from em.plan.sprint import plan_sprint, sprint_json
-from em.plan.timeoff import TimeOff
-from em.public import PublicModel
-from pydantic import field_serializer, model_serializer
+from em.plan.timeoff import TimeOff, active_time_off
+from em.public import Number, PublicModel
 from em.store.jsonl import JsonlStore
 
 AT_RISK_METRIC = "plan.projects_at_risk"
@@ -270,9 +273,6 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
 
 # ------------------------------------------------------------------ report model (shareable)
 
-# A number prints as the source computed it (3, not 3.0): a plain float field would coerce an int.
-Number = float | int
-
 
 class ReportFlag(PublicModel):
     kind: FlagKind
@@ -503,3 +503,11 @@ def plan_report(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, tod
         projects=[_report_project(store, ctx, cfg, tp, today, holidays, time_off, projects, stored)
                   for tp in cfg.projects],
         sprint=ReportSprint.model_validate(sprint_json(plan_sprint(ctx, store, holidays, time_off))))
+
+
+def report_model(config: Path, data: Path, team: str | None, now: datetime) -> PlanReport:
+    """The stakeholder-update facts for the one configured team, as `em plan report` builds them. Raises
+    `ValueError`, `OSError` or `yaml.YAMLError`; the CLI turns them into its error message."""
+    cfg, store, ctx, holidays = plan_context(config, data, team, now)
+    today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
+    return plan_report(store, ctx, cfg, today, holidays, active_time_off(store))

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from em.ceremonies.config import ceremonies_path, load_ceremonies
 from em.compute import BANDS_FILE, compute_all
-from em.config import Catalogue, TeamConfig, load_catalogue, load_teams
+from em.config import Catalogue, TeamConfig, load_catalogue, load_team, load_teams
 from em.health.config import load_after_hours
 from em.model import PrReview, PullRequest, Record
 from em.runlog import RunRecord, append_run, last_success
@@ -34,6 +34,24 @@ def teams_dir(config_dir: Path, data_dir: Path | None = None) -> Path:
     if data_dir is not None and (Path(data_dir) / DATA_TEAMS).is_dir():
         return Path(data_dir) / DATA_TEAMS
     return Path(config_dir) / "teams"
+
+
+class TeamSelectionError(ValueError):
+    """No team, several teams, or an unknown --team: the message is what the CLI prints."""
+
+
+def select_team(config_dir: Path, data_dir: Path, team: str | None) -> TeamConfig:
+    """The one team a command works on: `team` when given, else the only configured team."""
+    teams = [load_team(p) for p in sorted(teams_dir(config_dir, data_dir).glob("*.yaml"))]
+    if team is not None:
+        teams = [t for t in teams if t.key == team]
+        if not teams:
+            raise TeamSelectionError(f"unknown team: {team}")
+    if not teams:
+        raise TeamSelectionError("no team configured: add a team with em-setup first")
+    if len(teams) > 1:
+        raise TeamSelectionError("several teams configured; pass --team " + " | ".join(t.key for t in teams))
+    return teams[0]
 
 
 def load_config(config_dir: Path, data_dir: Path | None = None) -> tuple[list[TeamConfig], Catalogue, Path]:

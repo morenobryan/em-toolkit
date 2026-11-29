@@ -14,7 +14,7 @@ import yaml
 from em.compute import build_context
 from em.config import TeamConfig, load_team
 from em.health.config import load_after_hours
-from em.pipeline import data_as_of, load_config, load_holidays, teams_dir
+from em.pipeline import data_as_of, load_config, load_holidays, select_team, teams_dir
 from em.runlog import last_success
 from em.sources.github import GitHubClient
 from em.sources.linear import LinearClient
@@ -82,18 +82,9 @@ def one_team(teams: list[tuple[Path, TeamConfig]]) -> None:
 
 def pick_team(config: Path, data: Path, team: str | None) -> TeamConfig:
     try:
-        teams = [load_team(p) for p in sorted(teams_dir(config, data).glob("*.yaml"))]
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return select_team(config, data, team)
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
         fail(str(exc))
-    if team is not None:
-        teams = [t for t in teams if t.key == team]
-        if not teams:
-            fail(f"unknown team: {team}")
-    if not teams:
-        fail("no team configured: add a team with em-setup first")
-    if len(teams) > 1:
-        fail("several teams configured; pass --team " + " | ".join(t.key for t in teams))
-    return teams[0]
 
 
 def team_contexts(config: Path, data: Path, now: datetime, team: str | None):

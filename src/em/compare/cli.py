@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -373,30 +373,28 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
         typer.echo(f"diverging: {d['metric']}: ours {d['our_trend']}, company {d['company_trend']}")
 
 
-def vp_model(config: Path, data: Path, team: str | None, now: datetime):
-    """The VP page model, as `em compare build-vp` builds it (the shareable `vp` output)."""
-    from em.compare.vp_page import build_vp
-    from em.pipeline import load_holidays
-    from em.store.jsonl import JsonlStore
-
-    _load(config, data, quiet=True)
-    try:
-        return build_vp(JsonlStore(data), data, config, _our_team(config, data, team), now,
-                        load_holidays(config, data))
-    except (OSError, ValueError) as exc:
-        _quiet_fail(exc)
-
-
 @compare_app.command("build-vp")
 def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write the HTML page here.")] = None,
              team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
              now: NowOpt = None, json_out: JsonOpt = False) -> None:
     """Build the VP comparison page (with --json: print the model, write no file)."""
-    from em.compare.vp_page import render_html
+    from em.compare.vp_page import render_html, vp_model
+    from em.pipeline import TeamSelectionError, select_team
 
     if out is None and not json_out:
         fail("pass --out FILE (or --json)")
-    model = vp_model(config, data, team, now_or(now)).model_dump()
+    _load(config, data, quiet=True)
+    try:
+        try:
+            when = now_or(now)
+        except ValueError:
+            select_team(config, data, team)  # a bad team is reported before a bad --now, as it always was
+            raise
+        model = vp_model(config, data, team, when).model_dump()
+    except TeamSelectionError as exc:
+        fail(str(exc))
+    except (OSError, ValueError) as exc:
+        _quiet_fail(exc)
     if json_out:
         typer.echo(json.dumps(model, sort_keys=True, indent=2, ensure_ascii=False, default=lambda o: o.isoformat()))
         return

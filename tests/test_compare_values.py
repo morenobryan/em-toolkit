@@ -12,46 +12,10 @@ from em.compare.values import weekly_headcount, window_periods
 from em.compute import compute_team
 from em.model import PullRequest, PrReview
 from fixtures.comparefix import compare_world, world_ctx
+from fixtures.memo import memo_compute_team  # noqa: F401  (autouse, module scope: compute_team is slow)
 from fixtures.synth import REPO, at, synth_ctx
 
 WINDOW, MIN_WEEKS = 12, 6
-
-
-@pytest.fixture(autouse=True, scope="module")
-def memo_compute_team():
-    """compute_team is the slow part; identical (config, data) inputs give identical rows."""
-    import em.compute as compute_mod
-    cache, real = {}, values_mod.compute_team
-    from dataclasses import replace as dc_replace
-    saved = compute_mod.compute_estimation
-
-    def quick_estimation(ctx):  # the bootstrap CI is the slow part; rho (the compared value) ignores it
-        params = ctx.catalogue.params.model_copy(update={"bootstrap_resamples": 10})
-        return saved(dc_replace(ctx, catalogue=ctx.catalogue.model_copy(update={"params": params})))
-
-    compute_mod.compute_estimation = quick_estimation
-
-    def digest(records) -> str:
-        """Ids plus updated_at (where a record has one): an edited record changes the key, not only a
-        changed count."""
-        h = hashlib.sha256()
-        for line in sorted(f"{r.id}|{getattr(r, 'updated_at', '')}" for r in records):
-            h.update(line.encode() + b"\n")
-        return h.hexdigest()
-
-    def cached(ctx):
-        key = (ctx.team.model_dump_json(), ctx.now, tuple(w.id for w in ctx.weeks), digest(ctx.issues),
-               digest(ctx.events), digest(ctx.reviews), digest(ctx.deploys), digest(ctx.cycles),
-               tuple((p.id, p.updated_at, p.merged_at, tuple(p.linear_keys)) for p in ctx.prs),
-               tuple(sorted(ctx.series_start.items())))
-        if key not in cache:
-            cache[key] = real(ctx)
-        return cache[key]
-
-    values_mod.compute_team = cached
-    yield
-    values_mod.compute_team = real
-    compute_mod.compute_estimation = saved
 
 
 def vals(ctx, cfg=None, confirmed=frozenset(), has_linear=True, headcount=None, shared=(), window=WINDOW):

@@ -32,7 +32,8 @@ from em.plan.page import build_planning_model, render_planning_html, render_plan
 from em.plan.sim import cut_chance
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
-from em.plan.track import PlanReport, plan_report, project_flags, record_snapshots, update_due
+from em.plan.context import plan_context
+from em.plan.track import report_model, project_flags, record_snapshots, update_due
 from em.publish import add_publish_commands
 from em.runlog import last_success
 
@@ -322,17 +323,10 @@ def plan_by_date_cmd(
 
 def _context(config: Path, data: Path, team: str | None, now: str | None):
     """(planning config, store, context, holidays), loaded as `em plan sprint` does."""
-    cfg = _load(config, data)
-    team_cfg = pick_team(config, data, team)
     try:
-        _, catalogue, _ = load_config(config, data)
-        store = JsonlStore(data)
-        holidays = load_holidays(config, data)
-        ctx = build_context(store, team_cfg, catalogue, now_or(now), data_as_of(last_success(store)),
-                            holidays, load_after_hours(config))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return plan_context(config, data, team, now_or(now))
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
         fail(str(exc))
-    return cfg, store, ctx, holidays
 
 
 @plan_app.command("snapshot")
@@ -369,21 +363,14 @@ def plan_flags_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), dat
             typer.echo("  no flags")
 
 
-def report_model(config: Path, data: Path, team: str | None, now: str | None) -> PlanReport:
-    """The stakeholder-update facts, as `em plan report` builds them (the shareable `plan_report` output)."""
-    cfg, store, ctx, holidays = _context(config, data, team, now)
-    try:
-        today = ctx.now.astimezone(ZoneInfo(ctx.team.timezone)).date()
-        return plan_report(store, ctx, cfg, today, holidays, active_time_off(store))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        fail(str(exc))
-
-
 @plan_app.command("report")
 def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                     json_out: JsonOpt = False, now: NowOpt = None) -> None:
     """Facts for the weekly stakeholder update: status, range or MVP, changes, flags and the sprint."""
-    out = report_model(config, data, team, now).model_dump(mode="json")
+    try:
+        out = report_model(config, data, team, now_or(now)).model_dump(mode="json")
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TeamSelectionError is a ValueError
+        fail(str(exc))
     if json_out:
         typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))
         return

@@ -21,7 +21,8 @@ from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION
 from em.compare.report import build_report
 from em.config import TeamConfig, load_catalogue
 from em.health.config import load_health
-from em.public import PublicModel
+from em.pipeline import load_holidays, select_team
+from em.public import Number, PublicModel
 from em.render import CSS, STALE_SCRIPT, escape, stamp
 from em.health.stale import stale_after, staleness
 from em.runlog import last_success, read_runs
@@ -46,9 +47,6 @@ VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse
 
 
 _ours = ours_value  # Ruling C14: 3 significant figures
-
-
-Number = float | int  # prints as the report computed it (5, not 5.0)
 
 
 class VpMetric(PublicModel):
@@ -148,6 +146,13 @@ def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConf
         footer_n=max(sizes) if sizes else None,
         company_data_as_of=datetime.fromisoformat(company_as_of) if company_as_of else None,
         excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0)
+
+
+def vp_model(config_dir: Path, data_dir: Path, team: str | None, now: datetime) -> VpModel:
+    """The VP page model for the one configured team, as `em compare build-vp` builds it. Raises
+    `TeamSelectionError`, `ValueError` or `OSError`; the CLI turns them into its fixed error text."""
+    return build_vp(JsonlStore(data_dir), data_dir, config_dir, select_team(config_dir, data_dir, team), now,
+                    load_holidays(config_dir, data_dir))
 
 
 # --------------------------------------------------------------------------- html
