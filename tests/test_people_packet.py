@@ -172,3 +172,10 @@ def test_packet_leaves_out_weeks_the_sync_has_not_covered(tmp_path):
     assert sum(q["weeks"] for q in stale["output"]) < sum(q["weeks"] for q in fresh["output"])
     assert all(q["median_per_available_week"] != 0 for q in stale["output"] if q["weeks"])
 
+
+def test_packet_header_says_never_synced(tmp_path):
+    from em.people.cli import _packet_text
+    data, ctx, store = _setup(tmp_path)
+    out = _build(ctx, store)
+    assert "(data synced up to 2026-11-27)" in _packet_text(out)[0]
+    assert "(data never synced)" in _packet_text({**out, "data_as_of": "never"})[0]

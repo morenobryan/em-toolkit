@@ -211,7 +211,8 @@ def _compare_text(out: dict) -> list[str]:
 
 
 def _packet_text(p: dict) -> list[str]:
-    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']} (data synced up to {p['data_as_of']})",
+    synced = "data never synced" if p["data_as_of"] == "never" else f"data synced up to {p['data_as_of']}"
+    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']} ({synced})",
              "Evidence (accepted):"]
     for theme, items in p["evidence"].items():
         lines.append(f"  {theme}: {len(items)}")
