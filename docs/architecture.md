@@ -9,18 +9,24 @@ How the code is laid out and which parts may depend on which. `tests/test_archit
 | core | `model`, `store`, `sources`, `config`, `periods`, `calendar`, `stats`, `metrics`, `compute`, `team`, `query`, `runlog`, `datarepo`, `detect`, `yamlio`, `render`, `public`, `publish`, `approval`, `cliutil`, `pipeline`, `workweek`, `dashboard_config`, `staleness` | Imports only core. Never the private tier, a feature or a CLI. |
 | private | `people`, `health`, `ceremonies` | Per-person data. May import core and features. |
 | shareable | `compare.vp_page`, `plan.track` (the plan report) | Output that leaves your hands. Never reaches the private tier, even through another module it imports. |
-| features | `plan`, `compare` | May import core. |
-| roots | `em.cli`, `em.data_cli`, `em.shareable` | Wire everything together, so they may import anything. Nothing imports `em.cli`. |
+| features | `plan`, `compare` | May import core. Never the private tier. |
+| top-level CLI | `em.data_cli` | A command group on core helpers. May import anything except `em.cli` and the roots. |
+| roots | `em.cli`, `em.shareable` | Wire everything together, so they may import anything. Nothing imports `em.cli`. |
 
-Why: per-person data (people, health checks, 1:1s) must never end up in something you hand to someone else. If shareable code cannot import the private packages, a person's data cannot get into it by accident.
+Why: per-person data (people, health checks, 1:1s) must never end up in something you hand to someone else.
 
-`workweek` (holidays and the after-hours window), `dashboard_config` (areas, metric roles, refresh slots) and `staleness` live in core because the metric pipeline and the shareable pages need them. They read one key from a config file and hold no per-person data.
+What protects it:
+- The import rules keep private-tier logic out of shareable code: it cannot call into `people`, `health` or `ceremonies`.
+- They do not keep per-person values out on their own. Core and feature records hold some (`TimeOffCoverage` and `LinearUser` in `em.model`, `TimeOff` in `plan.timeoff`). Shareable modules may not name those classes (`PER_PERSON_RECORDS` in `tests/test_architecture.py`); they reach them only through aggregate helpers such as the capacity and forecast totals, and any remaining reference carries a one-line reason there.
+- `PublicModel` and the canary run keep per-person values out of what is shared: a shareable payload can only hold primitives, dates and other public models, and `tests/test_public_outputs.py` plants canaries in every per-person store and checks that none reaches any registered output.
+
+`workweek` (holidays and the after-hours window), `dashboard_config` (areas, metric roles, refresh slots) and `staleness` live in core because the metric pipeline and the shareable pages need them. `workweek` reads only the key it needs from `ceremonies.yaml` or `health.yaml`; `dashboard_config` loads and validates the whole `health.yaml` and `dashboard.yaml`. None of them holds per-person data.
 
 ## Data flow
 
 1. **Sync** pulls Linear and GitHub into the data repo as JSONL (`sources`, `pipeline`).
 2. **Compute** turns records into metric rows and writes dated snapshots (`compute`, `metrics`).
-3. **Pages and reports** read the snapshots. The dashboard, plan page, VP page and reports reuse the day's snapshot instead of recomputing; `--fresh` forces a recompute.
+3. **Pages and reports** read the stored data and snapshots. `em compare report`, `em compare build-vp` and the dashboard's learning view reuse the day's comparison snapshot instead of computing every team; `em compare report --fresh` forces a recompute. Other pages and reports compute as before.
 
 ## Where shared helpers live
 
