@@ -150,3 +150,18 @@ def test_tshirt_mapping_keys_match_however_they_are_written():
 
     est = Estimates(scale="tshirt", mapping={"4": 8.0, "5.0": 13.0}, review=Review(status="detected"))
     assert points(4.0, est) == 8 and points(5.0, est) == 13 and points(3.0, est) == 3.0
+
+
+def test_issue_moved_in_from_an_unsynced_team_is_active_from_its_arrival():
+    """The unknown foreign origin reads as todo; the arrival event is kept (F1)."""
+    iss = [issue("I8", created="2026-01-01", state_id="state-done",
+                 started_at=dt("2026-01-20T10:00:00Z"), completed_at=dt("2026-03-05T10:00:00Z"))]
+    evs = [ev(0, "I8", "2026-01-20T10:00:00Z", "state", "foreign-todo", "foreign-prog"),
+           ev(1, "I8", "2026-03-01T10:00:00Z", "state", "foreign-prog", "state-in-progress"),
+           ev(2, "I8", "2026-03-05T10:00:00Z", "state", "state-in-progress", "state-done")]
+    from em.model import State
+    states = [State(id=s, team_id=iss[0].team_id, name=s, type="started") for s in example_team().workflow.states]
+    tl = build_timelines(iss, evs, example_team(), now=dt("2026-03-10T00:00:00Z"), states=states)["I8"]
+    assert tl.first_active_at == dt("2026-03-01T10:00:00Z")
+    assert tl.done_at == dt("2026-03-05T10:00:00Z")
+    assert tl.active_seconds == 4 * 86400

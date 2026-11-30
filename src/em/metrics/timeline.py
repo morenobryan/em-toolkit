@@ -139,10 +139,11 @@ def _raw_category_series(issue: Issue, evs: list[IssueEvent], team: TeamConfig,
 
     # A current state with no stored record (moved away to a team we don't sync) reads as todo.
     current = cat(issue.state_id) or "todo"
-    evs = [e for e in evs if (e.from_value is None or cat(e.from_value) is not None)
-           and (e.to_value is None or cat(e.to_value) is not None)]  # unknown foreign states: ignored
+    # An event into an unknown foreign state is ignored; one out of it is kept, the unknown
+    # origin reading as todo (the issue arrived from a team we don't sync).
+    evs = [e for e in evs if e.to_value is None or cat(e.to_value) is not None]
     if evs:
-        initial = cat(evs[0].from_value) if evs[0].from_value is not None else current
+        initial = (cat(evs[0].from_value) or "todo") if evs[0].from_value is not None else current
         changes = [(e.at, cat(e.to_value)) for e in evs if e.to_value is not None]
         return _series(issue.created_at, initial, changes)
     # No history: reconstruct from the current state and Linear's started/completed stamps.
