@@ -177,7 +177,7 @@ def range_strip(*, label: str, ours: float | None, bands: Sequence[tuple[float |
 
 
 def forecast_bar(*, label: str, today: date, target: date | None, p50: date | None, p85: date | None,
-                 width: int = 480, height: int = 56) -> str:
+                 width: int = 480, height: int = 56, mark_late: bool = True) -> str:
     """Today to the finish range, with the target as a line. The finish is always drawn: a range
     (darker when the median lands after the target), a 6px marker when P50 and P85 coincide, or a
     "beyond" zone to the right when the forecast does not finish inside the horizon."""
@@ -218,7 +218,7 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
             parts.append(text((left + right) / 2, 26.5, "middle", f"P50 {p50.isoformat()}, P85 beyond"))
     else:
         x0, x1 = x(p50), x(p85)
-        late = target is not None and p50 > target
+        late = mark_late and target is not None and p50 > target
         cls = "finish late" if late else "finish"
         if x1 - x0 < 6:
             mid = min(max((x0 + x1) / 2, pad + 3), right - 3)

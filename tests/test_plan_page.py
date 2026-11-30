@@ -293,3 +293,35 @@ def test_project_section_layout_and_caption(tmp_path):
     assert page.count('<div class="pj-text">') == 2 and page.count('<div class="pj-charts">') == 2
     assert page.count("Scope reconstructed from work remaining now and scope added each week · last ") == 2
     assert " closed weeks since 20" in page
+
+
+def _late_page(model, kind, i=0):
+    today = date.fromisoformat(model.projects[i]["today"])
+    p = {**model.projects[i], "kind": kind, "target": today.isoformat(),
+         "finish": {"p50": (today + timedelta(days=10)).isoformat(), "p85": (today + timedelta(days=40)).isoformat(),
+                    "p95": None}}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[i],)))
+    return html[html.index('<svg class="chart fbar"'):html.index("</svg>", html.index('<svg class="chart fbar"'))], html
+
+
+def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
+    model, _ = _build(tmp_path)
+    svg, html = _late_page(model, "fixed_scope")
+    assert 'class="finish late"' in svg and "All scope" not in html
+    svg, html = _late_page(model, "fixed_date")
+    assert "finish late" not in svg and 'class="finish"' in svg
+    assert "all scope" in svg
+    assert '<p class="meta cap">All scope · the chance above is for the MVP by the target</p>' in html
+
+
+def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
+    model, _ = _build(tmp_path)
+    model.sprint.update(low=23.0233, high=29.3023, unit="items")
+    card = render_planning_html(model)
+    card = card[card.index('aria-label="Next sprint"'):]
+    assert "Commit 23 to 29 items" in card
+    assert "85% likely to finish 23, 50% likely to finish 29" in card
+    assert '<b data-o="range">23.0233 to 29.3023</b>' in card
+    model.sprint.update(low=2.3456, high=9.8765, unit="weeks")
+    card = render_planning_html(model)
+    assert "Commit 2.35 to 9.88 weeks" in card

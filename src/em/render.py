@@ -73,7 +73,7 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 .chart .last.green{fill:var(--green)}.chart .last.grey{fill:var(--grey)}
 .chart .r1{fill:var(--range-1)}.chart .r2{fill:var(--range-2)}
 .chart .r3{fill:var(--range-3)}.chart .r4{fill:var(--range-4)}
-.chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}
+.chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}.chart .ours.green{fill:var(--green)}
 .chart .track{fill:var(--range-1)}
 .chart .link{stroke:var(--muted);stroke-width:1}
 .chart .tick{stroke:var(--muted);stroke-width:2;stroke-dasharray:3 2}
@@ -109,6 +109,13 @@ def escape(s: object) -> str:
 
 def stamp(dt: datetime, tz: str) -> str:
     return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def round_display(x: float, unit: str = "") -> str:
+    """A headline number: whole for items and points, else 3 significant figures (no exponent)."""
+    if unit in ("items", "points") or abs(x) >= 1000:
+        return f"{x:.0f}"
+    return f"{x:.3g}"
 
 
 def format_value(value: float, unit: str) -> str:

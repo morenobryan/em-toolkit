@@ -179,8 +179,8 @@ def test_every_mark_sits_in_a_status_class(tmp_path):
 def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     m = model(tmp_path)
     html = render_html(m)
-    assert 'aria-label="flow.cycle_time: last 12 periods; normal range 2 to 8"' in html
-    assert 'aria-label="followthrough.overdue_items: last 1 period; limit 0"' in html
+    assert 'aria-label="Cycle time: last 12 periods; normal range 2 to 8"' in html
+    assert 'aria-label="Overdue follow-ups: last 1 period; limit 0"' in html
     assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
 
 
@@ -437,7 +437,7 @@ def test_dora_strip_bands_only_for_monotone_clusters():
 def test_dashboard_draws_a_dora_strip_when_bands_are_given(tmp_path):
     m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
     html = render_html(m)
-    assert 'aria-label="dora.deploy_frequency: 3' in html and 'against the DORA 2024 bands, low to elite"' in html
+    assert 'aria-label="Deploy frequency: 3' in html and 'against the DORA 2024 bands, low to elite"' in html
     assert html.count('<svg class="chart strip"') == 1
     assert "band_strips" not in render_json(m) and render_json(m) == render_json(model(tmp_path))
 
@@ -487,3 +487,39 @@ def test_cli_dashboard_build_with_missing_or_empty_bands(tmp_path):
     (config / BANDS_FILE).write_text("- a\n- b\n", encoding="utf-8")
     r2 = runner.invoke(app, base)
     assert r2.exit_code == 0 and r2.output == r0.output
+
+
+def test_dora_strip_has_a_visible_caption_in_its_direction(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert html.count("DORA 2024 bands: ") == html.count('<svg class="chart strip"') == 1
+    assert "DORA 2024 bands: low · medium · high · elite (left to right)" in html  # deploy frequency: higher is better
+    assert "DORA 2024 bands" not in render_html(model(tmp_path))
+
+
+def test_dora_caption_for_lower_is_better_reads_elite_first():
+    from em.health.page import dora_caption
+    assert dora_caption(dora_strip_bands(BANDS, "dora.lead_time")) == (
+        "DORA 2024 bands: elite · high · medium · low (left to right)")
+
+
+def test_dashboard_chart_labels_use_metric_names(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert 'aria-label="dora.' not in html and "Deploy frequency: last" in html
+    assert "Deploy frequency: 3" in html and "against the DORA 2024 bands" in html
+
+
+def test_learning_better_row_dot_is_green(tmp_path):
+    better = {**LEARNING, "areas": [{**a, "metrics": [{**x, "position": "better"} for x in a["metrics"]]}
+                                    for a in LEARNING["areas"]]}
+    assert 'class="ours green"' in _html(tmp_path, better)
+
+
+def test_health_check_rating_survives_nan_and_inf():
+    from em.health.colour import MetricColour
+    from em.health.page import _metric_li
+    for v in (float("nan"), float("inf")):
+        m = MetricColour(metric_id="health_check.team", colour="grey", reason="r", value=v, unit="", n=1,
+                         period=None, first_seen=None, sparkline=[])
+        assert "No rating" in _metric_li(m)

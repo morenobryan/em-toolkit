@@ -23,7 +23,7 @@ from em.dashboard_config import load_health
 from em.staleness import Staleness, stale_after, staleness
 from em.model import Project
 from em.pipeline import data_as_of, load_config
-from em.render import CSS as CSS_BASE
+from em.render import round_display, CSS as CSS_BASE
 from em.render import FONT_LINK
 from em.render import STALE_SCRIPT, escape, stamp
 from em.plan.config import load_planning
@@ -300,9 +300,10 @@ def _sprint_card(s: dict) -> str:
         rng = "no history yet"
         meta = '<p class="meta">Nothing done yet to forecast from; the range appears after the first done week.</p>'
     else:
-        big = f'<p class="big">Commit {_num(s["low"])} to {_num(s["high"])} {escape(unit)}</p>'
+        lo, hi = round_display(s["low"], unit), round_display(s["high"], unit)
+        big = f'<p class="big">Commit {lo} to {hi} {escape(unit)}</p>'
         rng = f'{_num(s["low"])} to {_num(s["high"])}'
-        meta = f'<p class="meta">85% likely to finish {_num(s["low"])}, 50% likely to finish {_num(s["high"])}</p>'
+        meta = f'<p class="meta">85% likely to finish {lo}, 50% likely to finish {hi}</p>'
     cands = "".join(f'<li><span class="key">{escape(c["key"])}</span> {escape(c["title"])} ({_num(c["size"])})</li>'
                     for c in s["candidates"])
     return (
@@ -364,11 +365,16 @@ def _project_section(i: int, p: dict, b: dict) -> str:
     charts = []
     if p["inputs"]:
         fin = p["finish"]
+        # The model carries no MVP finish date, only the MVP chance, which is the headline for a fixed-date
+        # project; so its bar is the all-scope forecast, said so and never drawn "late".
+        all_scope = p["kind"] == "fixed_date"
         charts.append(forecast_bar(
-            label=f"{label_name}: finish 50% by {fin['p50'] or BEYOND}, 85% by {fin['p85'] or BEYOND}; "
-                  f"target {p['target'] or 'none'}",
+            label=f"{label_name}{': all scope' if all_scope else ''}: finish 50% by {fin['p50'] or BEYOND}, "
+                  f"85% by {fin['p85'] or BEYOND}; target {p['target'] or 'none'}",
             today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
-            p85=_day(fin["p85"])))
+            p85=_day(fin["p85"]), mark_late=not all_scope))
+        if all_scope:
+            charts.append('<p class="meta cap">All scope · the chance above is for the MVP by the target</p>')
     if b["weeks"]:
         n = len(b["weeks"])
         charts.append(burnup_chart(

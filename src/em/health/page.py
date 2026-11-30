@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import math
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -95,6 +96,14 @@ def dora_strip_bands(bands: Bands, metric_id: str) -> tuple[tuple[float | None, 
     if kinds == {False} and e < h < m:  # lower is better
         return ((None, e, 4), (e, h, 3), (h, m, 2), (m, None, 1))
     return None
+
+
+def dora_caption(bands: tuple) -> str:
+    """The visible key for a DORA strip. The bands run in ascending value order, so a lower-is-better
+    metric (first band is elite) reads elite to low from the left."""
+    words = ["low", "medium", "high", "elite"]
+    order = words if bands[0][2] == 1 else words[::-1]
+    return f"DORA 2024 bands: {' · '.join(order)} (left to right)"
 
 
 def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogue: Catalogue,
@@ -218,6 +227,7 @@ li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var
 li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
 li.metric svg.strip{grid-area:band;width:240px;max-width:100%;justify-self:start;margin-top:var(--s2)}
 li.metric .reason{grid-area:reason}
+li.metric .dora{grid-area:band}.dora-key{display:block;color:var(--muted);font-size:.8125rem;margin-top:var(--s1)}
 li.metric .note{grid-area:note}
 li.metric.green .reason{font-size:.8125rem}
 @media (max-width:600px){
@@ -263,7 +273,7 @@ def display_value(value: float, unit: str) -> str:
 
 def _label(m: MetricColour) -> str:
     n = len(m.sparkline)
-    label = f"{m.metric_id}: last {n} period{'' if n == 1 else 's'}"
+    label = f"{metric_name(m.metric_id)}: last {n} period{'' if n == 1 else 's'}"
     lo, hi = m.limits
     if lo is not None and hi is not None:
         label += f"; normal range {lo:g} to {hi:g}"
@@ -282,7 +292,7 @@ def _metric_li(m: MetricColour, strips: dict | None = None) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     value = period = ""
     if health:
-        rating = RATING_WORDS.get(int(m.value)) if m.value is not None else None
+        rating = RATING_WORDS.get(int(m.value)) if m.value is not None and math.isfinite(m.value) else None
         value = LABELS[rating] if rating else "No rating"
     elif m.value is not None:
         value = display_value(m.value, m.unit)
@@ -292,9 +302,11 @@ def _metric_li(m: MetricColour, strips: dict | None = None) -> str:
     strip = ""
     if strips and m.metric_id in strips and m.value is not None:
         text = html_lib.unescape(display_value(m.value, m.unit))
-        strip = range_strip(label=f"{m.metric_id}: {text} against the DORA 2024 bands, low to elite",
+        strip = range_strip(label=f"{metric_name(m.metric_id)}: {text} against the DORA 2024 bands, low to elite",
                             ours=m.value, bands=strips[m.metric_id],
                             ours_status=m.colour if m.colour in ("red", "yellow") else None)
+        strip = (f'<div class="dora">{strip}<span class="dora-key">{escape(dora_caption(strips[m.metric_id]))}'
+                 f'</span></div>')
     return (f'<li class="metric {escape(m.colour)}">{_name(m.metric_id, "id")}'
             f'<span class="val">{value}{period}</span>{_tag(m.colour)}{_trend(m)}{strip}'
             f'<span class="reason">{escape(m.reason)}</span>{note}</li>')
@@ -334,7 +346,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             tq = d.fmt_value(tq_value, mid, u, sig=d.COMPANY_SIGNIFICANT)
             strip = range_strip(label=strip_label(metric_name(mid), ours, rng, tq), ours=m["ours"],
                                 bands=[(m["p25"], m["p75"], 3)], tick=tq_value,
-                                ours_status={"worse": "red"}.get(m["position"]))
+                                ours_status={"worse": "red", "better": "green"}.get(m["position"]))
             word = escape(d.POSITION_WORDS.get(m["position"], ""))
             mark = {"worse": "red", "better": "green"}.get(m["position"])
             position = f'<span class="{mark}">{status_mark(mark)} {word}</span>' if mark else word
