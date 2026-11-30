@@ -12,3 +12,6 @@ config/ceremonies.yaml
 
 # brainstorm mockups and build scratch
 .superpowers/
+
+# em demo generate: fake sandbox (per-person-looking data stays out of the repo)
+/demo/

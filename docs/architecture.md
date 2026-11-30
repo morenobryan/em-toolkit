@@ -11,7 +11,7 @@ How the code is laid out and which parts may depend on which. `tests/test_archit
 | shareable | `compare.vp_page`, `plan.track` (the plan report) | Output that leaves your hands. Never reaches the private tier, even through another module it imports. |
 | features | `plan`, `compare` | May import core. Never the private tier. |
 | top-level CLI | `em.data_cli` | A command group on core helpers. May import anything except `em.cli` and the roots. |
-| roots | `em.cli`, `em.shareable` | Wire everything together, so they may import anything. Nothing imports `em.cli`. |
+| roots | `em.cli`, `em.shareable`, `em.demo` (the demo sandbox generator) | Wire everything together, so they may import anything. Nothing imports `em.cli`; only `em.cli` imports `em.demo`. |
 
 Why: per-person data (people, health checks, 1:1s) must never end up in something you hand to someone else.
 

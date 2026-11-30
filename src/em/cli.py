@@ -22,6 +22,7 @@ from em.compare.cli import compare_app
 from em.compute import compute_all
 from em.config import SECTIONS, load_catalogue, load_team, save_team
 from em.data_cli import data_app
+from em.demo.cli import demo_app
 from em.health.cli import dashboard_app
 from em.metrics.cli import baseline_app, forecast_app, ramp_app
 from em.people.cli import register as register_people
@@ -40,6 +41,7 @@ app = typer.Typer(help="Engineering-manager toolkit: sync GitHub/Linear, compute
 config_app = typer.Typer(help="Team configuration review status.", no_args_is_help=True)
 person_app = typer.Typer(help="Plain per-person facts for 1:1 prep.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
+app.add_typer(demo_app, name="demo")
 app.add_typer(forecast_app, name="forecast")
 app.add_typer(ramp_app, name="ramp")
 app.add_typer(baseline_app, name="baseline")
