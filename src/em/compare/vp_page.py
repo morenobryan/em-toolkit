@@ -9,6 +9,7 @@ dropped here even if the report carried it."""
 
 from __future__ import annotations
 
+import html as html_lib
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from em.compare.config import load_compare
 from em.compare.display import (ARROW_WORDS, ARROWS, LABELS, PER_CYCLE, POSITION_WORDS, excluded_text, fmt_range,
                                 fmt_value, ours_value)
 from em.compare.report import build_report
+from em.charts import range_strip, status_mark
 from em.config import TeamConfig, load_catalogue
 from em.dashboard_config import load_health
 from em.pipeline import select_team
@@ -37,15 +39,20 @@ FOOTER = "Company range = middle half of {n} teams measured the same way. Teams 
 NOT_ENABLED = "Company comparison not enabled"
 FOCUS_TITLE = "What we're working on"
 LEGEND = "Arrows = our trend / company trend"
+KEY = "Bar = company middle half · dot = ours"
 
-VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}"
-          ".vp th,.vp td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}"
+VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 var(--s5)}.vp th:first-child{width:30%}"
+          ".vp th,.vp td{text-align:left;padding:var(--s3) 12px;border-top:1px solid var(--line);vertical-align:top}"
           ".vp caption{text-align:left;font-weight:600;padding:8px 0 4px}"
-          ".focus{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:0 0 16px}"
-          ".focus h2{margin:0 0 4px;font-size:1.125rem}"
+          ".vp td.rng svg.chart{display:inline-block;vertical-align:middle;width:176px;max-width:100%;margin-right:12px}"
+          ".vp td.rng span{display:inline-block;vertical-align:middle}"
+          ".vp td.red,.vp td.green{white-space:nowrap}"
+          ".focus{border-top:1px solid var(--line);padding:var(--s4) 0;margin:0 0 var(--s5)}"
+          ".focus h2{margin:0 0 4px;font-family:var(--font-serif)}"
+          ".key{margin-top:0}"
           ".vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
           ".subtitle{margin:0 0 4px;color:var(--muted)}"
-          "@media (max-width:600px){.vp{table-layout:auto;min-width:30rem}}")
+          "@media (max-width:600px){.vp{table-layout:auto;min-width:44rem}.vp td.rng{min-width:12rem}}")
 
 
 _ours = ours_value  # Ruling C14: 3 significant figures
@@ -179,8 +186,14 @@ def _row(m: dict) -> str:
     if m["range"] is None:
         return head + f'<td colspan="3" class="why">{escape(m["text"])}</td></tr>'
     cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
-    return (head + f'<td>{fmt_range(*m["range"], m["metric"], m["unit"])}</td><td>{m["n_teams"]}</td>'
-            f'<td{cls}>{escape(m["position"])}</td></tr>')
+    rng = fmt_range(*m["range"], m["metric"], m["unit"])
+    mark = {"Needs attention": "red", "Better than most": "green"}.get(m["position"])
+    mark = status_mark(mark) + " " if mark else ""
+    label = f'{m["label"]}: ours {html_lib.unescape(ours)}; company middle half {html_lib.unescape(rng)}'
+    strip = range_strip(label=label, ours=m["ours"], bands=[(m["range"][0], m["range"][1], 2)],
+                        ours_status={"Needs attention": "red"}.get(m["position"]))
+    return (head + f'<td class="rng">{strip}<span>{rng}</span></td><td>{m["n_teams"]}</td>'
+            f'<td{cls}>{mark}{escape(m["position"])}</td></tr>')
 
 
 def _table(a: dict, ours_only: bool) -> str:
@@ -202,7 +215,8 @@ def render_html(model: dict) -> str:
         banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
                   f'data-built="{escape(stamp(model["built_at"], tz))}"></p>')
     ours_only = not model["enabled"]
-    note = f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only else f'<p class="meta">{escape(LEGEND)}</p>\n'
+    note = (f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only
+            else f'<p class="meta">{escape(LEGEND)}</p>\n<p class="meta key">{escape(KEY)}</p>\n')
     if not ours_only and model.get("excluded_teams"):
         note += f'<p class="meta">{escape(excluded_text(model["excluded_teams"]))}</p>\n'
     company = ""

@@ -198,7 +198,7 @@ def test_vp_footer_exact():
     out = render_html(sample_model(footer_n=7))
     assert FOOTER.format(n=7) in out
     assert FOOTER.format(n=7).count("Teams are not named.") == 1
-    assert "middle half" not in render_html(sample_model(footer_n=None))
+    assert "Teams are not named" not in render_html(sample_model(footer_n=None))
 
 
 def test_vp_focus_box_optional():
@@ -404,3 +404,32 @@ def test_vp_tables_scroll_inside_their_own_box():
     out = render_html(sample_model())
     assert out.count('<div class="tw"><table') == out.count("<table")
     assert ".tw{overflow-x:auto}" in out and "max-width:600px" in out
+
+
+def test_vp_strip_for_every_ranged_metric():
+    m = sample_model()
+    out = render_html(m)
+    ranged = [x for a in m["areas"] for x in a["metrics"] if x["range"] is not None]
+    assert out.count('<svg class="chart strip"') == len(ranged) > 0
+    assert '<line class="tick"' not in out  # no top-quarter field on the VP model
+    first = ranged[0]
+    assert f'aria-label="{first["label"]}: ours ' in out
+
+
+def test_vp_position_marks_carry_words():
+    out = render_html(sample_model())
+    assert re.search(r'<svg class="mark"[^>]*>.*?</svg> Needs attention', out)
+
+
+def test_vp_marks_sit_inside_status_class():
+    out = render_html(sample_model())
+    for m in re.finditer(r'<svg class="mark"', out):
+        before = out[:m.start()]
+        assert re.search(r'<td class="(red|yellow|green|grey)">$', before), before[-60:]
+
+
+def test_vp_model_fields_unchanged():
+    assert list(vp_page.VpMetric.model_fields) == ["metric", "label", "unit", "ours", "status", "range", "n_teams",
+                                                   "position", "text", "trend", "company_trend"]
+    assert list(vp_page.VpModel.model_fields) == ["team", "timezone", "built_at", "data_as_of", "stale", "stale_reason",
+        "stale_after", "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of", "excluded_teams"]
