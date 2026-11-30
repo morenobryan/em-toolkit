@@ -7,10 +7,11 @@ from datetime import datetime
 from pathlib import Path
 
 from em.demo.comparison import write_comparison
+from em.demo.history import write_history, write_today
 from em.demo.private import write_private
 from em.demo.safety import prepare_target
 from em.demo.sandbox import (
-    compute_now, log_run, write_config_dir, write_data_configs, write_records, write_team_configs,
+    write_config_dir, write_data_configs, write_records, write_team_configs,
 )
 from em.demo.stories import OWN_TEAMS
 from em.demo.world import build_team
@@ -37,6 +38,6 @@ def generate(out: Path, seed: int, now: datetime, force: bool, config_dir: Path,
     write_records(data, worlds)
     write_private(config, data, worlds, seed, now)
     write_comparison(data, seed, now)
-    log_run(data, now, worlds)
-    compute_now(config, data, now)
+    write_history(config, data, worlds, now)
+    write_today(config, data, worlds, now)
     return GenerateResult(out=root, config=config, data=data, tour=root / "TOUR.md", teams=())

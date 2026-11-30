@@ -80,7 +80,9 @@ def test_metric_rows_exist_for_every_team(built):
 def test_no_wall_clock_stamps(built):
     rows = [json.loads(line) for p in (built / "data/snapshots/metrics").glob("*.jsonl")
             for line in p.read_text().splitlines()]
-    assert rows and all(r["computed_at"].startswith("2026-11-24T12:00:00") for r in rows)
+    stamps = {r["computed_at"] for r in rows}  # now, or one of the weekly past snapshot times; never the wall clock
+    allowed = {(NOW - timedelta(weeks=k)).strftime("%Y-%m-%dT%H:%M:%SZ") for k in range(7)}
+    assert rows and stamps <= allowed and "2026-11-24T12:00:00Z" in stamps
 
 
 def test_data_is_not_a_git_repo(built):
