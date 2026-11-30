@@ -155,3 +155,28 @@ def test_refuses_out_that_is_a_file(tmp_path, cfg):
     r = _run(f, cfg)
     assert r.exit_code == 1
     assert f.read_text() == "x"
+
+
+def test_force_validates_every_owned_entry_before_deleting_any(tmp_path, cfg):
+    out = tmp_path / "demo"
+    (out / "config").mkdir(parents=True)
+    (out / "config" / "keep.yaml").write_text("a: 1")
+    (out / MARKER).write_text(MARKER_TEXT)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (out / "data").symlink_to(elsewhere)
+    r = _run(out, cfg, "--force")
+    assert r.exit_code == 1
+    assert (out / "config" / "keep.yaml").exists()
+
+
+def test_refuses_sandbox_that_contains_the_data_repo(tmp_path):
+    out = tmp_path / "demo"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "x.jsonl").write_text("{}")
+    (out / MARKER).write_text(MARKER_TEXT)
+    d = tmp_path / "cfg"
+    _storage(d, str(out / "data"))
+    r = _run(out, d, "--force")
+    assert r.exit_code == 1 and "data repo" in r.output
+    assert (out / "data" / "x.jsonl").exists()
