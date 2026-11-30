@@ -12,7 +12,7 @@ from em.compute import write_snapshots
 from em.config import load_catalogue, save_team
 from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.render import FONT_LINK
-from em.health.page import build_model, render_html, render_json, sparkline
+from em.health.page import build_model, render_html, render_json
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -94,7 +94,7 @@ def test_self_contained_no_external(tmp_path):
     assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
     assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
-    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details>" in html
+    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details" not in html and 'class="grid"' in html
 
 
 def test_escaping(tmp_path):
@@ -108,8 +108,9 @@ def test_ribbon_badges_match_ranking(tmp_path):
     html = render_html(m)
     for i, a, _ in m.address_first:
         badge = "①②③"[i - 1]
-        assert re.search(rf"</span> {re.escape(a.name)} {badge}</summary>", html)  # on the tile
-        assert re.search(rf"<li>{badge} {re.escape(a.name)} ", html)  # in the ribbon
+        assert re.search(rf"</span> {re.escape(a.name)} {badge}</h3>", html)  # on the tile
+        assert re.search(rf'<li class="(?:red|yellow)"><span class="badge">{badge}</span> '
+                         rf'<span class="area">{re.escape(a.name)}</span>', html)  # in Address first
 
 
 def test_open_period_ignored_and_colours(tmp_path):
@@ -158,9 +159,33 @@ def test_server_stale_page_has_no_client_banner(tmp_path):
     assert 'id="stale-check"' not in html and "<script>" in html
 
 
-def test_sparkline_breaks_on_none():
-    assert sparkline([1.0, 2.0, None, 3.0, 4.0]).count("<polyline") == 2
-    assert "<circle" in sparkline([None, 1.0, None])
+def test_no_emoji_and_every_status_has_mark_and_word(tmp_path):
+    html = render_html(model(tmp_path))
+    assert not any(e in html for e in "🔴🟡🟢⚪")
+    for word in ("Red", "Yellow", "Green", "Grey"):
+        assert re.search(rf'<svg class="mark"[^>]*>.*?</svg> {word}</span>', html)
+
+
+def test_every_mark_sits_in_a_status_class(tmp_path):
+    html = render_html(model(tmp_path))
+    marks = html.count('<svg class="mark"')
+    assert marks > 0
+    assert len(re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark"', html)) == marks
+
+
+def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
+    m = model(tmp_path)
+    html = render_html(m)
+    assert 'aria-label="flow.cycle_time: last 12 periods; normal range 2 to 8"' in html
+    assert 'aria-label="followthrough.overdue_items: last 1 periods; limit 0"' in html
+    assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
+
+
+def test_json_has_no_chart_fields(tmp_path):
+    obj = json.loads(render_json(model(tmp_path)))
+    for a in obj["areas"]:
+        for m in a["metrics"]:
+            assert "limits" not in m and "threshold" not in m
 
 
 def test_json_sorted_and_stable(tmp_path):
@@ -309,7 +334,7 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
 
 def test_fraction_shown_as_percentage(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id">commitment.say_do</span> <span>90%</span> (W47)' in html
+    assert '<span class="id">commitment.say_do</span><span class="val">90% <span class="period">(W47)</span></span>' in html
     assert "fraction" not in html.split("</style>")[1]
     assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
 

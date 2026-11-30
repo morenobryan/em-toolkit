@@ -23,11 +23,11 @@ from em.health.colour import (
 from em.dashboard_config import HealthConfig
 from em.health.rows import latest_rows
 from em.staleness import Staleness, stale_after, staleness
-from em.render import CSS, FONT_LINK, STALE_SCRIPT, escape, format_value, sparkline, stamp
+from em.charts import status_mark, trend_chart
+from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STALE_SCRIPT, escape, format_value, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
-SYMBOLS: dict[str, str] = {"red": "🔴", "yellow": "🟡", "green": "🟢", "grey": "⚪"}
 LABELS: dict[str, str] = {"red": "Red", "yellow": "Yellow", "green": "Green", "grey": "Grey"}
 BADGES = {1: "①", 2: "②", 3: "③"}
 HEALTH_CHECK_NOTE = "team's own rating, not a measured score"
@@ -124,27 +124,87 @@ LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
+DASHBOARD_CSS = """.overall{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.address{margin:var(--s5) 0 var(--s6)}
+.address h2{margin-top:0}
+ol.af{list-style:none;margin:0;padding:0}
+ol.af li{display:flex;flex-wrap:wrap;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line);color:var(--text)}
+ol.af li:last-child{border-bottom:1px solid var(--line)}
+ol.af .badge{font-size:1.25rem;line-height:1.2;margin-right:var(--s3)}
+ol.af .area{font-weight:600;margin-right:var(--s2)}
+ol.af li>span.red,ol.af li>span.yellow{font-size:.875rem}
+ol.af .reason{display:block;flex:1 1 0;min-width:0;margin:0 var(--s4) 0 var(--s2);font-size:.9375rem}
+ol.af svg.chart{flex:0 0 240px;width:240px}
+.grid{display:grid;grid-template-columns:1fr;gap:var(--s6);margin-top:var(--s6)}
+@media (min-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+section.area{color:var(--text);border-top:1px solid var(--line);padding-top:var(--s3);min-width:0}
+section.area.red{border-top:2px solid var(--red)}
+section.area.yellow{border-top:2px solid var(--amber)}
+section.area h3{margin:0 0 var(--s2);display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+section.area h3 span.red,section.area h3 span.yellow,section.area h3 span.green,section.area h3 span.grey{
+font:500 .8125rem var(--font-sans);order:2}
+li.metric{color:var(--text);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"id status" "val chart" "reason reason" "note note";
+column-gap:var(--s3);row-gap:2px;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line)}
+li.metric:first-child{border-top:0}
+li.metric .id{grid-area:id;font-weight:500;overflow-wrap:anywhere}
+li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{grid-area:status;justify-self:end;
+font-size:.875rem;white-space:nowrap}
+li.metric .val{grid-area:val;font-size:1.5rem;font-weight:600;line-height:1.2;min-height:1.2em}
+li.metric .period{font-size:.875rem;font-weight:400;color:var(--muted)}
+li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
+li.metric .reason{grid-area:reason}
+li.metric .note{grid-area:note}
+li.metric.green .reason{font-size:.8125rem}
+@media (max-width:600px){
+ol.af .reason{flex:1 1 100%;margin:var(--s1) 0 var(--s2)}
+ol.af svg.chart{flex:0 0 auto;width:100%;max-width:240px}
+li.metric{grid-template-columns:minmax(0,1fr) auto}
+li.metric svg.chart{width:min(140px,36vw)}
+li.metric{grid-template-areas:"id id" "val chart" "status chart" "reason reason" "note note"}
+li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{justify-self:start}
+li.metric .id{font-size:.9375rem}
+li.metric .val{font-size:1.25rem}}"""
+
+
 def _tag(colour: str) -> str:
-    return f'<span class="{escape(colour)}">{SYMBOLS[colour]} {LABELS[colour]}</span>'
+    return f'<span class="{escape(colour)}">{status_mark(colour)} {LABELS[colour]}</span>'
+
+
+def _label(m: MetricColour) -> str:
+    label = f"{m.metric_id}: last {len(m.sparkline)} periods"
+    lo, hi = m.limits
+    if lo is not None and hi is not None:
+        label += f"; normal range {lo:g} to {hi:g}"
+    if m.threshold is not None:
+        label += f"; limit {m.threshold:g}"
+    return label
+
+
+def _trend(m: MetricColour) -> str:
+    return trend_chart(m.sparkline, label=_label(m), status=m.colour,
+                       band=m.limits if any(v is not None for v in m.limits) else None,
+                       threshold=m.threshold, slots=SPARKLINE_LEN)
 
 
 def _metric_li(m: MetricColour) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
-    value = ""
+    value = period = ""
     if m.value is not None and not health:
-        value = f" <span>{format_value(m.value, m.unit)}</span>"
+        value = format_value(m.value, m.unit)
+        if m.period:
+            period = f' <span class="period">({escape(m.period)})</span>'
     note = f'<span class="note">{escape(HEALTH_CHECK_NOTE)}</span>' if health else ""
-    period = f" ({escape(m.period)})" if m.period and not health else ""
-    return (f'<li><span class="id">{escape(m.metric_id)}</span>{value}{period} '
-            f'{_tag(m.colour)}{sparkline(m.sparkline)}'
+    return (f'<li class="metric {escape(m.colour)}"><span class="id">{escape(m.metric_id)}</span>'
+            f'<span class="val">{value}{period}</span>{_tag(m.colour)}{_trend(m)}'
             f'<span class="reason">{escape(m.reason)}</span>{note}</li>')
 
 
 def _tile(a: AreaColour, rank: int | None) -> str:
     badge = f" {BADGES[rank]}" if rank else ""
     items = "".join(_metric_li(m) for m in a.metrics)
-    return (f'<details><summary>{_tag(a.colour)} {escape(a.name)}{badge}</summary>'
-            f'<ul class="metrics">{items}</ul></details>')
+    return (f'<section class="area {escape(a.colour)}" aria-labelledby="area-{escape(a.area_id)}">'
+            f'<h3 id="area-{escape(a.area_id)}">{_tag(a.colour)} {escape(a.name)}{badge}</h3>'
+            f'<ul class="metrics">{items}</ul></section>')
 
 
 def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
@@ -195,7 +255,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
 def render_html(model: DashboardModel) -> str:
     learning = (_learning_section(model.learning, model.learning_units or {}, model.timezone)
                 if model.learning else "")
-    css = CSS + ("\n" + LEARNING_CSS if learning else "")
+    css = CSS + "\n" + DASHBOARD_CSS + ("\n" + LEARNING_CSS if learning else "")
     colour, reds, yellows = model.overall
     ranks = {a.area_id: i for i, a, _ in model.address_first}
     asof = (f"Data as of {stamp(model.data_as_of, model.timezone)}" if model.data_as_of
@@ -207,11 +267,15 @@ def render_html(model: DashboardModel) -> str:
         after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
         banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
                   f'data-built="{escape(stamp(model.built_at, model.timezone))}"></p>')
-    ribbon = ""
+    address = ""
     if model.address_first:
-        ribbon = ('<ul class="ribbon" aria-label="Address first">'
-                  + "".join(f"<li>{BADGES[i]} {escape(a.name)} {_tag(a.colour)}: {escape(m.reason)}</li>"
-                            for i, a, m in model.address_first) + "</ul>")
+        entries = "".join(
+            f'<li class="{escape(a.colour)}"><span class="badge">{BADGES[i]}</span> '
+            f'<span class="area">{escape(a.name)}</span> {_tag(a.colour)}: '
+            f'<span class="reason">{escape(m.reason)}</span>{_trend(m)}</li>'
+            for i, a, m in model.address_first)
+        address = (f'<section class="address" aria-label="Address first"><h2>Address first</h2>'
+                   f'<ol class="af">{entries}</ol></section>')
     tiles = "".join(_tile(a, ranks.get(a.area_id)) for a in model.areas)
     return (
         "<!doctype html>\n"
@@ -224,7 +288,7 @@ def render_html(model: DashboardModel) -> str:
         f'<p class="meta">{escape(asof)} · Built {escape(stamp(model.built_at, model.timezone))}</p>\n'
         f"{banner}\n"
         f'<p class="overall">Overall: {_tag(colour)} · {reds} red, {yellows} yellow areas</p>\n'
-        f"{ribbon}\n"
+        f"{address}\n"
         f'<div class="grid">\n{tiles}\n</div>\n'
         f"{learning}"
         f"</main>{STALE_SCRIPT}</body></html>\n"

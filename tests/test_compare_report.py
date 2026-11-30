@@ -525,7 +525,8 @@ def test_learning_view_shows_spec_content(tmp_path):
     from test_health_page import FIXED_NOW, cat, cfg, synth_dashboard_store, team
     html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
                                    learning=_learning_report()))
-    sec = html[html.index('<section class="learning">'):html.index("</section>")]
+    start = html.index('<section class="learning">')
+    sec = html[start:html.index("</section>", start)]
     # table: VP labels, catalogue units, fractions as %, 3 s.f. for ours, n_teams column, the window
     assert "<th>Teams</th>" in sec and "Last 12 weeks" in sec
     assert "Say-do ratio" in sec and "45.7%" in sec and "60–80%" in sec
