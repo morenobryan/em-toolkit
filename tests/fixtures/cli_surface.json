@@ -2134,6 +2134,60 @@
    }
   ]
  },
+ "demo": {
+  "help": "Fake demo sandbox for trying the toolkit without Linear or GitHub access.",
+  "params": []
+ },
+ "demo generate": {
+  "help": "Write a demo sandbox with a fake year of history for four teams, plus TOUR.md.",
+  "params": [
+   {
+    "default": "PosixPath('demo')",
+    "help": "Sandbox folder to write (config/, data/, TOUR.md).",
+    "name": "out",
+    "opts": [
+     "--out"
+    ],
+    "req": false
+   },
+   {
+    "default": "1",
+    "help": "Seed for the fake details; the stories stay the same.",
+    "name": "seed",
+    "opts": [
+     "--seed"
+    ],
+    "req": false
+   },
+   {
+    "default": "None",
+    "help": "End the fake history at this time (ISO 8601; default: now).",
+    "name": "now",
+    "opts": [
+     "--now"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Replace an earlier demo sandbox in --out.",
+    "name": "force",
+    "opts": [
+     "--force"
+    ],
+    "req": false
+   },
+   {
+    "default": "PosixPath('config')",
+    "help": "Config directory (its storage.yaml names the data repo to protect).",
+    "name": "config",
+    "opts": [
+     "--config"
+    ],
+    "req": false
+   }
+  ]
+ },
  "detect": {
   "help": "Draft a team config from Linear and GitHub; confirmed sections are never overwritten.\n\nTeam files hold per-person data, so by default they are written to the DATA repo\n(Ruling R10); publish them with `em data push`.",
   "params": [

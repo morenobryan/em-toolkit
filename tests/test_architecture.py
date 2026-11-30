@@ -29,6 +29,7 @@ FEATURES = {"plan", "compare"}
 TOP_CLI = {"em.data_cli"}
 # Composition roots wire everything together, so they may import anything.
 ROOTS = {"em", "em.cli", "em.shareable"}
+ROOT_PACKAGES = {"demo"}
 SHAREABLE = {"em.compare.vp_page", "em.plan.track"}
 
 # Allowed exceptions as (importer, imported): reason. Keep empty unless unavoidable.
@@ -91,7 +92,7 @@ def _edges() -> dict[str, list[tuple[str, int]]]:
 
 
 def _kind(mod: str) -> str:
-    if mod in ROOTS:
+    if mod in ROOTS or _top(mod) in ROOT_PACKAGES:
         return "root"
     if mod in TOP_CLI:
         return "top_cli"
@@ -112,6 +113,12 @@ def _allowed(importer: str, target: str) -> bool:
 def test_every_module_has_a_tier():
     unknown = [m for m in _modules() if _kind(m) == "unknown"]
     assert not unknown, f"module(s) not placed in a tier: {unknown}"
+
+
+def test_only_the_cli_imports_the_demo_package():
+    bad = [f"{m}:{ln} imports {t}" for m, es in _edges().items() for t, ln in es
+           if _top(t) == "demo" and _top(m) != "demo" and m != "em.cli"]
+    assert not bad, "\n".join(bad)
 
 
 def test_no_module_imports_a_cli_root():

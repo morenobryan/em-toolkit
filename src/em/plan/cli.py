@@ -90,6 +90,9 @@ def plan_track(
             "share": share, "unit": unit})
     except (ValueError, ValidationError) as exc:
         fail(str(exc))
+    old = next((p for p in cfg.projects if p.linear_project_id == proj.id), None)
+    if old is not None:
+        entry = entry.model_copy(update={"team": old.team})
     kept = [p for p in cfg.projects if p.linear_project_id != proj.id]
     _save(cfg, {"projects": _dump(kept + [entry])}, data)
     typer.echo(f"tracking: {proj.name} ({proj.id}) as {kind}")
@@ -338,7 +341,7 @@ def plan_snapshot_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), 
         changed = record_snapshots(store, ctx, cfg, holidays, active_time_off(store))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         fail(str(exc))
-    typer.echo(f"{len(cfg.projects)} projects tracked, {changed} rows changed")
+    typer.echo(f"{len(cfg.projects_for(ctx.team.key))} projects tracked, {changed} rows changed")
 
 
 @plan_app.command("flags")

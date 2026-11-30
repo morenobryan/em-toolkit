@@ -25,6 +25,7 @@ class TrackedProject(ConfigModel):
     mvp_milestone: str | None = None
     share: float | None = Field(None, gt=0, le=1)
     unit: Literal["auto", "items", "points"] = "auto"
+    team: str | None = None  # a team key; None: tracked by every team
 
 
 class PlanFlags(ConfigModel):
@@ -58,6 +59,10 @@ class PlanningConfig(PublishSettings, _PlanningBody):
         if dups:
             raise ValueError(f"duplicate linear_project_id: {', '.join(dups)}")
         return self
+
+    def projects_for(self, team: str) -> list[TrackedProject]:
+        """The entries this team tracks: untagged ones and those tagged with `team`, in file order."""
+        return [p for p in self.projects if p.team is None or p.team == team]
 
 
 def planning_path(config_dir: Path, data_dir: Path) -> Path | None:

@@ -152,16 +152,19 @@ def _config_labels(team: TeamConfig) -> list[str]:
 
 
 def compare_keep(team: CompareTeam, hotfix_branch_prefixes: list[str] = (), hotfix_labels: list[str] = (),
-                 issue_labels: list[str] = ()) -> Callable[[Record], Record | None]:
+                 issue_labels: list[str] = (), secret: bytes | None = None) -> Callable[[Record], Record | None]:
     """What of a comparison record is stored (None drops it).
 
     Linear key prefixes are rewritten to the neutral key (C4); issue labels are limited to `issue_labels`.
     Hotfix detection keeps working without branch slugs or free-form PR labels: head_ref is reduced
-    to the configured hotfix prefix it starts with (C6), labels to the configured hotfix labels."""
+    to the configured hotfix prefix it starts with (C6), labels to the configured hotfix labels.
+    `secret` replaces the per-install secret (the demo sandbox uses its own)."""
     shared = set(team.shared_repos)
     kept_prs: set[str] = set()
     allowed = {x.casefold() for x in issue_labels}
-    secret = compare_secret()
+    secret = compare_secret() if secret is None else secret
+    if len(secret) < SECRET_BYTES:
+        raise ValueError(f"comparison secret is shorter than {SECRET_BYTES} bytes; see docs/compare.md")
 
     def rekey(key: str) -> str:
         return _rewrite_key(key, team.key)
