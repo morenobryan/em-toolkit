@@ -1,4 +1,4 @@
-"""HTML helpers shared by the dashboard, planning and VP pages: styles, escaping, timestamps, sparklines."""
+"""HTML helpers shared by the dashboard, planning and VP pages: styles, escaping, timestamps, charts."""
 
 from __future__ import annotations
 
@@ -107,42 +107,6 @@ def escape(s: object) -> str:
 
 def stamp(dt: datetime, tz: str) -> str:
     return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
-
-
-
-def sparkline(values: list[float | None], length: int = SPARKLINE_LEN, label: str = "periods") -> str:
-    """Inline SVG: one polyline per run of consecutive values (None breaks the line), right-aligned
-    on `length` slots."""
-    w, h, pad = 120.0, 24.0, 3.0
-    vals = values[-length:]
-    offset = length - len(vals)
-    known = [v for v in vals if v is not None]
-    lo, hi = (min(known), max(known)) if known else (0.0, 0.0)
-
-    def pt(i: int, v: float) -> tuple[float, float]:
-        x = pad + (i + offset) * (w - 2 * pad) / (length - 1)
-        y = h / 2 if hi == lo else h - pad - (v - lo) * (h - 2 * pad) / (hi - lo)
-        return x, y
-
-    runs: list[list[tuple[float, float]]] = []
-    cur: list[tuple[float, float]] = []
-    for i, v in enumerate(vals):
-        if v is None:
-            if cur:
-                runs.append(cur)
-            cur = []
-        else:
-            cur.append(pt(i, v))
-    if cur:
-        runs.append(cur)
-    parts = []
-    for run in runs:
-        if len(run) == 1:
-            parts.append(f'<circle cx="{run[0][0]:.1f}" cy="{run[0][1]:.1f}" r="2"/>')
-        else:
-            parts.append('<polyline points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in run) + '"/>')
-    return (f'<svg class="spark" viewBox="0 0 {w:g} {h:g}" role="img" aria-label="Last {length} '
-            f'{label}">' + "".join(parts) + "</svg>")
 
 
 def format_value(value: float, unit: str) -> str:

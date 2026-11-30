@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from em.charts import burnup_chart, forecast_bar, status_mark, trend_chart
 from em.compute import SNAPSHOT_DIR, build_context
 from em.config import TeamConfig
 from em.dashboard_config import load_health
@@ -24,8 +25,9 @@ from em.model import Project
 from em.pipeline import data_as_of, load_config
 from em.render import CSS as CSS_BASE
 from em.render import FONT_LINK
-from em.render import STALE_SCRIPT, escape, sparkline, stamp
+from em.render import STALE_SCRIPT, escape, stamp
 from em.plan.config import load_planning
+from em.plan.history import ProjectSeries
 from em.plan.forecasts import BACKTEST_METRIC, ProjectForecast, capacity_weeks, forecast_json, forecast_project
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
@@ -64,9 +66,26 @@ class PlanningModel:
     sprint: dict
     projects: list[dict]
     backtests: list[dict] = ()  # latest plan.backtest_calibration per unit: {unit, growth, no_growth, n, projects}
+    burnups: tuple[dict, ...] = ()  # aligned with `projects`; drawn on the page, never in the JSON
 
 
 # --------------------------------------------------------------------------- model
+
+
+def burnup(series: ProjectSeries, remaining: float) -> dict:
+    """Cumulative done and scope per closed week. Scope ends at done-so-far plus what remains, and
+    each earlier week is the next week's scope less the scope added in that next week."""
+    n = len(series.weeks)
+    done, total = [], 0.0
+    for d in series.done:
+        total += d
+        done.append(total)
+    scope = [0.0] * n
+    if n:
+        scope[-1] = done[-1] + remaining
+        for i in range(n - 1, 0, -1):
+            scope[i - 1] = scope[i] - series.added[i]
+    return {"weeks": list(series.weeks), "done": done, "scope": scope}
 
 
 def latest_backtests(store: JsonlStore, team: str) -> list[dict]:
@@ -127,7 +146,7 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
 
     linear = {p.id: p for p in store.load(Project)}
     stored = store.load(PlanSnapshot)
-    projects = []
+    projects, burnups = [], []
     for tp in cfg.projects_for(team.key):
         fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
         series = tracked_series(ctx, linear, tp.linear_project_id, fc.unit)
@@ -137,6 +156,7 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
         by_day = {s.day: tracked_chance(s) for s in history_of(stored, team.key, fc.project_id, today)}
         n_days = max(params.plan_horizon_weeks, fc.inputs.get("weeks_to_target") or 0)
         week_days, typical = capacity_weeks(ctx, today, n_days, holidays, time_off) if fc.inputs else ([], 0.0)
+        burnups.append(burnup(series, fc.remaining))
         projects.append({
             **forecast_json(fc),
             "issues": [{"key": i.key, "title": i.title, "size": i.size, "mvp": i.mvp} for i in fc.issues],
@@ -152,7 +172,7 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
         team=team.name, built_at=now, timezone=team.timezone, data_as_of=succ.get("linear"),
         stale=staleness(read_runs(store), now, team.timezone, health, holidays),
         stale_after=stale_after(now, team.timezone, health, holidays), sprint=sprint, projects=projects,
-        backtests=latest_backtests(store, team.key))
+        backtests=latest_backtests(store, team.key), burnups=tuple(burnups))
 
 
 # --------------------------------------------------------------------------- json
@@ -181,25 +201,33 @@ def render_planning_json(model: PlanningModel) -> str:
 # --------------------------------------------------------------------------- html
 
 CSS = CSS_BASE + """
-.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 12px}
+.card{border-top:1px solid var(--line);padding:var(--s3) 0 0;margin:0 0 var(--s5)}
 .card h2{margin-top:0}
 .card p{margin:4px 0}
 .big{font-size:1.25rem;font-weight:600}
-.scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px}
-th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:middle}
-th{font-size:.8125rem;color:var(--muted);font-weight:600;border-top:0}
-td.flags{font-size:.875rem;color:var(--muted)}
-.whatif{margin:0 0 12px}
-.controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:8px 0;font-size:.875rem}
+section.project{border-top:1px solid var(--line);padding-top:var(--s3);margin-top:var(--s7);min-width:0}
+h2+section.project{margin-top:var(--s4)}
+section.project.red{border-top:2px solid var(--red)}
+section.project.yellow{border-top:2px solid var(--amber)}
+section.project h3{margin:0 0 var(--s1)}
+section.project p{margin:var(--s1) 0}
+.chance{display:flex;align-items:baseline;gap:var(--s3);flex-wrap:wrap}
+.chance .big{font-size:2.5rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.chance .red,.chance .yellow,.chance .green,.chance .grey{font-size:.9375rem}
+section.project svg.chart{margin:var(--s2) 0 var(--s3)}
+section.project svg.fbar,section.project svg.burnup{width:480px;max-width:100%}
+section.project svg.trend{width:240px;max-width:100%}
+ul.flags{margin:var(--s2) 0 0;padding-left:var(--s5);font-size:.875rem;color:var(--muted)}
+details.whatif{margin:0;border-top:1px solid var(--line);padding:var(--s3) 0}
+.controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:8px 0;font-size:.875rem}
 .controls button{min-width:28px}
 .wi{font-size:.75rem;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:4px;
 padding:0 4px;margin-left:4px}
 .wi[hidden]{display:none}
 [data-view=scope] .out-date,[data-view=date] .out-scope{display:none}
 svg.hist{width:100%;max-width:480px;height:80px;display:block;margin-top:8px}
-svg.hist .bar{fill:var(--green)}svg.hist .beyond{fill:var(--grey)}
-svg.hist .target{stroke:var(--red);stroke-width:2}
+svg.hist .bar{fill:var(--range-3)}svg.hist .beyond{fill:var(--range-1)}
+svg.hist .target{stroke:var(--text);stroke-width:2}
 .axis{display:block;color:var(--muted);font-size:.75rem}
 ol.ranked{list-style:none;margin:8px 0 0;padding:0}
 ol.ranked li{padding:4px 8px;border-top:1px solid var(--line);border-left:4px solid var(--grey)}
@@ -302,26 +330,50 @@ def _backtest_lines(backtests: list[dict]) -> str:
         f'with scope growth modelled, {_pct(b["no_growth"])} without.</p>' for b in shown)
 
 
-def _chance_cell(p: dict) -> str:
+def _day(iso: str | None) -> date | None:
+    return date.fromisoformat(iso) if iso else None
+
+
+def _trend(p: dict) -> str:
+    return trend_chart(p["trend"], label=f"{p['name'] or p['project_id']}: tracked chance over the last 28 days",
+                       status=STATUS_COLOUR.get(p["status"], "grey"), domain=(0.0, 1.0), slots=TREND_DAYS)
+
+
+def _project_section(i: int, p: dict, b: dict) -> str:
+    name = escape(p["name"] or p["project_id"])
+    label_name = p["name"] or p["project_id"]
     colour = STATUS_COLOUR.get(p["status"], "grey")
-    return (f'<span class="{colour}" aria-hidden="true">●</span> {_pct(p["tracked_chance"])} · '
-            f'<span class="{colour}">{escape(STATUS_TEXT[p["status"]])}</span>')
+    parts = [
+        f'<h3 id="pj-{i}"><a href="#wi-{i}" data-open="wi-{i}">{name}</a></h3>',
+        f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>',
+        f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span> '
+        f'<span class="{colour}">{status_mark(colour)} {escape(STATUS_TEXT[p["status"]])}</span></p>',
+    ]
+    if p["inputs"]:
+        fin = p["finish"]
+        parts.append(forecast_bar(
+            label=f"{label_name}: finish 50% by {fin['p50'] or BEYOND}, 85% by {fin['p85'] or BEYOND}; "
+                  f"target {p['target'] or 'none'}",
+            today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
+            p85=_day(fin["p85"])))
+    if b["weeks"]:
+        parts.append(burnup_chart(
+            label=f"{label_name}: burn-up over {len(b['weeks'])} closed weeks, {b['done'][-1]:g} of "
+                  f"{b['scope'][-1]:g} {p['unit']} done; scope {b['scope'][0]:g} to {b['scope'][-1]:g}",
+            weeks=b["weeks"], done=b["done"], scope=b["scope"]))
+    parts.append('<p class="meta">4-week trend</p>')
+    parts.append(_trend(p))
+    if p["flags"]:
+        parts.append('<ul class="flags">' + "".join(f'<li>{escape(f["text"])}</li>' for f in p["flags"]) + "</ul>")
+    else:
+        parts.append('<p class="meta">—</p>')
+    return (f'<section class="project {colour}" aria-labelledby="pj-{i}">' + "".join(parts) + "</section>")
 
 
-def _table(projects: list[dict]) -> str:
+def _projects(projects: list[dict], burnups: tuple[dict, ...]) -> str:
     if not projects:
         return '<p class="card">No tracked projects. Track one with <code>em plan track</code>.</p>'
-    rows = []
-    for i, p in enumerate(projects):
-        flags = "; ".join(f["text"] for f in p["flags"]) or "—"
-        rows.append(
-            f'<tr><td><a href="#wi-{i}" data-open="wi-{i}">{escape(p["name"] or p["project_id"])}</a></td>'
-            f'<td>{escape(KIND_TEXT.get(p["kind"], p["kind"]))}</td><td>{escape(p["target"] or "—")}</td>'
-            f'<td>{_chance_cell(p)}</td><td>{sparkline(p["trend"], len(p["trend"]), "days")}</td>'
-            f'<td class="flags">{escape(flags)}</td></tr>')
-    return ('<div class="scroll"><table><thead><tr><th>Project</th><th>Kind</th><th>Target</th>'
-            '<th>Chance</th><th>4-week trend</th><th>Flags</th></tr></thead><tbody>'
-            + "".join(rows) + "</tbody></table></div>")
+    return "".join(_project_section(i, p, b) for i, (p, b) in enumerate(zip(projects, burnups)))
 
 
 def _default_cut(p: dict) -> tuple[str, int, float | None]:
@@ -385,7 +437,7 @@ def _whatif(i: int, p: dict) -> str:
         f'<p>Finish: 50% by <span data-o="p50">{escape(finish["p50"] or BEYOND)}</span> · '
         f'85% by <span data-o="p85">{escape(finish["p85"] or BEYOND)}</span> · '
         f'95% by <span data-o="p95">{escape(finish["p95"] or BEYOND)}</span>{wi}</p>'
-        f'<p class="meta">Trend (4 weeks): {sparkline(p["trend"], len(p["trend"]), "days")}</p>'
+        f'<p class="meta">Trend (4 weeks):</p>{_trend(p)}'
         '<div data-o="hist"><span class="axis">Open to draw the finish-week histogram.</span></div></div>')
     date_view = f'<div class="out-date">{_ranked(p)}</div>'
     notes = "".join(f'<p class="note">{escape(n)}</p>' for n in p["notes"])
@@ -407,7 +459,7 @@ def render_planning_html(model: PlanningModel) -> str:
         f'<p class="meta">{escape(asof)} · Built {escape(stamp(model.built_at, model.timezone))}</p>\n'
         f"{_banner(model)}\n"
         f"{_sprint_card(model.sprint)}\n"
-        f"<h2>Projects</h2>\n{_table(model.projects)}\n{_backtest_lines(list(model.backtests))}\n"
+        f"<h2>Projects</h2>\n{_projects(model.projects, model.burnups)}\n{_backtest_lines(list(model.backtests))}\n"
         f"<h2>What-if</h2>\n{whatifs}\n"
         f"</main>{_data_block(model)}\n<script>{_STALE_JS}\n{_whatif_js()}</script></body></html>\n"
     )

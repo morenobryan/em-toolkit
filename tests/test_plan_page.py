@@ -10,7 +10,10 @@ from em.config import save_team
 from em.health.page import STALE_SCRIPT
 from em.model import Issue
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
-from em.plan.page import build_planning_model, render_planning_html, render_planning_json
+from dataclasses import replace
+
+from em.plan.history import ProjectSeries
+from em.plan.page import build_planning_model, burnup, render_planning_html, render_planning_json
 from em.plan.timeoff import add_time_off
 from em.plan.track import PlanSnapshot
 from em.render import FONT_LINK
@@ -142,7 +145,7 @@ def test_model_contents(tmp_path):
     assert set(s["inputs"]) >= {"done_samples", "ratios", "weeks", "sizes", "seed", "trials", "week_days", "typical"}
     # The table, the what-if views and their opening view.
     assert 'data-project="0" data-view="date"' in page and 'data-project="1" data-view="scope"' in page
-    assert 'aria-label="Last 28 days"' in page and 'data-mode="mvp"' in page and 'data-mode="will"' in page
+    assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page and 'data-mode="mvp"' in page and 'data-mode="will"' in page
     assert json.loads(render_planning_json(model))["projects"][0]["name"] == "Alpha"
     j = render_planning_json(model)
     assert j == json.dumps(json.loads(j), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
@@ -228,3 +231,56 @@ def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
     card = page[page.index('aria-label="Next sprint"'):]
     card = card[:card.index("</section>")]
     assert "No history yet" in card and "no history yet" in card and "Commit None" not in card
+
+
+def test_burnup_scope_reconstructs_from_remaining():
+    s = ProjectSeries(weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1.0, 2.0, 0.0], added=[0.0, 1.0, 2.0])
+    assert burnup(s, 4.0) == {"weeks": s.weeks, "done": [1.0, 3.0, 3.0], "scope": [4.0, 5.0, 7.0]}
+    assert burnup(ProjectSeries(weeks=[], done=[], added=[]), 3.0) == {"weeks": [], "done": [], "scope": []}
+
+
+def test_project_sections_have_charts(tmp_path):
+    model, page = _build(tmp_path)
+    assert page.count('<section class="project') == len(model.projects) == 2
+    assert page.count('<svg class="chart fbar"') == 2 and page.count('<svg class="chart burnup"') == 2
+    assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page
+    assert '<a href="#wi-0" data-open="wi-0">Alpha</a>' in page and "●" not in page
+
+
+def test_burnups_never_reach_json_or_the_data_block(tmp_path):
+    model, page = _build(tmp_path)
+    assert len(model.burnups) == 2 and "burnups" not in render_planning_json(model)
+    assert set(json.loads(_data_block(page))) == {"sprint", "projects"}
+
+
+def test_chart_labels_escape_project_names(tmp_path):
+    _, page = _build(tmp_path)
+    assert 'aria-label="Beta &amp; &lt;Co&gt;: burn-up over' in page
+    assert "<Co>" not in page.replace(_data_block(page), "")
+
+
+def test_project_without_forecast_has_no_bar(tmp_path):
+    model, _ = _build(tmp_path)
+    p = {**model.projects[1], "inputs": {}, "notes": ["No forecast"]}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[1],)))
+    assert '<svg class="chart fbar"' not in html and '<section class="project' in html
+
+
+def test_whatif_hooks_survive(tmp_path):
+    _, page = _build(tmp_path)
+    for hook in ('<details class="whatif card" id="wi-0" data-project="0"', 'id="wi-sprint"', 'data-out="-1"',
+                 'data-o="out"', 'data-o="range"', 'data-o="status"', 'data-o="chance"', 'data-o="target"',
+                 'data-o="p50"', 'data-o="p85"', 'data-o="p95"', 'data-o="cut"', 'data-o="hist"',
+                 'class="wi" hidden', 'class="wi wi-scope" hidden', 'class="wi wi-cut" hidden', "data-reset",
+                 '<input type="date"', "<select>", '<input type="number"', '<ol class="ranked">',
+                 '<li class="cut" role="slider"', 'class="cut-label"', 'class="pc"', 'class="band"'):
+        assert hook in page, hook
+
+
+def test_every_status_mark_sits_beside_its_word(tmp_path):
+    _, page = _build(tmp_path)
+    body = page.split("<main>", 1)[1].split("</main>", 1)[0]
+    marks = body.count('<svg class="mark"')
+    assert marks >= 2
+    found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> [a-zA-Z ]+</span>', body)
+    assert len(found) == marks

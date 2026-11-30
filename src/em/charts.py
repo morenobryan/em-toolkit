@@ -179,20 +179,29 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
 
     right = float(width - pad)
     parts = [f'<line class="axis" x1="{pad:.1f}" y1="36.0" x2="{right:.1f}" y2="36.0"/>']
+    if p50 is None and p85 is not None:  # a P85 alone still marks where the finish lands
+        p50 = p85
     if p50 is not None:
         x0 = x(p50)
         if p85 is None:
             parts.append(f'<rect class="finish beyond" x="{x0:.1f}" y="14.0" width="{right - x0:.1f}" height="16.0"/>')
         else:
             x1 = max(x(p85), x0)
-            parts.append(f'<rect class="finish" x="{x0:.1f}" y="14.0" width="{x1 - x0:.1f}" height="16.0"/>')
+            parts.append(f'<rect class="finish" x="{x0:.1f}" y="14.0" width="{max(x1 - x0, 2.0):.1f}" '
+                         f'height="16.0"/>')
     if p85 is None:
         parts.append(f'<text class="axis-label" x="{right:.1f}" y="26.0" text-anchor="end">beyond</text>')
     if target is not None:
         tx = x(target)
         parts.append(f'<line class="target" x1="{tx:.1f}" y1="6.0" x2="{tx:.1f}" y2="38.0"/>')
-    parts.append(f'<text class="axis-label" x="{pad:.1f}" y="52.0" text-anchor="start">{today.isoformat()}</text>')
-    if target is not None:
+    if target is not None and (target <= today or x(target) - 40 < pad + 64):
+        # The target sits on or near today: one label, so the two dates cannot overlap.
+        text = f"{today.isoformat()} · target {target.isoformat()}"
+        parts.append(f'<text class="axis-label" x="{pad:.1f}" y="52.0" text-anchor="start">{text}</text>')
+    else:
+        parts.append(f'<text class="axis-label" x="{pad:.1f}" y="52.0" text-anchor="start">'
+                     f'{today.isoformat()}</text>')
+    if target is not None and not (target <= today or x(target) - 40 < pad + 64):
         parts.append(f'<text class="axis-label" x="{min(max(x(target), 40), width - 40):.1f}" y="52.0" '
                      f'text-anchor="middle">{target.isoformat()}</text>')
     return _svg("fbar", width, height, label, "".join(parts))

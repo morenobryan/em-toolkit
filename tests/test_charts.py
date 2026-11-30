@@ -148,3 +148,14 @@ def test_chart_css_keeps_svgs_inside():
 def test_charts_are_deterministic():
     args = {"label": "x", "band": (1.0, 4.0)}
     assert trend_chart([1.0, 2.0, None, 3.0], **args) == trend_chart([1.0, 2.0, None, 3.0], **args)
+
+
+def test_forecast_bar_target_not_after_today_has_no_colliding_labels():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 11, 20),
+                       p50=date(2026, 12, 10), p85=date(2026, 12, 20))
+    assert svg.count("<text") == 1 and "2026-11-20" in svg and "2026-11-30" in svg and _coords_inside(svg)
+
+
+def test_forecast_bar_p85_without_p50_still_draws_the_finish():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=date(2027, 1, 8))
+    assert '<rect class="finish"' in svg and _coords_inside(svg)
