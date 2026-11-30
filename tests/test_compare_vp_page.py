@@ -198,7 +198,8 @@ def test_vp_footer_exact():
     out = render_html(sample_model(footer_n=7))
     assert FOOTER.format(n=7) in out
     assert FOOTER.format(n=7).count("Teams are not named.") == 1
-    assert "Teams are not named" not in render_html(sample_model(footer_n=None))
+    none = render_html(sample_model(footer_n=None))
+    assert "Teams are not named" not in none and "teams measured the same way" not in none
 
 
 def test_vp_focus_box_optional():
@@ -433,3 +434,9 @@ def test_vp_model_fields_unchanged():
                                                    "position", "text", "trend", "company_trend"]
     assert list(vp_page.VpModel.model_fields) == ["team", "timezone", "built_at", "data_as_of", "stale", "stale_reason",
         "stale_after", "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of", "excluded_teams"]
+
+
+def test_vp_green_mark_and_ours_dot_status():
+    out = render_html(sample_model())
+    assert re.search(r'<td class="green"><svg class="mark"[^>]*>.*?</svg> Better than most', out)
+    assert 'class="ours green"' in out and 'class="ours red"' in out

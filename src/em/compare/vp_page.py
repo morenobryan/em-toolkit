@@ -43,7 +43,8 @@ KEY = "Bar = company middle half · dot = ours"
 
 VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 var(--s5)}.vp th:first-child{width:30%}"
           ".vp th,.vp td{text-align:left;padding:var(--s3) 12px;border-top:1px solid var(--line);vertical-align:top}"
-          ".vp caption{text-align:left;font-weight:600;padding:8px 0 4px}"
+          ".vp caption{text-align:left;font:600 1.125rem/1.3 var(--font-serif);padding:var(--s5) 0 var(--s2)}"
+          ".legend{margin-bottom:var(--s1)}.vp .chart .ours.green{fill:var(--green)}"
           ".vp td.rng svg.chart{display:inline-block;vertical-align:middle;width:176px;max-width:100%;margin-right:12px}"
           ".vp td.rng span{display:inline-block;vertical-align:middle}"
           ".vp td.red,.vp td.green{white-space:nowrap}"
@@ -191,7 +192,7 @@ def _row(m: dict) -> str:
     mark = status_mark(mark) + " " if mark else ""
     label = f'{m["label"]}: ours {html_lib.unescape(ours)}; company middle half {html_lib.unescape(rng)}'
     strip = range_strip(label=label, ours=m["ours"], bands=[(m["range"][0], m["range"][1], 2)],
-                        ours_status={"Needs attention": "red"}.get(m["position"]))
+                        ours_status={"Needs attention": "red", "Better than most": "green"}.get(m["position"]))
     return (head + f'<td class="rng">{strip}<span>{rng}</span></td><td>{m["n_teams"]}</td>'
             f'<td{cls}>{mark}{escape(m["position"])}</td></tr>')
 
@@ -216,7 +217,7 @@ def render_html(model: dict) -> str:
                   f'data-built="{escape(stamp(model["built_at"], tz))}"></p>')
     ours_only = not model["enabled"]
     note = (f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only
-            else f'<p class="meta">{escape(LEGEND)}</p>\n<p class="meta key">{escape(KEY)}</p>\n')
+            else f'<p class="meta legend">{escape(LEGEND)}</p>\n<p class="meta key">{escape(KEY)}</p>\n')
     if not ours_only and model.get("excluded_teams"):
         note += f'<p class="meta">{escape(excluded_text(model["excluded_teams"]))}</p>\n'
     company = ""
