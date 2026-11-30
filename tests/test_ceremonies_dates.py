@@ -158,3 +158,24 @@ def test_the_data_repos_ceremonies_timezone_wins(tmp_path):
     (data / "config" / "ceremonies.yaml").write_text("team: t\nbryan_email: b@corp.test\ntimezone: Asia/Tokyo\n")
     r, out = _run(args, "local-date", "--at", "2026-11-27T20:00:00Z")
     assert out["date"] == "2026-11-28"
+
+
+def _second_team(data, tz):
+    save_team(synth_config().model_copy(update={"timezone": tz, "key": "OTH", "linear_team_key": "OTH"}),
+              data / "config" / "teams" / "oth.yaml")
+
+
+def test_several_teams_in_one_timezone_use_it_for_the_helpers(tmp_path):
+    args, data = _setup(tmp_path)
+    _second_team(data, "Europe/Berlin")
+    r, out = _run(args, "local-date", "--at", "2026-11-27T23:30:00Z")
+    assert r.exit_code == 0 and out["date"] == "2026-11-28"
+
+
+def test_several_teams_in_different_timezones_ask_for_the_ceremonies_timezone(tmp_path):
+    args, data = _setup(tmp_path)
+    _second_team(data, "America/New_York")
+    r, _ = _run(args, "local-date", "--at", "2026-11-27T23:30:00Z")
+    assert r.exit_code == 1
+    assert "several teams with different timezones; run em-ceremonies-setup to set the ceremonies timezone" in r.output
+    assert "--team" not in r.output

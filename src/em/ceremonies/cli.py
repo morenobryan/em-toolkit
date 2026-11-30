@@ -26,7 +26,7 @@ from em.ceremonies.config import (
 from em.ceremonies.events import CalendarEvent
 from em.ceremonies.items import ActionItem
 from em.ceremonies.nudges import select_nudges
-from em.pipeline import select_team
+from em.pipeline import team_files as _config_team_files
 from em.workweek import DATA_CEREMONIES
 from em.cliutil import AllTeamsOpt, ConfigOpt, DataOpt, JsonOpt, emit, fail, team_files
 
@@ -164,10 +164,16 @@ def _load_cer(config: Path, data: Path) -> CeremoniesConfig:
     cfg = load_effective(config, data)
     if path != Path(data) / DATA_CEREMONIES:
         try:
-            tz = select_team(config, data, None).timezone
+            zones = {t.timezone for _, t in _config_team_files(config, data)}
         except (OSError, ValueError, yaml.YAMLError) as exc:
             fail("no ceremonies config in the data repo and no usable team config to take the timezone from "
                  f"({exc}); run em-ceremonies-setup or add the team config")
+        if not zones:
+            fail("no ceremonies config in the data repo and no usable team config to take the timezone from "
+                 "(no team configured); run em-ceremonies-setup or add the team config")
+        if len(zones) > 1:
+            fail("several teams with different timezones; run em-ceremonies-setup to set the ceremonies timezone")
+        (tz,) = zones
         cfg = cfg.model_copy(update={"timezone": tz})
     return cfg
 
