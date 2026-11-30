@@ -127,7 +127,7 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
     linear = {p.id: p for p in store.load(Project)}
     stored = store.load(PlanSnapshot)
     projects = []
-    for tp in cfg.projects:
+    for tp in cfg.projects_for(team.key):
         fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
         series = tracked_series(ctx, linear, tp.linear_project_id, fc.unit)
         hist = judged_history(stored, fc, series, team.key, today)

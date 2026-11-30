@@ -255,7 +255,7 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
     snaps: list[PlanSnapshot] = []
     series: dict[str, ProjectSeries] = {}
     units: set[str] = set()
-    for tp in cfg.projects:
+    for tp in cfg.projects_for(ctx.team.key):
         fc = forecast_project(ctx, store, cfg, tp, holidays, time_off)
         series[tp.linear_project_id] = tracked_series(ctx, projects, tp.linear_project_id, fc.unit)
         snaps.append(snapshot_of(fc, series[tp.linear_project_id], ctx.team.key))
@@ -264,7 +264,7 @@ def record_snapshots(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig
     stored = store.load(PlanSnapshot)
     flags = {pid: flags_for(history_of(stored, ctx.team.key, pid, today), s, cfg.flags, today, holidays)
              for pid, s in series.items()}
-    rows = [projects_at_risk_row(ctx.team, today, flags, len(cfg.projects), ctx.now)]
+    rows = [projects_at_risk_row(ctx.team, today, flags, len(cfg.projects_for(ctx.team.key)), ctx.now)]
     for unit in sorted(units):
         rows += backtest_rows(ctx, store, unit)  # type: ignore[arg-type]
     return changed + write_snapshots(store, rows)
@@ -417,7 +417,7 @@ def project_flags(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig,
     projects = {p.id: p for p in store.load(Project)}
     stored = store.load(PlanSnapshot)
     out = []
-    for tp in cfg.projects:
+    for tp in cfg.projects_for(ctx.team.key):
         pid = tp.linear_project_id
         hist = history_of(stored, ctx.team.key, pid, today)
         cur = hist[-1] if hist else None
@@ -508,7 +508,7 @@ def plan_report(store: JsonlStore, ctx: ComputeContext, cfg: PlanningConfig, tod
     return PlanReport(
         today=today, data_as_of=linear,
         projects=[_report_project(store, ctx, cfg, tp, today, holidays, time_off, projects, stored)
-                  for tp in cfg.projects],
+                  for tp in cfg.projects_for(ctx.team.key)],
         sprint=ReportSprint.model_validate(sprint_json(plan_sprint(ctx, store, holidays, time_off))))
 
 

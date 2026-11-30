@@ -23,6 +23,8 @@ Each tracked project has one kind, set by `uv run em plan track`:
 
 For a fixed-date project the tracked number is the chance that the MVP is done by the date. The top-level `chance` in the report is the whole project and is not what status and flags use. Each report project carries `tracked_chance`: `mvp.chance` for a fixed-date project, `chance` otherwise. Reports and stakeholder updates quote `tracked_chance`. For a fixed-date project the report also lists the MVP issues that will make it (`mvp.will`) and the MVP issues at risk, coin flip or won't make it (`mvp.at_risk`). Both are banded in the MVP's own model (MVP issues only, with the MVP's scope growth) and come from the same snapshot as `mvp.chance`. The whole project's bands are counts in `project_bands`.
 
+The tracked projects live in `planning.yaml`. `team:` (optional) limits an entry to one team key when one data repo holds several teams; without it every team tracks the project.
+
 ## Setting up the MVP milestone in Linear
 
 For a fixed-date project, create a milestone in the Linear project, named `MVP` (the default `em` looks for), and put the issues that must ship by the date in it. Give the milestone a target date: it is the default target. `em-plan-setup` asks for the milestone by name or id and for the date if the milestone has none. Issues outside the milestone still count towards the whole-project forecast, but they do not decide the status.

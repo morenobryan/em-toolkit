@@ -123,10 +123,10 @@ def _is_open(ctx: ComputeContext, issue: Issue) -> bool:
     return t is None or (t.done_at is None and not t.canceled)
 
 
-def default_share(cfg: PlanningConfig, projects: Iterable[Project]) -> float:
-    """1 / the number of tracked projects still active in Linear (Ruling Q6)."""
+def default_share(cfg: PlanningConfig, projects: Iterable[Project], team: str | None = None) -> float:
+    """1 / the number of tracked projects still active in Linear (Ruling Q6); only `team`'s when given."""
     status = {p.id: p.status for p in projects}
-    active = [tp for tp in cfg.projects if status.get(tp.linear_project_id) not in INACTIVE]
+    active = [tp for tp in (cfg.projects if team is None else cfg.projects_for(team)) if status.get(tp.linear_project_id) not in INACTIVE]
     return 1.0 / max(1, len(active))
 
 
@@ -240,7 +240,7 @@ def forecast_project(
     # Sampling basis (§7.5).
     series = project_series(ctx, proj.id, unit, start_date=proj.start_date)
     team_samples = team_weekly(ctx, unit)
-    share = tp.share if tp.share is not None else default_share(cfg, projects)
+    share = tp.share if tp.share is not None else default_share(cfg, projects, ctx.team.key)
     pooled = pooled_growth_ratio(ctx, store, unit)
     done_samples, add_samples, basis = sample_basis(series, team_samples, share, pooled, params)
     if not done_samples:
