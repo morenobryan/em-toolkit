@@ -83,7 +83,9 @@ def dashboard_build(
 ) -> None:
     """Build the self-contained team-health page (with --json: print the model, write no file)."""
     from em.dashboard_config import load_health
+    from em.compute import BANDS_FILE
     from em.health.page import build_model, render_html, render_json
+    from em.stats.bands import load_bands
     if out is None and not json_out:
         fail("pass --out FILE (or --json)")
     teams = team_files(config, data, team)
@@ -102,7 +104,12 @@ def dashboard_build(
         typer.echo(f"warning: learning view skipped ({type(exc).__name__}); run `em compare status` to check",
                    err=True)
         learning = None
-    model = build_model(store, teams[0][1], health, catalogue, now_or(now), holidays, learning=learning)
+    try:  # DORA band strips are optional: no bands file, no strips
+        bands = load_bands(Path(config) / BANDS_FILE)
+    except (OSError, ValueError, yaml.YAMLError):
+        bands = None
+    model = build_model(store, teams[0][1], health, catalogue, now_or(now), holidays, learning=learning,
+                        bands=bands)
     if json_out:
         typer.echo(render_json(model), nl=False)
         return

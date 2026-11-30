@@ -67,7 +67,7 @@ section.area.yellow{border-top:2px solid var(--amber)}
 section.area h3{margin:0 0 var(--s2);display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 section.area h3 span.red,section.area h3 span.yellow,section.area h3 span.green,section.area h3 span.grey{
 font:500 .8125rem var(--font-sans);order:2}
-li.metric{color:var(--text);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"id status" "val chart" "reason reason" "note note";
+li.metric{color:var(--text);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"id status" "val chart" "band band" "reason reason" "note note";
 column-gap:var(--s3);row-gap:2px;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line)}
 li.metric:first-child{border-top:0}
 li.metric .id{grid-area:id;font-weight:500;overflow-wrap:anywhere}
@@ -76,6 +76,7 @@ font-size:.875rem;white-space:nowrap}
 li.metric .val{grid-area:val;font-size:1.5rem;font-weight:600;line-height:1.2;min-height:1.2em}
 li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var(--muted)}
 li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
+li.metric svg.strip{grid-area:band;width:240px;max-width:100%;justify-self:start;margin-top:var(--s2)}
 li.metric .reason{grid-area:reason}
 li.metric .note{grid-area:note}
 li.metric.green .reason{font-size:.8125rem}
@@ -84,7 +85,8 @@ ol.af .reason{flex:1 1 100%;margin:var(--s1) 0 var(--s2)}
 ol.af svg.chart{flex:0 0 auto;width:100%;max-width:240px}
 li.metric{grid-template-columns:minmax(0,1fr) auto}
 li.metric svg.chart{width:min(140px,36vw)}
-li.metric{grid-template-areas:"id id" "val chart" "status chart" "reason reason" "note note"}
+li.metric{grid-template-areas:"id id" "val chart" "status chart" "band band" "reason reason" "note note"}
+li.metric svg.strip{width:min(240px,100%)}
 li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{justify-self:start}
 li.metric .id{font-size:.9375rem}
 li.metric .val{font-size:1.25rem}}</style></head><body><main>

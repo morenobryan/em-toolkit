@@ -12,7 +12,9 @@ from em.compute import write_snapshots
 from em.config import load_catalogue, save_team
 from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.render import FONT_LINK
-from em.health.page import build_model, render_html, render_json
+from em.compute import BANDS_FILE
+from em.health.page import build_model, dora_strip_bands, render_html, render_json
+from em.stats.bands import load_bands
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -20,6 +22,7 @@ from fixtures.synth import synth_config, synth_store
 from test_health_colour import hc_row, row
 
 ROOT = Path(__file__).resolve().parent.parent
+BANDS = load_bands(ROOT / "config" / BANDS_FILE)
 EXPECTED = ROOT / "tests" / "fixtures" / "health" / "expected.html"
 FIXED_NOW = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
 TEAM = "EXA"
@@ -421,3 +424,27 @@ def test_display_value_rounding():
     assert display_value(17.0, "count") == "17" and display_value(1234.0, "count") == "1234"
     assert display_value(0.9, "fraction") == "90%" and display_value(0.4567, "fraction") == "45.7%"
     assert display_value(6.0, "items") == "6 items"
+
+
+def test_dora_strip_bands_only_for_monotone_clusters():
+    assert dora_strip_bands(BANDS, "dora.deploy_frequency") == ((None, 0.23, 1), (0.23, 1, 2), (1, 5, 3), (5, None, 4))
+    assert dora_strip_bands(BANDS, "dora.lead_time") == ((None, 24, 4), (24, 168, 3), (168, 720, 2), (720, None, 1))
+    assert dora_strip_bands(BANDS, "dora.change_failure_rate") is None
+    assert dora_strip_bands(BANDS, "dora.recovery_time") is None
+    assert dora_strip_bands(BANDS, "flow.cycle_time") is None
+
+
+def test_dashboard_draws_a_dora_strip_when_bands_are_given(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert 'aria-label="dora.deploy_frequency: 3' in html and 'against the DORA 2024 bands, low to elite"' in html
+    assert html.count('<svg class="chart strip"') == 1
+    assert "band_strips" not in render_json(m) and render_json(m) == render_json(model(tmp_path))
+
+
+def test_learning_rows_have_range_strips(tmp_path):
+    html = _html(tmp_path, LEARNING)
+    sec = html[html.index('<section class="learning">'):]
+    assert sec.count('<svg class="chart strip"') == 2  # one table row, one gap
+    assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days; top quarter 3.1 days"' in sec
+    assert 'class="ours red"' in sec and "<th>Teams</th>" in sec
