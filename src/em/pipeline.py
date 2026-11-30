@@ -12,6 +12,7 @@ from em.model import PrReview, PullRequest, Record
 from em.runlog import RunRecord, append_run, last_failed, last_success
 from em.sources import SourceError, SyncResult, backfill_since, iso
 from em.sources.github import GitHubClient, parse_ts, sync_github
+from em.sources.linking import extract_linear_keys
 from em.sources.linear import LinearClient, sync_linear
 from em.store.jsonl import JsonlStore
 from em.store.sqlite import rebuild
@@ -19,6 +20,7 @@ from em.workweek import load_after_hours, load_holidays
 
 SOURCES = ("linear", "github")
 CURSORS_STATE = "cursors"
+REPO_KEYS_STATE = "repo_keys"  # per repo: the Linear team keys its stored PRs were extracted with
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)  # data_as_of for a source that never synced
 
 
@@ -87,11 +89,35 @@ def _merge(source: str, results: list[SyncResult]) -> SyncResult:
     return SyncResult(source, all(r.ok for r in results), records, cursor, "; ".join(errors) or None, cursors)
 
 
+def rekey_stored_prs(store: JsonlStore, teams: list[TeamConfig]) -> int:
+    """Re-extract `linear_keys` locally for the repos whose configured key set changed since their
+    PRs were stored (a team added to a shared repo later). No API calls. Returns PRs rewritten."""
+    all_keys = sorted({t.linear_team_key for t in teams})
+    repos = sorted({rc.name for t in teams for rc in t.repos})
+    recorded = dict(store.read_state(REPO_KEYS_STATE))
+    stale = [r for r in repos if recorded.get(r) != all_keys]
+    if not stale:
+        return 0
+    changed = []
+    for pr in store.load(PullRequest):
+        if pr.repo not in stale:
+            continue
+        keys = extract_linear_keys(f"{pr.head_ref}\n{pr.title}\n{pr.body}", all_keys)
+        if keys != pr.linear_keys:
+            changed.append(pr.model_copy(update={"linear_keys": keys}))
+    store.upsert(changed)
+    recorded.update({r: all_keys for r in stale})
+    store.write_state(REPO_KEYS_STATE, recorded)
+    return len(changed)
+
+
 def _sync_source(source: str, client, store: JsonlStore, teams: list[TeamConfig], cursors: dict,
                  now: datetime, full_history: bool = False) -> SyncResult:
     if client is None:
         return SyncResult(source, False, error="missing token")
     results: list[SyncResult] = []
+    if source == "github":
+        rekey_stored_prs(store, teams)
     # A repo shared by several teams has one PR cursor, so every PR stores every team's keys.
     all_keys = sorted({t.linear_team_key for t in teams})
 
@@ -108,7 +134,8 @@ def _sync_source(source: str, client, store: JsonlStore, teams: list[TeamConfig]
         else:
             # Each repo's cursor is saved as soon as its PRs are fully stored, even if a later repo
             # fails (I2); a failed result's cursors hold only those.
-            res = sync_github(client, store, team, cursors, now, linear_keys=all_keys, save=save)
+            res = sync_github(client, store, team, cursors, now, linear_keys=all_keys, save=save,
+                               full_history=full_history)
             save(dict(res.cursors))
         results.append(res)
     return _merge(source, results)

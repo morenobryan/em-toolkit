@@ -81,7 +81,7 @@ def sync(
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
     now: NowOpt = None,
     full_history: Annotated[bool, typer.Option(
-        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).")] = False,
+        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor, and re-fetch stored GitHub PRs, which also refreshes evidence links (once, after upgrading).")] = False,
 ) -> None:
     """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
     if source is not None and source not in SOURCES:

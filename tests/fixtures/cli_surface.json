@@ -4605,7 +4605,7 @@
    },
    {
     "default": "False",
-    "help": "Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).",
+    "help": "Re-fetch Linear from the backfill window, ignoring the cursor, and re-fetch stored GitHub PRs, which also refreshes evidence links (once, after upgrading).",
     "name": "full_history",
     "opts": [
      "--full-history"

@@ -149,3 +149,33 @@ def test_run_of_some_sources_keeps_an_unsynced_sources_latest_failure(tmp_path, 
     rec = run(config, data, NOW, linear_client(), None, sources={"linear"})
     assert seen == [{"github"}]
     assert rec.status == "ok"  # the run itself only synced Linear, and that worked
+
+
+def _shared_repo_teams():
+    from conftest import example_team
+    a = example_team()
+    b = a.model_copy(update={"linear_team_key": "OTH", "linear_team_id": "team-oth"})
+    return a, b
+
+
+def _stored_pr(n, text):
+    from em.model import PullRequest
+    return PullRequest(id=f"o/shared#{n}", repo="o/shared", number=n, author="a", title=text, body="", head_ref="b",
+                       created_at=NOW, additions=1, deletions=0, updated_at=NOW, linear_keys=[])
+
+
+def test_a_team_added_later_to_a_shared_repo_gets_its_keys_on_stored_prs(tmp_path):
+    """The configured key set is recorded per repo; when it changes, stored PRs are re-keyed locally (S18)."""
+    from em.model import PullRequest
+    from em.pipeline import rekey_stored_prs
+    a, b = _shared_repo_teams()
+    for t in (a, b):
+        t.repos = [t.repos[0].model_copy(update={"name": "o/shared"})]
+    store = JsonlStore(tmp_path)
+    store.upsert([_stored_pr(1, f"{a.linear_team_key}-1 and OTH-2"), _stored_pr(2, "nothing")])
+    assert rekey_stored_prs(store, [a]) == 1  # only the own key at first
+    assert {p.number: p.linear_keys for p in store.load(PullRequest)} == {1: [f"{a.linear_team_key}-1"], 2: []}
+    assert rekey_stored_prs(store, [a]) == 0  # unchanged key set: nothing to do
+    assert rekey_stored_prs(store, [a, b]) == 1  # OTH added later
+    assert {p.number: p.linear_keys for p in store.load(PullRequest)}[1] == sorted([f"{a.linear_team_key}-1", "OTH-2"])
+    assert rekey_stored_prs(store, [a, b]) == 0
