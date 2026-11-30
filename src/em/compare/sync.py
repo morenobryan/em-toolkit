@@ -163,6 +163,8 @@ def compare_keep(team: CompareTeam, hotfix_branch_prefixes: list[str] = (), hotf
     kept_prs: set[str] = set()
     allowed = {x.casefold() for x in issue_labels}
     secret = compare_secret() if secret is None else secret
+    if len(secret) < SECRET_BYTES:
+        raise ValueError(f"comparison secret is shorter than {SECRET_BYTES} bytes; see docs/compare.md")
 
     def rekey(key: str) -> str:
         return _rewrite_key(key, team.key)

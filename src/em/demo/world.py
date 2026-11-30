@@ -104,6 +104,7 @@ class TeamWorld:
     team: TeamConfig
     today: date
     start: datetime
+    now: datetime
     issues: list[Issue] = field(default_factory=list)
     events: list[IssueEvent] = field(default_factory=list)
     comments: list[IssueComment] = field(default_factory=list)
@@ -118,7 +119,6 @@ class TeamWorld:
     reviews: list[PrReview] = field(default_factory=list)
     deploys: list[Deploy] = field(default_factory=list)
     stuck_issue_key: str | None = None
-    now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def records(self) -> list[Record]:
         lists = (self.issues, self.events, self.comments, self.cycles, self.states, self.labels,

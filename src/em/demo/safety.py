@@ -3,6 +3,7 @@ replace a folder that is not an earlier demo sandbox."""
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -33,13 +34,32 @@ def protected_path(config_dir: Path) -> Path | None:
     return local.expanduser().resolve()
 
 
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _overlaps(out: Path, protected: Path) -> bool:
+    """Out is, is inside, or contains the data repo: by path, and by filesystem identity so a
+    case-changed path on a case-insensitive filesystem cannot slip past."""
+    if out == protected or protected in out.parents or out in protected.parents:
+        return True
+    for ancestor in (out, *out.parents):  # out is or is inside the data repo
+        if ancestor.exists() and protected.exists() and _same(ancestor, protected):
+            return True
+    if out.exists():  # the data repo is inside out
+        return any(_same(ancestor, out) for ancestor in (protected, *protected.parents) if ancestor.exists())
+    return False
+
+
 def prepare_target(out: Path, force: bool, config_dir: Path) -> Path:
     out = Path(out).expanduser().resolve()
     if out.is_file():
         raise DemoTargetError(f"{out} is a file: choose a folder")
     protected = protected_path(config_dir)
-    if protected is not None and (
-            out == protected or protected in out.parents or out in protected.parents):
+    if protected is not None and _overlaps(out, protected):
         raise DemoTargetError(f"{out} is the data repo, inside it or around it ({protected}): choose another folder")
     if out.exists() and any(out.iterdir()):
         if not (out / MARKER).exists():

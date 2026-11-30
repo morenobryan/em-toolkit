@@ -469,3 +469,8 @@ def test_compare_keep_uses_a_given_secret(monkeypatch):
     pr = PullRequest(id="o/r#1", repo="o/r", number=1, author="alice", title="t", body="", head_ref="x",
                      created_at=NOW, additions=1, deletions=0, updated_at=NOW)
     assert keep(pr).author == opaque_login("alice", b"x" * 32)
+
+
+def test_compare_keep_refuses_a_short_given_secret():
+    with pytest.raises(ValueError, match="shorter than 32 bytes"):
+        compare_keep(CompareTeam(key="t1", repos=["o/r"]), secret=b"short")

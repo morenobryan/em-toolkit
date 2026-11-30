@@ -189,3 +189,32 @@ def test_refuses_sandbox_that_contains_the_data_repo(tmp_path):
     r = _run(out, d, "--force")
     assert r.exit_code == 1 and "data repo" in r.output
     assert (out / "data" / "x.jsonl").exists()
+
+
+def _case_insensitive(tmp_path) -> bool:
+    (tmp_path / "CaseProbe").write_text("x")
+    return (tmp_path / "caseprobe").exists()
+
+
+def test_refuses_case_changed_path_into_data_repo(tmp_path):
+    if not _case_insensitive(tmp_path):
+        pytest.skip("case-sensitive filesystem: a case-changed path is a different folder")
+    (tmp_path / "CaseRepo").mkdir()
+    d = tmp_path / "cfg"
+    _storage(d, str(tmp_path / "CaseRepo"))
+    r = _run(tmp_path / "caserepo" / "sub", d)
+    assert r.exit_code == 1 and "data repo" in r.output
+    assert list((tmp_path / "CaseRepo").iterdir()) == []
+
+
+def test_refuses_case_changed_sandbox_around_the_data_repo(tmp_path):
+    if not _case_insensitive(tmp_path):
+        pytest.skip("case-sensitive filesystem: a case-changed path is a different folder")
+    out = tmp_path / "Demo"
+    (out / "data").mkdir(parents=True)
+    (out / MARKER).write_text(MARKER_TEXT)
+    d = tmp_path / "cfg"
+    _storage(d, str(out / "data"))
+    r = _run(tmp_path / "demo", d, "--force")
+    assert r.exit_code == 1 and "data repo" in r.output
+    assert (out / "data").exists()
