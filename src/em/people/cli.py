@@ -25,7 +25,7 @@ from em.people.evidence import EvidenceEntry, Status, add_manual, forget, get, i
 from em.people.finders import find_evidence
 from em.people.packet import packet
 from em.people.peers import DISABLED_REASON, PeersDisabled, compare, peer_sync, peers_store
-from em.people.roles import LevelEntry, RoleChange
+from em.people.roles import LevelEntry, RoleChange, normalised_levels, normalize_identity, repair_levels
 from em.people.slipping import signals, slipping, slipping_dict
 from em.people.stuck import StuckIssue, person_status, stuck_issues, waiting_issues
 from em.pipeline import data_as_of, load_config
@@ -87,19 +87,15 @@ def _get(tree: dict, key: str):
 
 
 def _identity(raw: str) -> str:
-    """github:<login> (lower-cased, as stored) or linear:<id>; fails otherwise."""
-    identity = raw.strip()
-    kind, _, ref = identity.partition(":")
-    if kind.lower() not in ("github", "linear") or not ref:
-        fail(f"identity must be github:<login> or linear:<id>: {raw!r}")
-    return identity.lower() if kind.lower() == "github" else f"linear:{ref}"
+    """The stored form of github:<login> or linear:<id>; fails otherwise."""
+    try:
+        return normalize_identity(raw)
+    except ValueError as exc:
+        fail(str(exc))
 
 
 def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
-    identity = identity.strip()
-    kind, _, ref = identity.partition(":")
-    if kind not in ("github", "linear") or not ref:
-        fail(f"identity must be github:<login> or linear:<id>: {identity!r}")
+    identity = _identity(identity)
     if not level.strip():
         fail("level must not be empty")
     return LevelEntry(id=identity, identity=identity, level=level.strip(), since=since)
@@ -107,12 +103,14 @@ def _entry(identity: str, level: str, since: date | None) -> LevelEntry:
 
 def _stuck_text(s: dict) -> list[str]:
     basis = "all sizes" if s["usual_basis"] == "all_sizes" else "same size"
+    synced = next((c for c in s["context"] if c.startswith("data last synced")), None)
+    quiet = "quiet days unknown (" + synced + ")" if s["quiet_days"] is None and synced else f"{s['quiet_days']} quiet working days"
     if not s["movement_known"]:
         moved = "last attributable movement unknown"
     elif s["last_movement"] is None:
-        moved = f"no movement by the assignee yet ({s['quiet_days']} quiet working days)"
+        moved = f"no movement by the assignee yet ({quiet})"
     else:
-        moved = f"last movement {s['last_movement']} ({s['quiet_days']} quiet working days)"
+        moved = f"last movement {s['last_movement']} ({quiet})"
     lines = [f"{s['key']}  {s['title']}  [{s['person']}]  {s['level']}",
              f"  in progress {s['calendar_days_in_progress']:.1f} calendar days vs usual {s['usual_days']:.1f} "
              f"calendar days (P85, {basis}); {s['days_in_progress']} working days so far",
@@ -213,14 +211,17 @@ def _compare_text(out: dict) -> list[str]:
 
 
 def _packet_text(p: dict) -> list[str]:
-    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']}", "Evidence (accepted):"]
+    synced = "data never synced" if p["data_as_of"] == "never" else f"data synced up to {p['data_as_of']}"
+    lines = [f"{p['person']}: {p['range']['from']} to {p['range']['to']} ({synced})",
+             "Evidence (accepted):"]
     for theme, items in p["evidence"].items():
         lines.append(f"  {theme}: {len(items)}")
         lines += [f"    {e['date']}  {e['title']}  {e['link']}" for e in items]
     lines.append("Output per available week:")
     for q in p["output"]:
         m, b = q["median_per_available_week"], q["baseline_median"]
-        left = [f"{q[k]} {label}" for k, label in (("ramp_weeks", "ramp-up"), ("unknown_weeks", "unknown-availability"))
+        left = [f"{q[k]} {label}" for k, label in (("ramp_weeks", "ramp-up"), ("unknown_weeks", "unknown-availability"),
+                                                      ("stale_weeks", "not-yet-synced"))
                 if q.get(k)]
         lines.append(f"  {q['quarter']}: {q['unit']} median {'n/a' if m is None else f'{m:g}'} over {q['weeks']} weeks, "
                      f"baseline {'n/a' if b is None else f'{b:g}'}"
@@ -343,6 +344,8 @@ def register(person_app: typer.Typer) -> None:
             typer.echo(f"{out['skipped_forgotten']} skipped (dated on or before a forget date)")
         if out["skipped_not_member"]:
             typer.echo(f"{out['skipped_not_member']} skipped (not a current member)")
+        if out["skipped_existing"]:
+            typer.echo(f"{out['skipped_existing']} skipped (already stored)")
 
     @person_app.command("forget")
     def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],
@@ -352,19 +355,20 @@ def register(person_app: typer.Typer) -> None:
                                              "(repeatable; for people no longer in the team config).")] = None,
                       team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataOpt = Path("data"),
                       now: NowOpt = None) -> None:
-        """Delete a person's evidence, role changes, time-off coverage and levels from the current data."""
+        """Delete a person's evidence, role changes, time-off coverage, time-off records and levels from the current data."""
         if not yes:
             fail("this deletes the person's records; pass --yes to confirm")
         team_cfg = pick_team(config, data, team)
         today = now_or(now).astimezone(ZoneInfo(team_cfg.timezone)).date()
         match = next((p for p in team_cfg.people if p.id == person), None)
         identities = [] if match is None else [
-            *([f"github:{match.github}"] if match.github else []),
-            *([f"linear:{match.linear_id}"] if match.linear_id else [])]
+            *([_identity(f"github:{match.github}")] if match.github else []),
+            *([_identity(f"linear:{match.linear_id}")] if match.linear_id else [])]
         identities += [_identity(i) for i in identity or []]
         out = forget(JsonlStore(data), person, identities, today=today)
         typer.echo(f"{person}: removed {out['evidence']} evidence, {out['role_changes']} role changes, "
-                   f"{out['time_off_coverage']} time-off coverage, {out['levels']} levels")
+                   f"{out['time_off_coverage']} time-off coverage, {out['time_off']} time-off records, "
+                   f"{out['levels']} levels")
         if match is None and not identity:
             typer.echo("note: not in the team config, so levels (kept by identity) were not matched; "
                        "pass --identity to remove them")
@@ -503,7 +507,9 @@ def register(person_app: typer.Typer) -> None:
                    data: DataOpt = Path("data")) -> None:
         """Record one engineer's level by identity."""
         entry = _entry(identity, level, parse_date(since) if since else None)
-        JsonlStore(data).upsert([entry])
+        store = JsonlStore(data)
+        repair_levels(store)  # normalise what an older version stored
+        store.upsert([entry])
         typer.echo(f"{entry.identity}: {entry.level}")
 
     @levels_app.command("remove")
@@ -512,7 +518,7 @@ def register(person_app: typer.Typer) -> None:
         """Remove one engineer's level by identity (also for people no longer in the team config)."""
         ident = _identity(identity)
         store = JsonlStore(data)
-        if not store.delete(LevelEntry, [lv.id for lv in store.load(LevelEntry) if lv.identity == ident]):
+        if not store.delete(LevelEntry, [lv.id for lv in repair_levels(store) if lv.identity == ident]):
             fail(f"no level recorded for {ident}")
         typer.echo(f"{ident}: removed")
 
@@ -535,7 +541,9 @@ def register(person_app: typer.Typer) -> None:
             except ValueError as exc:
                 fail(str(exc))
             entries.append(_entry(str(item["identity"]), str(item["level"]), since))
-        JsonlStore(data).upsert(entries)
+        store = JsonlStore(data)
+        repair_levels(store)
+        store.upsert({e.id: e for e in entries}.values())  # the same identity twice: the later row wins
         typer.echo(f"imported {len(entries)} levels")
 
     @peers_app.command("enable")
@@ -553,8 +561,12 @@ def register(person_app: typer.Typer) -> None:
 
     @peers_app.command("sync")
     def peers_sync(config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), now: NowOpt = None,
-                   json_out: JsonOpt = False) -> None:
+                   json_out: JsonOpt = False,
+                   detail: Annotated[bool, typer.Option(
+                       "--detail", help="Also show the raw error text (it can name other teams and repos; "
+                                        "never in an unattended run).")] = False) -> None:
         """Sync the approved peer teams and repos (read-only) into the separate peer store."""
+        # Exits 1 when every source failed and 2 when some did; errors are fixed categories unless --detail.
         if not _load(config, data).peers.enabled:  # nothing is read or built while off
             _disabled(None, json_out)
             return
@@ -565,13 +577,19 @@ def register(person_app: typer.Typer) -> None:
         except PeersDisabled:
             _disabled(None, json_out)
             return
+        keep = ("ok", "records", "error", "detail") if detail else ("ok", "records", "error")
+        shown = {**out, "sources": {src: {k: r.get(k) for k in keep} for src, r in out["sources"].items()}}
         if json_out:
-            typer.echo(json.dumps(out, sort_keys=True))
-            return
-        typer.echo(f"peers sync: {out['status']}")
-        for source, r in out["sources"].items():
-            detail = ", ".join(f"{n} {k}" for k, n in sorted(r["records"].items())) if r["ok"] else r["error"]
-            typer.echo(f"  {source}: {'ok' if r['ok'] else 'failed'} ({detail})")
+            typer.echo(json.dumps(shown, sort_keys=True))
+        else:
+            typer.echo(f"peers sync: {out['status']}")
+            for source, r in shown["sources"].items():
+                text = ", ".join(f"{n} {k}" for k, n in sorted(r["records"].items())) if r["ok"] else r["error"]
+                if detail and not r["ok"] and r.get("detail"):
+                    text += f": {r['detail']}"
+                typer.echo(f"  {source}: {'ok' if r['ok'] else 'failed'} ({text})")
+        if out["status"] != "ok":
+            raise typer.Exit(1 if out["status"] == "failed" else 2)
 
     @peers_app.command("compare")
     def peers_compare(person: Annotated[str, typer.Option("--person", help="Person id from the team config.")],
@@ -586,7 +604,7 @@ def register(person_app: typer.Typer) -> None:
         if person not in {p.id for p in team_cfg.people}:
             fail(f"unknown person: {person!r}")
         store = JsonlStore(data)
-        out = compare(person, peers_store(data), store, team_cfg, cfg, store.load(LevelEntry), now_or(now),
+        out = compare(person, peers_store(data), store, team_cfg, cfg, normalised_levels(store), now_or(now),
                       load_holidays(config, data))
         if json_out:
             typer.echo(json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False))

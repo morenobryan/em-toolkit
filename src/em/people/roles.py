@@ -32,6 +32,56 @@ class LevelEntry(Record):
     since: date | None = None
 
 
+def normalize_identity(raw: str) -> str:
+    """The one stored form of an identity: `github:<login>` (login lower-cased) or `linear:<id>`.
+
+    The kind prefix is accepted in any case. Raises ValueError for anything else."""
+    kind, _, ref = raw.strip().partition(":")
+    kind, ref = kind.strip().lower(), ref.strip()
+    if kind not in ("github", "linear") or not ref:
+        raise ValueError(f"identity must be github:<login> or linear:<id>: {raw!r}")
+    return f"github:{ref.lower()}" if kind == "github" else f"linear:{ref}"
+
+
+def identity_key(raw: str) -> str:
+    """normalize_identity, or the text unchanged when it is not an identity (nothing to match)."""
+    try:
+        return normalize_identity(raw)
+    except ValueError:
+        return raw
+
+
+def normalised_levels(store) -> list[LevelEntry]:
+    """Every level entry with its identity in normal form, computed in memory: nothing is written.
+
+    Entries that collapse onto the same identity keep the one with the latest `since`; an entry with
+    no date counts as oldest, and on equal `since` the one stored later wins (a deliberate tie rule:
+    the latest write is the newest statement)."""
+    best: dict[str, LevelEntry] = {}
+    for e in store.load(LevelEntry):
+        key = identity_key(e.identity)
+        cur = best.get(key)
+        if cur is None or (e.since or date.min) >= (cur.since or date.min):
+            best[key] = e
+    return [LevelEntry(id=k, identity=k, level=e.level, since=e.since) for k, e in best.items()]
+
+
+def repair_levels(store) -> list[LevelEntry]:
+    """Rewrite stored level entries in normal form (used by the levels commands that already write).
+
+    The fixed entries are written first, then only the old ids that are no longer wanted are deleted,
+    so a crash in between leaves duplicates (repaired on the next run), never lost levels."""
+    stored = store.load(LevelEntry)
+    fixed = normalised_levels(store)
+    if sorted((e.id, e.identity, e.level, e.since) for e in stored) == sorted(
+            (e.id, e.identity, e.level, e.since) for e in fixed):
+        return fixed
+    store.upsert(fixed)
+    keep = {e.id for e in fixed}
+    store.delete(LevelEntry, [e.id for e in stored if e.id not in keep])
+    return fixed
+
+
 def _history(person_id: str, day: date, changes: list[RoleChange]) -> list[RoleChange]:
     mine = [c for c in changes if c.person == person_id and c.on <= day]
     return sorted(mine, key=lambda c: (c.on, c.recorded_at))

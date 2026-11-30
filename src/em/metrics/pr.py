@@ -32,7 +32,9 @@ def compute_pr(ctx: ComputeContext) -> list[MetricRow]:
 
 
 def _human(p: PullRequest, reviews: dict) -> list:
-    return sorted((r for r in reviews.get(p.id, []) if not same_login(r.author, p.author) and not is_bot(r.author)),
+    """Human reviews by someone else, submitted by the merge (a later one did not review it)."""
+    return sorted((r for r in reviews.get(p.id, []) if not same_login(r.author, p.author) and not is_bot(r.author)
+                   and r.submitted_at <= p.merged_at),
                   key=lambda r: r.submitted_at)
 
 

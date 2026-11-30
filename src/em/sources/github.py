@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 import httpx
@@ -22,6 +23,13 @@ from em.store.jsonl import JsonlStore
 
 SERVER_BACKOFF = (1, 2, 4)
 MAX_RATE_WAITS = 3
+MAX_RATE_WAIT = 300  # seconds; a later reset fails the sync at once, keeping what is stored
+SECONDARY_WAIT = 60.0  # GitHub asks for at least a minute after a secondary rate limit without Retry-After
+
+
+def _secondary_limit(resp: httpx.Response) -> bool:
+    """A 403 that says it is GitHub's secondary rate limit (M6), which often has no rate headers."""
+    return resp.status_code == 403 and "secondary rate limit" in resp.text.casefold()
 
 
 class GitHubHTTPError(SourceError):
@@ -58,6 +66,12 @@ class GitHubClient:
         while True:
             try:
                 resp = self.http.get(url, params=params, headers=headers)
+            except httpx.TransportError as e:  # dropped connection, timeout: retried like a 5xx (M6)
+                if server_tries >= len(SERVER_BACKOFF):
+                    raise SourceError(f"GitHub request failed: {e}") from e
+                self.sleep(SERVER_BACKOFF[server_tries])
+                server_tries += 1
+                continue
             except httpx.HTTPError as e:
                 raise SourceError(f"GitHub request failed: {e}") from e
             code = resp.status_code
@@ -65,14 +79,19 @@ class GitHubClient:
                 return resp
             if code in (403, 429) and (
                 resp.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in resp.headers
+                or _secondary_limit(resp)
             ):
                 if rate_waits >= MAX_RATE_WAITS:
                     raise SourceError("GitHub rate limit: retries exhausted")
                 rate_waits += 1
                 if "Retry-After" in resp.headers:
                     wait = float(resp.headers["Retry-After"])
+                elif resp.headers.get("X-RateLimit-Remaining") != "0":  # a secondary limit
+                    wait = SECONDARY_WAIT
                 else:
                     wait = float(resp.headers.get("X-RateLimit-Reset", 0)) - self.now() + 1
+                if wait > MAX_RATE_WAIT:
+                    raise SourceError("GitHub rate limit: reset is more than 5 minutes away")
                 self.sleep(max(wait, 0.0))
                 continue
             if code >= 500:
@@ -92,16 +111,21 @@ class GitHubClient:
     def get(self, path: str, params: dict | None = None) -> Any:
         return self._json(self._request(self.base_url + path, params))
 
-    def paginate(self, path: str, params: dict | None = None) -> Iterator[dict]:
+    def pages(self, path: str, params: dict | None = None) -> Iterator[list[dict]]:
+        """Each page of a list endpoint, following the Link header."""
         url: str | None = self.base_url + path
         while url:
             resp = self._request(url, params)
             body = self._json(resp)
             if isinstance(body, dict):  # wrapped lists, e.g. {"workflow_runs": [...]}
                 body = next((v for v in body.values() if isinstance(v, list)), [])
-            yield from body
+            yield body
             url = resp.links.get("next", {}).get("url")
             params = None  # the next link already carries the query
+
+    def paginate(self, path: str, params: dict | None = None) -> Iterator[dict]:
+        for page in self.pages(path, params):
+            yield from page
 
     def search_issues(self, q: str) -> tuple[list[dict], bool]:
         """All pages of `GET /search/issues?q=...`; returns (items, complete). `complete` is False when
@@ -126,48 +150,71 @@ def parse_ts(s: str | None) -> datetime | None:
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
 
-def _fetch_prs(client: GitHubClient, repo: str, team: TeamConfig, cursor: str | None, since: str):
-    prs: list[PullRequest] = []
-    reviews: list[PrReview] = []
+def _pr(client: GitHubClient, repo: str, p: dict, keys: list[str]) -> tuple[PullRequest, list[PrReview]]:
+    """One listed PR with its files, commits and reviews."""
+    n = p["number"]
+    pr_id = f"{repo}#{n}"
+    files = list(client.paginate(f"/repos/{repo}/pulls/{n}/files", {"per_page": 100}))
+    commits = list(client.paginate(f"/repos/{repo}/pulls/{n}/commits", {"per_page": 100}))
+    revs = list(client.paginate(f"/repos/{repo}/pulls/{n}/reviews", {"per_page": 100}))
+    dates = [parse_ts(c["commit"]["author"]["date"]) for c in commits if (c.get("commit") or {}).get("author")]
+    title, body = p["title"], p.get("body") or ""
+    head_ref = p["head"]["ref"]
+    shas, rpr = parse_revert(title, body)
+    pr = PullRequest(
+        id=pr_id, repo=repo, number=n, author=(p.get("user") or {}).get("login") or "unknown",
+        title=title, body=body, head_ref=head_ref,
+        labels=[l["name"] for l in p.get("labels") or []],
+        created_at=parse_ts(p["created_at"]), merged_at=parse_ts(p.get("merged_at")),
+        merge_commit_sha=p.get("merge_commit_sha") if p.get("merged_at") else None,
+        first_commit_at=min(dates) if dates else None,
+        additions=sum(f.get("additions", 0) for f in files),
+        deletions=sum(f.get("deletions", 0) for f in files),
+        linear_keys=extract_linear_keys(f"{head_ref}\n{title}\n{body}", keys),
+        reverts_shas=shas, reverts_pr=rpr, updated_at=parse_ts(p["updated_at"]),
+        files=[f["filename"] for f in files],
+    )
+    reviews = [
+        PrReview(id=f"{pr_id}:rev-{r['id']}", pr_id=pr_id, author=(r.get("user") or {}).get("login") or "unknown",
+                 state=r["state"], submitted_at=parse_ts(r["submitted_at"]))
+        for r in revs if r.get("submitted_at")  # pending reviews have none
+    ]
+    return pr, reviews
+
+
+def _sync_prs(client: GitHubClient, store: JsonlStore, repo: str, keys: list[str], cursor: str | None,
+              since: str, refetch: bool = False) -> tuple[int, int, str | None]:
+    """Walk the repo's PRs, newest update first, down to the cursor (or `since`), storing each page
+    as it is read. A PR already stored with the same `updated_at` (left by a run that failed part
+    way) is not fetched again, unless `refetch`. Returns (PRs stored, reviews stored, newest
+    `updated_at` listed); the walk is complete only when this returns, so only then may the
+    cursor move."""
     floor = cursor or since
-    for p in client.paginate(
-        f"/repos/{repo}/pulls",
-        {"state": "all", "sort": "updated", "direction": "desc", "per_page": 100},
-    ):
-        updated = p["updated_at"]
-        if (cursor and updated <= cursor) or updated < floor:
-            break
-        n = p["number"]
-        pr_id = f"{repo}#{n}"
-        files = list(client.paginate(f"/repos/{repo}/pulls/{n}/files", {"per_page": 100}))
-        commits = list(client.paginate(f"/repos/{repo}/pulls/{n}/commits", {"per_page": 100}))
-        revs = list(client.paginate(f"/repos/{repo}/pulls/{n}/reviews", {"per_page": 100}))
-        dates = [parse_ts(c["commit"]["author"]["date"]) for c in commits if (c.get("commit") or {}).get("author")]
-        title, body = p["title"], p.get("body") or ""
-        head_ref = p["head"]["ref"]
-        shas, rpr = parse_revert(title, body)
-        prs.append(PullRequest(
-            id=pr_id, repo=repo, number=n, author=(p.get("user") or {}).get("login") or "unknown",
-            title=title, body=body, head_ref=head_ref,
-            labels=[l["name"] for l in p.get("labels") or []],
-            created_at=parse_ts(p["created_at"]), merged_at=parse_ts(p.get("merged_at")),
-            merge_commit_sha=p.get("merge_commit_sha") if p.get("merged_at") else None,
-            first_commit_at=min(dates) if dates else None,
-            additions=sum(f.get("additions", 0) for f in files),
-            deletions=sum(f.get("deletions", 0) for f in files),
-            linear_keys=extract_linear_keys(f"{head_ref}\n{title}\n{body}", [team.linear_team_key]),
-            reverts_shas=shas, reverts_pr=rpr, updated_at=parse_ts(updated),
-            files=[f["filename"] for f in files],
-        ))
-        for r in revs:
-            if not r.get("submitted_at"):  # pending review
+    known = {} if refetch else {p.id: p.updated_at for p in store.load(PullRequest) if p.repo == repo}
+    n_prs = n_reviews = 0
+    newest: datetime | None = None
+    for page in client.pages(f"/repos/{repo}/pulls",
+                             {"state": "all", "sort": "updated", "direction": "desc", "per_page": 100}):
+        batch: list[PullRequest | PrReview] = []
+        done = False
+        for p in page:
+            updated = p["updated_at"]
+            if (cursor and updated < cursor) or updated < floor:  # 1 s resolution: the cursor second is reread (M1)
+                done = True
+                break
+            at = parse_ts(updated)
+            newest = at if newest is None else max(newest, at)
+            if known.get(f"{repo}#{p['number']}") == at:
                 continue
-            reviews.append(PrReview(
-                id=f"{pr_id}:rev-{r['id']}", pr_id=pr_id,
-                author=(r.get("user") or {}).get("login") or "unknown",
-                state=r["state"], submitted_at=parse_ts(r["submitted_at"]),
-            ))
-    return prs, reviews
+            pr, reviews = _pr(client, repo, p, keys)
+            batch += [pr, *reviews]
+            n_prs += 1
+            n_reviews += len(reviews)
+        if batch:
+            store.upsert(batch)
+        if done:
+            break
+    return n_prs, n_reviews, iso(newest) if newest is not None else None
 
 
 def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
@@ -178,7 +225,7 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
     out: list[tuple[str, str, str, str]] = []
     if rc.deploy_source == "deployments":
         for d in client.paginate(f"/repos/{repo}/deployments",
-                                 {"environment": rc.environment, "per_page": 100}):
+                                 {"environment": rc.environment or "production", "per_page": 100}):
             if d["created_at"] < since or f"{repo}:dep-{d['id']}" in known:
                 continue
             statuses = client.get(f"/repos/{repo}/deployments/{d['id']}/statuses", {"per_page": 100})
@@ -191,7 +238,8 @@ def _raw_deploys(client: GitHubClient, rc: RepoConfig, since: str,
         if not rc.workflow_file:
             raise SourceError(f"{repo}: deploy_source workflow needs workflow_file")
         branch = client.get(f"/repos/{repo}")["default_branch"]
-        for run in client.paginate(f"/repos/{repo}/actions/workflows/{rc.workflow_file}/runs",
+        workflow = PurePosixPath(rc.workflow_file).name  # a full path (older `em detect`) is a 404
+        for run in client.paginate(f"/repos/{repo}/actions/workflows/{workflow}/runs",
                                    {"status": "success", "branch": branch, "per_page": 100}):
             # updated_at moves on re-runs; the start time is stable
             at = run.get("run_started_at") or run["created_at"]
@@ -247,34 +295,41 @@ def _fetch_deploys(client: GitHubClient, rc: RepoConfig, since: str, stored: lis
     return deploys
 
 
-def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime) -> SyncResult:
+def sync_github(client: GitHubClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
+                linear_keys: list[str] | None = None, save: Callable[[dict[str, str]], None] | None = None,
+                full_history: bool = False) -> SyncResult:
+    """Sync the team's repos, one at a time, keeping each step's progress.
+
+    `linear_keys` are the Linear team keys extracted from each PR (default: the team's own). A
+    repo's PR cursor is shared by every team that lists the repo, so the pipeline passes every
+    configured team's key: the first team's pass is the only one that sees a PR.
+
+    PRs are stored page by page; a repo's PR cursor moves (and `save` is called with it) once its
+    PR listing is complete, before its deploys are read. A repo's deploys are stored together,
+    after the whole chain is read (see `_fetch_deploys`), so a failure leaves the stored chain
+    where it was. On a failure the result is not ok, but its `cursors` hold every cursor that
+    moved before it. `full_history` refetches PRs already stored (it rewrites them)."""
+    keys = linear_keys if linear_keys is not None else [team.linear_team_key]
     since = backfill_since(now, team.backfill_months)
-    old = {f"github:{rc.name}": cursors[f"github:{rc.name}"] for rc in team.repos if f"github:{rc.name}" in cursors}
-    prs: list[PullRequest] = []
-    reviews: list[PrReview] = []
-    deploys: list[Deploy] = []
-    new: dict[str, str] = {}
+    out = {f"github:{rc.name}": cursors[f"github:{rc.name}"] for rc in team.repos if f"github:{rc.name}" in cursors}
+    counts = {"pull_requests": 0, "pr_reviews": 0, "deploys": 0}
     stored = store.load(Deploy)
     try:
         for rc in team.repos:
             key = f"github:{rc.name}"
-            cur = cursors.get(key)
-            r_prs, r_revs = _fetch_prs(client, rc.name, team, cur, since)
-            prs += r_prs
-            reviews += r_revs
-            deploys += _fetch_deploys(client, rc, since, [d for d in stored if d.repo == rc.name])
-            seen = max((p.updated_at for p in r_prs), default=None)
-            if seen is not None:
-                new[key] = iso(seen)
-            elif cur:
-                new[key] = cur
+            n_prs, n_reviews, newest = _sync_prs(client, store, rc.name, keys, cursors.get(key), since,
+                                                 refetch=full_history)
+            counts["pull_requests"] += n_prs
+            counts["pr_reviews"] += n_reviews
+            if newest is not None:
+                out[key] = newest
+                if save is not None:
+                    save({key: newest})
+            deploys = _fetch_deploys(client, rc, since, [d for d in stored if d.repo == rc.name])
+            store.upsert(deploys)
+            counts["deploys"] += len(deploys)
     except (SourceError, KeyError, TypeError, ValueError) as e:
         msg = str(e) if isinstance(e, SourceError) else f"GitHub payload error: {e!r}"
-        return SyncResult("github", False, {}, None, msg, old)
-
-    store.upsert([*prs, *reviews, *deploys])
-    return SyncResult(
-        "github", True,
-        {"pull_requests": len(prs), "pr_reviews": len(reviews), "deploys": len(deploys)},
-        max(new.values(), default=None), None, new,
-    )
+        kept = {k: v for k, v in counts.items() if v}  # what was stored before the failure
+        return SyncResult("github", False, kept, None, msg, out)
+    return SyncResult("github", True, counts, max(out.values(), default=None), None, out)

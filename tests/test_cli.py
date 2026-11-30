@@ -278,3 +278,25 @@ def test_cli_data_pull_push(tmp_path, monkeypatch):
     listing = subprocess.run(["git", "ls-tree", "-r", "--name-only", "claude/data"], cwd=remote,
                              capture_output=True, text=True).stdout
     assert "f.txt" in listing
+
+
+def test_cli_compute_treats_sources_failed_in_the_latest_run_as_failed(tmp_path, monkeypatch):
+    """M2: `em compute` passed no failed sources, so rows for a source whose latest sync failed
+    looked fresh; it now reads them from the latest run that synced each source."""
+    import em.cli as cli_mod
+    config, data = setup(tmp_path)
+    store = JsonlStore(data)
+    later = NOW.replace(hour=13)
+    append_run(store, RunRecord("r1", later, later, "partial", {"linear": SyncResult("linear", True),
+                                                               "github": SyncResult("github", False)}, 0, []))
+    seen = []
+    real = cli_mod.compute_all
+
+    def spy(store, teams, catalogue, now, as_of, failed, *a, **kw):
+        seen.append(set(failed))
+        return real(store, teams, catalogue, now, as_of, failed, *a, **kw)
+
+    monkeypatch.setattr(cli_mod, "compute_all", spy)
+    r = runner.invoke(app, args(config, data, "compute", "--now", NOW.isoformat()))
+    assert r.exit_code == 0, r.output
+    assert seen == [{"github"}]

@@ -375,10 +375,18 @@ class ReportSprint(PublicModel):
     days_left: int | None
     unit: str
     unit_reason: str
-    low: Number
-    high: Number
+    low: Number | None
+    high: Number | None
     pulled_in: Number
-    status: Literal["comfortable", "stretch", "over", "no_candidates"]
+    status: Literal["comfortable", "stretch", "over", "no_candidates", "no_history"]
+    note: Literal["no history yet"] | None = None  # present in the output only when set
+
+    @model_serializer(mode="wrap")
+    def _note_only_when_set(self, handler):
+        out = handler(self)
+        if out.get("note") is None:
+            out.pop("note", None)
+        return out
     capacity: ReportCapacity
     calendars_not_read: int
     ratio: Number

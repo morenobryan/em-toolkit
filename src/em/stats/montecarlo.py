@@ -81,6 +81,8 @@ def backtest(
             apes.append(abs(f.p50 - actual) / actual)
     if n == 0:
         return BacktestResult(0, None, None)
+    if not any(weekly):  # nothing ever done (e.g. points of an unestimated team): no calibration
+        return BacktestResult(n, None, None)
     return BacktestResult(
         n_windows=n,
         calibration_p85=hits / n,

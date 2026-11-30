@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 
 
 class SourceError(Exception):
-    """A source could not be read; nothing from that sync should be stored."""
+    """A source could not be read. What was fully read before it stays stored, and a cursor
+    moves only past fully stored data."""
 
 
 @dataclass

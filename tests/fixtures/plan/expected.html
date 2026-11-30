@@ -239,6 +239,7 @@ function projectWhatIf(inp, ctl) {
 
 /* plan_sprint with other extra days out. */
 function sprintWhatIf(inp, outDays) {
+  if (!inp.done_samples.length) return { low: null, high: null, status: "no_history" }; // Ruling S10
   var ratios = ratiosFor(inp.week_days, inp.typical, inp.weeks, outDays);
   if (inp.final_fraction !== undefined) ratios[inp.weeks - 1] *= inp.final_fraction; // the current sprint's days left
   var sim = simulateByDate(inp.remaining, inp.done_samples, inp.add_samples, ratios, inp.weeks, inp.trials,
@@ -254,7 +255,7 @@ function sprintWhatIf(inp, outDays) {
 var BAND_TEXT = { will: "will make it", coin: "coin flip", wont: "won't make it" };
 var BEYOND_TARGET = "target beyond the forecast horizon";
 var SPRINT_TEXT = { comfortable: "comfortable", stretch: "stretch", over: "over-committed",
-                    no_candidates: "no candidates yet" };
+                    no_candidates: "no candidates yet", no_history: "no history yet" };
 
 function pct(x) {
   if (x === null || x === undefined) return "—";
@@ -312,7 +313,7 @@ function setupSprint(box, s) {
   if (!inp || !inp.done_samples) return;
   var out = outDaysControl(box, function () {
     var r = sprintWhatIf(inp, out.days);
-    setText(box, "[data-o=range]", num(r.low) + " to " + num(r.high));
+    setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : num(r.low) + " to " + num(r.high));
     setText(box, "[data-o=status]", SPRINT_TEXT[r.status]);
     box.querySelector(".wi").hidden = out.days === 0;
   });

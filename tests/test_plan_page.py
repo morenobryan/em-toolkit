@@ -215,3 +215,13 @@ def test_page_shows_backtests_for_both_units(tmp_path):
             "with scope growth modelled, 25% without.") in page
     assert ("Planning backtest (points, 2 completed projects, 8 windows): the P85 finish held in 75% "
             "with scope growth modelled, 50% without.") in page
+
+
+def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
+    """Sweep I2 / Ruling S10: the sprint card says "no history yet" instead of a range."""
+    model, _ = _build(tmp_path)
+    model.sprint.update(low=None, high=None, status="no_history", note="no history yet")
+    page = render_planning_html(model)
+    card = page[page.index('aria-label="Next sprint"'):]
+    card = card[:card.index("</section>")]
+    assert "No history yet" in card and "no history yet" in card and "Commit None" not in card

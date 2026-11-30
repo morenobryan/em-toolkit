@@ -8,6 +8,10 @@ How the code is organised, and which parts may see per-person data, is in [archi
 
 In your employer's GitHub org, create a private repo (for example `<company>/em-toolkit-data`). You are the only member. Nothing else is needed in it; `uv run em data push` creates the `claude/data` branch.
 
+**How `data pull` and `data push` treat local data.** A sync writes into the local data checkout before anything is pushed. `uv run em data pull` first commits that local data as "Local data before pull", then rebases it onto the remote branch. If the local data conflicts with the remote, the rebase is aborted, nothing is lost and no conflict marker is left behind: pull says so and you resolve it in the checkout. The next `uv run em data push -m "<message>"` publishes that commit under your message instead of "Local data before pull". The SQLite cache, its journal files and interrupted temp files are never committed.
+
+**After adding a team to a repo that is already synced.** The sync records which Linear team keys each repo's pull requests were linked with. When a team is added, the next `uv run em sync` re-links the stored pull requests to the new key locally, with no API calls. `uv run em sync --full-history` also re-fetches the stored pull requests, which refreshes their evidence links.
+
 ## 2. Write `config/storage.yaml`
 
 Copy `config/storage.example.yaml` to `config/storage.yaml`:

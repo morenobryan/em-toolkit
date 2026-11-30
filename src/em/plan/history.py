@@ -265,8 +265,9 @@ def sample_basis(
     project's own only with `plan_min_history_weeks` weeks after the baseline, sampled from those
     weeks alone (Ruling Q15); the done basis counts every week."""
     enough = len(series.weeks) >= params.plan_min_history_weeks
-    if enough and any(d > 0 for d in series.done):
-        done, done_basis = list(series.done[-params.plan_own_window_weeks:]), "own"
+    own = list(series.done[-params.plan_own_window_weeks:])
+    if enough and any(d > 0 for d in own):  # the sampled weeks, not the whole series (sweep I3)
+        done, done_basis = own, "own"
     else:
         done, done_basis = [x * share for x in team_samples], "assumed"
     post = series.added[series.growth_from:]
@@ -305,9 +306,13 @@ def _latest_calibration(store: JsonlStore, team: str) -> dict[str, float]:
     return out
 
 
-def choose_unit(store: JsonlStore, team: str, requested: str, estimates_ok: bool) -> tuple[Unit, str]:
+def choose_unit(store: JsonlStore, team: str, requested: str, estimates_ok: bool,
+                unestimated: bool = False) -> tuple[Unit, str]:
     """Points only when asked for, or on "auto" when estimates are configured and points'
-    backtest calibration is closer to 85% than items' by more than 5 percentage points."""
+    backtest calibration is closer to 85% than items' by more than 5 percentage points.
+    A team that does not estimate (`scale: none`) always plans in items (Ruling S9)."""
+    if unestimated:
+        return "items", "items: the team does not estimate"
     if requested == "points":
         return "points", "points: requested"
     if requested == "items":

@@ -8,10 +8,12 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from datetime import date, datetime
+from pathlib import PurePosixPath
 
 from em.config import (
     SECTIONS, Cycles, Estimates, Incidents, Person, RepoConfig, Review, TeamConfig, WorkTypes, Workflow,
 )
+from em.metrics.timeline import STATE_TYPE_CATEGORY
 from em.model import Issue, LinearUser
 from em.sources import SourceError, backfill_since
 from em.sources.github import GitHubClient
@@ -31,8 +33,8 @@ CENSOR_DAYS = 28
 
 ESTIMATE_SCALES = {"notUsed": "none", "exponential": "exponential", "fibonacci": "fibonacci",
                    "linear": "linear", "tShirt": "tshirt"}
-STATE_CATEGORY = {"triage": "backlog", "backlog": "backlog", "unstarted": "todo",
-                  "completed": "done", "canceled": "canceled"}
+# `started` is left for review (active or waiting)
+STATE_CATEGORY = {k: v for k, v in STATE_TYPE_CATEGORY.items() if k != "started"}
 WAITING_RE = re.compile(r"review|qa|test|block|wait|hold|deploy", re.IGNORECASE)
 WORK_TYPE_RES = (
     ("defect", re.compile(r"bug|defect|fix", re.IGNORECASE)),
@@ -132,7 +134,7 @@ def _detect_repo(github: GitHubClient, repo: str, team_key: str) -> RepoConfig:
         flows = github.get(f"/repos/{repo}/actions/workflows") or {}
         for w in flows.get("workflows", []) if isinstance(flows, dict) else flows:
             if "deploy" in (w.get("name") or "").lower() or "deploy" in (w.get("path") or "").lower():
-                wf_file = w["path"]
+                wf_file = PurePosixPath(w["path"]).name  # the runs endpoint takes the file name, not the path
                 break
         source, status = ("workflow", "needs_review") if wf_file else ("releases", "needs_review")
         notes.append(f"no production deployments; using {source}" + (f" {wf_file}" if wf_file else ""))

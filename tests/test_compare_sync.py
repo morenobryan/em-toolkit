@@ -14,7 +14,7 @@ from conftest import NOW, TEST_COMPARE_SECRET
 from em.cli import app
 from em.compare import sync as compare_sync_mod
 from em.compare.config import CompareTeam, compare_store, team_dir
-from em.compare.sync import CompareDisabled, compare_keep, compare_sync, opaque_login
+from em.compare.sync import CompareDisabled, compare_keep, compare_sync, opaque_linear_user, opaque_login
 from em.model import Deploy, IssueComment, LinearUser, PrReview, PullRequest, Issue, IssueEvent, Project, Relation
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import REAL_KEY, write_compare
@@ -156,14 +156,20 @@ def test_issue_minimised_and_dropped_kinds():
     issue = Issue(id="i1", key="EXA-5", team_id="tm", title="Secret", project_id="p", cycle_id="c1", estimate=3,
                   priority=1, labels=["incident", "Acme Payroll Rewrite"], assignee_id="u1", creator_id="u2", parent_id="i0", state_id="s",
                   created_at=ts, updated_at=ts, relations=[Relation(type="blocks", issue_id="i2")],
-                  pr_urls=["https://github.com/example-org/app/pull/1"], sort_order=1.0)
+                  pr_urls=["https://github.com/example-org/app/pull/1"], sort_order=1.0,
+                  url="https://linear.app/real-org/issue/EXA-5/secret-title")
     out = k(issue)
+    assert out.url is None  # the url holds the real key and a title slug
     assert out.key == "t1-5" and out.title == "" and out.pr_urls == []
-    assert (out.cycle_id, out.estimate, out.labels, out.assignee_id) == ("c1", 3, ["incident"], "u1")  # canary label dropped
+    assert (out.cycle_id, out.estimate, out.labels) == ("c1", 3, ["incident"])  # canary label dropped
+    assert out.assignee_id == opaque_linear_user("u1")  # M4: no raw Linear user id
+    assert k(out).assignee_id == out.assignee_id  # a stored issue kept again (the I3 recheck) is unchanged
     assert out.relations == issue.relations
     assert (out.project_id, out.creator_id, out.parent_id, out.priority) == (None, None, None, None)
     ev = k(IssueEvent(id="e", issue_id="i1", at=ts, kind="state", from_value="a", to_value="b", actor_id="u9"))
     assert ev.actor_id is None and (ev.from_value, ev.to_value) == ("a", "b")
+    moved = k(IssueEvent(id="e2", issue_id="i1", at=ts, kind="assignee", from_value=None, to_value="u1"))
+    assert (moved.from_value, moved.to_value) == (None, opaque_linear_user("u1"))
     assert k(IssueComment(id="c", issue_id="i1", created_at=ts)) is None
     assert k(LinearUser(id="u", name="Real Name")) is None
     assert k(Project(id="p", name="Real", status="x")) is None
@@ -185,7 +191,7 @@ def test_canaries_absent_from_stored_jsonl(tmp_path):
     assert store.load(Issue) and store.load(PullRequest) and store.load(PrReview)
     text = stored_text(tmp_path / "data")
     for canary in (REAL_KEY, "Synthetic issue", "feature/exa-12", "revert-42", "alex-example", "blake-sample",
-                   "add widget", "Implements EXA-12"):
+                   "add widget", "Implements EXA-12", "lin-alex", "lin-blake"):
         assert canary not in text, canary
     assert "t1-12" in text and "gh:" in text
     assert {i.key[:3] for i in store.load(Issue)} == {"t1-"}
@@ -239,6 +245,14 @@ def test_second_sync_works_from_neutral_cursor_key(tmp_path):
 
 
 # ---------------------------------------------------------------- final review fixes
+
+
+def test_linear_user_ids_use_the_secret(monkeypatch):
+    a = opaque_linear_user("lin-alex")
+    assert a.startswith("ln:") and len(a) == 15 and a == opaque_linear_user("lin-alex")
+    assert a == "ln:" + hmac.new(TEST_COMPARE_SECRET.encode(), b"lin-alex", hashlib.sha256).hexdigest()[:12]
+    monkeypatch.setenv("EM_COMPARE_SECRET", "another-secret-0123456789abcdef0123456789")
+    assert opaque_linear_user("lin-alex") != a
 
 
 def test_login_ids_use_the_secret(monkeypatch):
@@ -430,3 +444,19 @@ def test_scheduled_commands_never_echo_config_error_text(tmp_path):
         r = CliRunner().invoke(app, ["compare", *cmd, "--data", str(data)])
         assert r.exit_code != 0, cmd
         assert "Zqx" not in r.output and "bogus_field" not in r.output, (cmd, r.output)
+
+
+@respx.mock
+def test_linear_resume_state_uses_the_neutral_key(tmp_path):
+    """The resume state a failed walk leaves is named by the neutral key, never the real one (C4)."""
+    from test_linear import mock_linear_page_then_429
+    write_compare(tmp_path / "data")
+    mock_linear_page_then_429(respx)
+    mock_github(respx)
+    res = run_sync(tmp_path)
+    assert not res["t1"]["linear"]["ok"]
+    store = compare_store(tmp_path / "data", "t1")
+    assert store.read_state("linear-resume_t1")["end_cursor"] == "cur-1"
+    names = [p.name for p in (tmp_path / "data" / "compare").rglob("*")]
+    assert not any(REAL_KEY.casefold() in n.casefold() for n in names)
+    assert REAL_KEY not in stored_text(tmp_path / "data")

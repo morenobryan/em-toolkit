@@ -22,7 +22,8 @@ from em.plan.timeoff import TimeOff, calendar_unreadable
 from em.store.jsonl import JsonlStore
 from em.team import local_dates
 
-Status = Literal["comfortable", "stretch", "over", "no_candidates"]
+Status = Literal["comfortable", "stretch", "over", "no_candidates", "no_history"]
+NO_HISTORY = "no history yet"  # Ruling S10: no closed history week has throughput to sample
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,8 @@ class SprintPlan:
     cycle_number: int | None
     unit: str
     unit_reason: str
-    low: float
-    high: float
+    low: float | None  # None with no history (Ruling S10)
+    high: float | None
     pulled_in: float
     status: Status
     capacity: Capacity
@@ -53,6 +54,7 @@ class SprintPlan:
     candidates: list[RankedIssue]
     days_left: int | None = None  # the current cycle's days left (from today) when it is the one planned
     calendar_unreadable: int = 0  # members whose calendar the latest import could not read (Ruling Q17)
+    note: str | None = None  # NO_HISTORY when there is no history to simulate from
     # What the planning page needs to rerun the simulation with other days out (not in sprint_json).
     inputs: dict = field(default_factory=dict)
 
@@ -102,8 +104,8 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start, days_left = today, (end - today).days
     weeks = max(1, -(-days_left // 7)) if days_left is not None else max(1, round((end - start).days / 7))
     final_fraction = part_of_week(start + timedelta(weeks=weeks - 1), end, holidays) if days_left is not None else 1.0
-    unit, reason = choose_unit(store, ctx.team.key, "auto",
-                               ctx.team.section_status("estimates") != "needs_review")
+    unit, reason = choose_unit(store, ctx.team.key, "auto", ctx.team.estimates_ok(),
+                               unestimated=ctx.team.unestimated)
     samples = team_weekly(ctx, unit)
     future = [(start + timedelta(weeks=i), start + timedelta(weeks=i + 1)) for i in range(weeks)]
     hist = [local_dates(w, ctx.team.timezone) for w in history_weeks(ctx)]
@@ -128,10 +130,18 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         for i in rank_issues(issues)]
     pulled = sum(c.size for c in candidates)
 
-    sim = simulate_by_date(pulled, samples, [0.0], ratios, weeks, params.mc_trials, params.seed)
-    low, high = amount_percentiles(sim)
-    status: Status = ("no_candidates" if not candidates else "over" if pulled > high
-                      else "stretch" if pulled > low else "comfortable")
+    low: float | None
+    high: float | None
+    note: str | None = None
+    status: Status
+    if not samples:  # Ruling S10: a first run, nothing done yet
+        low = high = None
+        status, note = "no_history", NO_HISTORY
+    else:
+        sim = simulate_by_date(pulled, samples, [0.0], ratios, weeks, params.mc_trials, params.seed)
+        low, high = amount_percentiles(sim)
+        status = ("no_candidates" if not candidates else "over" if pulled > high
+                  else "stretch" if pulled > low else "comfortable")
 
     cycle_number = next((c.number for c in ctx.cycles if c.id == cycle_id), None)
     cap = person_days(ctx.team, start, end, holidays, records)
@@ -139,7 +149,7 @@ def plan_sprint(ctx: ComputeContext, store: JsonlStore, holidays: Iterable[date]
         start=start, end=end, weeks=weeks, source=source, cycle_number=cycle_number,
         unit=unit, unit_reason=reason, low=low, high=high, pulled_in=pulled, status=status,
         capacity=cap, ratio=sum(ratios) / len(ratios), adjusted_since=adjusted_since(records),
-        candidates=candidates, days_left=days_left, calendar_unreadable=calendar_unreadable(store),
+        candidates=candidates, days_left=days_left, calendar_unreadable=calendar_unreadable(store), note=note,
         inputs={"remaining": pulled, "done_samples": samples, "add_samples": [0.0], "ratios": ratios,
                 "weeks": weeks, "final_fraction": final_fraction, "sizes": [c.size for c in candidates], "seed": params.seed,
                 "trials": params.mc_trials,
@@ -152,9 +162,14 @@ def sprint_label(cycle_number: int | None, weeks: int, days_left: int | None) ->
     return label if days_left is None else f"{label}, current sprint, {days_left} days left"
 
 
+def range_text(low: float | None, high: float | None, unit: str) -> str:
+    """"commit <low> to <high> <unit>", or the no-history note (Ruling S10)."""
+    return NO_HISTORY if low is None or high is None else f"commit {low:g} to {high:g} {unit}"
+
+
 def sprint_json(plan: SprintPlan) -> dict:
     """Sources and counts only: no person names."""
-    return {
+    out = {
         "start": plan.start.isoformat(), "end": plan.end.isoformat(), "weeks": plan.weeks,
         "source": plan.source, "cycle_number": plan.cycle_number, "days_left": plan.days_left,
         "unit": plan.unit, "unit_reason": plan.unit_reason,
@@ -167,3 +182,6 @@ def sprint_json(plan: SprintPlan) -> dict:
         "candidates": [{"id": c.id, "key": c.key, "title": c.title, "size": c.size, "mvp": c.mvp}
                        for c in plan.candidates],
     }
+    if plan.note:  # only when set, so a team with history reports as before
+        out["note"] = plan.note
+    return out

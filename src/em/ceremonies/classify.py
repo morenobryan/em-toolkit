@@ -39,7 +39,7 @@ def _classify_one(e: CalendarEvent, cfg: CeremoniesConfig, by_email: dict[str, s
         return made("report_1on1", by_email[others[0]])
     if two and cfg.manager_email and others[0] == cfg.manager_email.lower():
         return made("manager_1on1")
-    if re.search(cfg.rules.retro_title, e.title):
+    if re.search(cfg.rules.retro_title, e.title) and any(o in by_email for o in others):
         return made("retro")
     if re.search(cfg.rules.daily_title, e.title) and any(o in by_email for o in others):
         return made("daily")

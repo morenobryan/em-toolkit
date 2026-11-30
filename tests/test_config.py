@@ -104,3 +104,11 @@ def test_person_level_optional():
     p = Person(id="a", name="A", team_start=date(2026, 1, 1))
     assert p.level is None
     assert Person(id="a", name="A", team_start=date(2026, 1, 1), level="senior").level == "senior"
+
+
+def test_catalogue_params_have_no_unused_backfill_months():
+    """M7: the catalogue's backfill_months was never read (each team's own backfill_months is);
+    it is gone, and a metrics.yaml that still has it loads."""
+    from em.config import CatalogueParams
+    assert "backfill_months" not in CatalogueParams.model_fields
+    assert CatalogueParams.model_validate({"backfill_months": 12, "mc_trials": 5}).mc_trials == 5

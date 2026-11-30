@@ -18,6 +18,7 @@ from em.people.evidence import (
     SEARCHED_STATE,
     EvidenceEntry,
     add_manual,
+    entry_id,
     forget,
     import_entries,
     set_status,
@@ -25,6 +26,7 @@ from em.people.evidence import (
 )
 from em.people.finders import find_cross_team_reviews, find_evidence, searchable_quarter
 from em.people.roles import LevelEntry, RoleChange
+from em.plan.timeoff import TimeOff
 from em.sources.github import GitHubClient
 from fixtures.peoplefix import people_ctx
 from fixtures.synth import CATALOGUE
@@ -257,12 +259,36 @@ def test_capture_impact_lands_suggested(tmp_path):
     assert added.status == "accepted" and added.source == "manual"
 
 
+def test_two_impact_items_from_one_meeting_import_as_two(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    other = {**ITEM, "title": "Second thing she did"}
+    assert import_entries(store, _write(tmp_path, [ITEM, other]), "manual", NOW)["imported"] == 2
+    assert import_entries(store, _write(tmp_path, [ITEM, other]), "manual", NOW)["imported"] == 0  # idempotent
+    assert len({e.id for e in store.load(EvidenceEntry)}) == 2
+
+
+def test_import_rejects_a_duplicate_person_source_ref_title_row(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    with pytest.raises(ValueError, match="entry 1: duplicate row"):
+        import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "theme": "leadership"}]), "manual", NOW)
+    assert store.load(EvidenceEntry) == []
+
+
+def test_forget_marker_never_moves_back_and_today_is_required():
+    store = people_ctx({}, NOW)[1]
+    forget(store, "ada", today=date(2026, 11, 27))
+    forget(store, "ada", today=date(2026, 11, 1))
+    assert store.read_state(FORGOTTEN_STATE) == {"ada": "2026-11-27"}
+    with pytest.raises(TypeError):
+        forget(store, "ada")
+
+
 def test_forget_then_import_brings_nothing_old_back(tmp_path):
     store = people_ctx({}, NOW)[1]
     forget(store, "ada", today=date(2026, 11, 27))
     doc = {**ITEM, "date": "2026-10-01", "theme": "leadership", "title": "RFC: old design", "source_ref": "notion:old"}
     out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, members={"ada", "bo"})
-    assert out == {"imported": 0, "skipped_forgotten": 1, "skipped_not_member": 0}
+    assert out == {"imported": 0, "skipped_forgotten": 1, "skipped_not_member": 0, "skipped_existing": 0}
     out = import_entries(store, _write(tmp_path, [{**ITEM, "date": "2026-11-27"}]), "manual", NOW)
     assert out["imported"] == 0 and out["skipped_forgotten"] == 1  # on the forget date: skipped too
     assert store.load(EvidenceEntry) == []
@@ -275,7 +301,7 @@ def test_design_doc_import_only_for_current_members(tmp_path):
     store = people_ctx({}, NOW)[1]
     doc = {**ITEM, "person": "bo", "theme": "leadership", "title": "RFC: queue design", "source_ref": "notion:abc"}
     out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, people={"ada", "bo"}, members={"ada"})
-    assert out == {"imported": 0, "skipped_forgotten": 0, "skipped_not_member": 1}
+    assert out == {"imported": 0, "skipped_forgotten": 0, "skipped_not_member": 1, "skipped_existing": 0}
     # The manual (capture) source accepts any team-config person.
     out = import_entries(store, _write(tmp_path, [{**ITEM, "person": "bo"}]), "manual", NOW, people={"ada", "bo"},
                          members={"ada"})
@@ -302,15 +328,17 @@ def test_forget_removes_person_records_and_warns():
         store.upsert([RoleChange(id=f"{p}:2026-01-01", person=p, on=date(2026, 1, 1), level="L3", recorded_at=NOW),
                       TimeOffCoverage(id=f"hr:{p}:2026-01-01:2026-12-31", person=p, source="hr",
                                       start=date(2026, 1, 1), end=date(2026, 12, 31), recorded_at=NOW),
+                      TimeOff(id=f"to-{p}", person=p, start=date(2026, 2, 1), end=date(2026, 2, 2), source="manual",
+                              note="HR note", recorded_at=NOW),
                       LevelEntry(id=f"github:{p}-synth", identity=f"github:{p}-synth", level="L3")])
     store.upsert([LevelEntry(id="linear:lin-ada", identity="linear:lin-ada", level="L3")])
     store.write_state(SEARCHED_STATE, {"ada": ["2026-Q3"], "bo": ["2026-Q3"]})
-    out = forget(store, "ada", identities=["github:ada-synth", "linear:lin-ada"])
-    assert out == {"person": "ada", "evidence": 1, "role_changes": 1, "time_off_coverage": 1, "levels": 2,
-                   "warning": FORGET_WARNING}
+    out = forget(store, "ada", identities=["github:ada-synth", "linear:lin-ada"], today=date(2026, 11, 27))
+    assert out == {"person": "ada", "evidence": 1, "role_changes": 1, "time_off_coverage": 1, "time_off": 1,
+                   "levels": 2, "warning": FORGET_WARNING}
     assert FORGET_WARNING == ("Old versions remain in the data repo's git history; an admin can purge it "
                               "if retention rules require.")
-    for cls in (EvidenceEntry, RoleChange, TimeOffCoverage):
+    for cls in (EvidenceEntry, RoleChange, TimeOffCoverage, TimeOff):
         assert {r.person for r in store.load(cls)} == {"bo"}
     assert [lv.identity for lv in store.load(LevelEntry)] == ["github:bo-synth"]
     assert store.read_state(SEARCHED_STATE) == {"bo": ["2026-Q3"]}
@@ -422,3 +450,66 @@ def test_cli_find_errors_print_a_count(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     assert "cross_team_reviews: 2 people not searched; retried on the next run" in r.output
     assert "ada" not in r.output and "bo" not in r.output
+
+
+def test_finders_link_to_linear_urls_and_relink_stored_references():
+    import dataclasses
+    ctx, store = _setup()
+    find_evidence(ctx, store, _cfg(), NOW)  # synced before urls were fetched: references
+    old = {e.id: e for e in store.load(EvidenceEntry)}
+    assert old and all(e.link.startswith("linear:") for e in old.values())
+    inc = next(e for e in _mine(store, "bo") if e.source == "incidents")
+    set_status(store, inc.id, "accepted", NOW, note="kept")
+    manual = add_manual(store, "bo", date(2026, 11, 2), "delivery", "Shipped x", "linear:issue/EXA-1", True, NOW)
+
+    store.upsert([p.model_copy(update={"url": "https://linear.app/o/project/search-revamp-abc"})
+                  for p in PROJECTS if isinstance(p, Project)])
+    ctx2 = dataclasses.replace(ctx, issues=[i.model_copy(update={"url": f"https://linear.app/o/issue/{i.key}/x"})
+                                            for i in ctx.issues])
+    out = find_evidence(ctx2, store, _cfg(), NOW)
+    assert sum(out["added"].values()) == 0  # same ids: nothing new
+    new = {e.id: e for e in store.load(EvidenceEntry)}
+    assert set(new) == set(old) | {manual.id}
+    for i, e in old.items():
+        assert e.link.startswith("linear:") and new[i].link.startswith("https://linear.app/"), new[i].link
+        if i != inc.id:
+            assert new[i].model_copy(update={"link": e.link}) == e  # only the link changed
+    assert new[inc.id].link == "https://linear.app/o/issue/EXA-91/x" and (new[inc.id].status, new[inc.id].note) == ("accepted", "kept")
+    assert new[manual.id].link == "linear:issue/EXA-1"  # not a found entry: untouched
+    ms = next(e for e in new.values() if e.source_ref == "milestone:ms-1")
+    assert ms.link == "https://linear.app/o/project/search-revamp-abc"  # the project's url
+
+
+def test_manual_reimport_skips_items_stored_under_the_legacy_id(tmp_path):
+    store = people_ctx({}, NOW)[1]
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 1
+    [new] = store.load(EvidenceEntry)
+    # An entry an older version stored: id from source and source_ref only, and already accepted.
+    store.delete(EvidenceEntry, [new.id])
+    legacy = new.model_copy(update={"id": entry_id("manual", ITEM["source_ref"], "ada"), "status": "accepted"})
+    store.upsert([legacy])
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0
+    assert [(e.id, e.status) for e in store.load(EvidenceEntry)] == [(legacy.id, "accepted")]
+    # The same person, source_ref and title under any other id (a changed theme) is the same item.
+    store.delete(EvidenceEntry, [legacy.id])
+    store.upsert([legacy.model_copy(update={"id": "other", "theme": "leadership"})])
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0
+    # A different title from the same meeting is new.
+    assert import_entries(store, _write(tmp_path, [{**ITEM, "title": "Another thing"}]), "manual", NOW)["imported"] == 1
+
+
+def test_manual_reimport_imports_a_new_title_from_a_meeting_with_a_legacy_entry(tmp_path):
+    """M5: the legacy entry (id from source_ref alone) only covers its own title; another item
+    from the same meeting is imported, and what is already stored is counted as skipped."""
+    store = people_ctx({}, NOW)[1]
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 1
+    [new] = store.load(EvidenceEntry)
+    store.delete(EvidenceEntry, [new.id])
+    store.upsert([new.model_copy(update={"id": entry_id("manual", ITEM["source_ref"], "ada")})])
+    out = import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "title": "Mentored a new hire", "theme": "growth"}]),
+                         "manual", NOW)
+    assert out["imported"] == 1 and out["skipped_existing"] == 1
+    assert sorted(e.title for e in store.load(EvidenceEntry)) == sorted([ITEM["title"], "Mentored a new hire"])
+    again = import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "title": "Mentored a new hire", "theme": "growth"}]),
+                           "manual", NOW)
+    assert again["imported"] == 0 and again["skipped_existing"] == 2

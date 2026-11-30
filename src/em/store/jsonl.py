@@ -68,18 +68,33 @@ class JsonlStore:
                 del groups[(cls, prev)][rec.id]
             home[cls][rec.id] = part
             groups[(cls, part)][rec.id] = _line(rec)  # last write wins
+        # Each partition being written: its current lines, and the ids it holds whose incoming
+        # copy lives in another partition (moved). Partitions receiving moved records are written
+        # first; a rewrite strips a moved id once its new partition is written (two partitions
+        # swapping records leave the rest to _drop_moved). So a crash never leaves an id in no
+        # file, and the newest file never holds a stale copy.
+        current = {key: self._read_lines(self._dir(key[0]) / f"{key[1]}.jsonl") for key in groups}
+        moved = {key: [k for k in lines if home[key[0]].get(k, key[1]) != key[1]] for key, lines in current.items()}
+        receiving = {(key[0], home[key[0]][k]) for key, ids in moved.items() for k in ids}
+        changed = 0
+        written: set[tuple[type[Record], str]] = set()
+        for key in sorted(groups, key=lambda kv: (kv not in receiving, kv[0].ENTITY, kv[1])):
+            cls, part = key
+            incoming, lines = groups[key], current[key]
+            strip = [k for k in moved[key] if (cls, home[cls][k]) in written]
+            diff = sum(1 for k, v in incoming.items() if lines.get(k) != v)
+            written.add(key)
+            if diff == 0 and not strip:
+                continue
+            for k in strip:
+                del lines[k]
+            lines.update(incoming)
+            atomic_write(self._dir(cls) / f"{part}.jsonl", "".join(lines[k] + "\n" for k in sorted(lines)))
+            changed += diff
+        # Only once the new partitions are written (M7): a failure in between leaves a moved record
+        # in its old partition rather than in none.
         for cls in sorted((c for c in home if c.PARTITION_FIELD is not None), key=lambda c: c.ENTITY):
             self._drop_moved(cls, home[cls])
-        changed = 0
-        for (cls, part), incoming in sorted(groups.items(), key=lambda kv: (kv[0][0].ENTITY, kv[0][1])):
-            path = self._dir(cls) / f"{part}.jsonl"
-            current = self._read_lines(path)
-            diff = sum(1 for k, v in incoming.items() if current.get(k) != v)
-            if diff == 0:
-                continue
-            current.update(incoming)
-            atomic_write(path, "".join(current[k] + "\n" for k in sorted(current)))
-            changed += diff
         return changed
 
     def _drop_moved(self, cls: type[Record], home: dict[str, str]) -> None:
@@ -122,17 +137,21 @@ class JsonlStore:
         return removed
 
     def load(self, model_cls: type[R]) -> list[R]:
-        """All records of a type. Ids are unique: should an id appear in several partitions
-        (a store written before partition moves were handled), the last partition wins."""
+        """All records of a type. Ids are unique: should an id appear in several partitions (a crash
+        between writing a moved record and dropping its old copy, or a store written before
+        partition moves were handled), the copy in the most recently written file wins."""
         d = self._dir(model_cls)
         if not d.exists():
             return []
         out: dict[str, R] = {}
-        for path in sorted(d.glob("*.jsonl")):
+        written: dict[str, int] = {}  # id -> mtime of the file its kept copy came from
+        for path in sorted(d.glob("*.jsonl")):  # name order, so the result order stays stable
+            mtime = path.stat().st_mtime_ns
             for line in path.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
                     rec = model_cls.model_validate_json(line)
-                    out[rec.id] = rec
+                    if written.get(rec.id, -1) <= mtime:
+                        out[rec.id], written[rec.id] = rec, mtime
         return list(out.values())
 
     def get(self, model_cls: type[R], rec_id: str, partition: str) -> R | None:
@@ -150,6 +169,9 @@ class JsonlStore:
     def write_state(self, name: str, data: dict) -> None:
         path = self.root / "state" / f"{name}.json"
         atomic_write(path, dumps(data) + "\n")
+
+    def clear_state(self, name: str) -> None:
+        (self.root / "state" / f"{name}.json").unlink(missing_ok=True)
 
     # ---------------------------------------------------------- derived snapshots
 

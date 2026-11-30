@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -26,15 +27,29 @@ def client(sleep=lambda s: None):
     return LinearClient("key-123", sleep=sleep)
 
 
-def _route(r, issue_pages, tail=None):
+def fixture_nodes() -> dict[str, dict]:
+    """Every fixture issue node by id: what Linear holds, for the by-id recheck (I3)."""
+    return {n["id"]: n for p in ("issues_page1.json", "issues_page2.json") for n in load(p)["data"]["issues"]["nodes"]}
+
+
+def by_id_response(nodes: dict[str, dict], ids: list[str]) -> httpx.Response:
+    found = [nodes[i] for i in ids if i in nodes]
+    return httpx.Response(200, json={"data": {"issues": {"nodes": found,
+                                                         "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
+
+
+def _route(r, issue_pages, tail=None, by_id=None):
     settings = load("settings.json")
     pages = [load(p) for p in issue_pages]
     state = {"i": 0}
+    known = fixture_nodes()
 
     def handler(request):
         body = json.loads(request.content)
         if "team(id" in body["query"]:
             return httpx.Response(200, json=settings)
+        if "IssuesById" in body["query"]:
+            return (by_id or (lambda ids: by_id_response(known, ids)))(body["variables"]["ids"])
         i = state["i"]
         state["i"] += 1
         if i < len(pages):
@@ -53,7 +68,8 @@ def mock_linear_page_then_429(r):
 
 
 def issue_calls():
-    return [c for c in respx.calls if "team(id" not in json.loads(c.request.content)["query"]]
+    return [c for c in respx.calls if "team(id" not in (q := json.loads(c.request.content)["query"])
+            and "IssuesById" not in q]
 
 
 @respx.mock
@@ -92,13 +108,18 @@ def test_uses_backfill_then_cursor_and_auth_header(tmp_path):
 
 
 @respx.mock
-def test_rate_limit_mid_pagination_stores_nothing(tmp_path):
+def test_rate_limit_mid_pagination_keeps_stored_pages_but_not_the_cursor(tmp_path):
+    """I2: each fully read page is stored, but the cursor stays: the issue order is not known to
+    be oldest first, so a later page may hold older updates."""
     mock_linear_page_then_429(respx)
     sleeps = []
-    r = sync_linear(client(sleep=sleeps.append), JsonlStore(tmp_path), example_team(),
+    store = JsonlStore(tmp_path)
+    r = sync_linear(client(sleep=sleeps.append), store, example_team(),
                     {"linear:EXA": "2026-11-01T00:00:00Z"}, NOW)
     assert not r.ok and r.cursor == "2026-11-01T00:00:00Z" and r.error
-    assert not (tmp_path / "raw").exists()
+    page1 = {n["id"] for n in load("issues_page1.json")["data"]["issues"]["nodes"]}
+    assert {i.id for i in store.load(Issue)} == page1
+    assert len(store.load(State)) == 3  # the team settings are read first
     assert sleeps == [1, 2, 4, 8, 16]
 
 
@@ -295,9 +316,12 @@ def test_old_store_without_new_fields_loads(tmp_path):
     row = json.loads(f.read_text().strip())
     row.pop("sort_order", None)
     row.pop("project_milestone_id", None)
+    row.pop("archived_at", None)
+    row.pop("trashed", None)
     f.write_text(json.dumps(row) + "\n")
     got = store.load(Issue)[0]
     assert got.sort_order is None and got.project_milestone_id is None
+    assert got.archived_at is None and got.trashed is False
 
 
 @respx.mock
@@ -373,3 +397,283 @@ def test_sync_without_comments_or_actor_still_works(tmp_path):
     _planning_route(respx, page, settings)
     assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
     assert JsonlStore(tmp_path).load(IssueComment) == []
+
+
+def test_issues_query_sizes_every_connection():
+    """I5: Linear counts an unsized connection as 50 nodes and refuses a query over 10,000 points,
+    so every connection is sized and an issues page is at most 25."""
+    import re
+
+    from em.sources.linear import ISSUES_QUERY
+    conns = re.findall(r"(\w+)(\([^)]*\))?\s*\{\s*nodes", ISSUES_QUERY)
+    assert {c for c, _ in conns} >= {"issues", "labels", "comments", "relations", "attachments", "history"}
+    for name, args in conns:
+        assert re.search(r"\b(first|last): \d+", args), name
+    assert int(re.search(r"issues\([^)]*\bfirst: (\d+)", ISSUES_QUERY).group(1)) <= 25
+
+
+EMPTY_PAGE = {"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+
+
+@respx.mock
+def test_stored_open_issues_rechecked_by_id(tmp_path):
+    """I3: an issue moved to another team, or deleted, no longer matches the team query; the by-id
+    recheck updates its team or marks it gone, so it leaves the team's context."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes["iss-001"] = {**nodes["iss-001"], "team": {"id": "team-elsewhere"}}
+    del nodes["iss-002"]
+    asked = []
+
+    def by_id(ids):
+        asked.extend(ids)
+        return by_id_response(nodes, ids)
+
+    respx.post(URL).mock(side_effect=lambda req: (
+        httpx.Response(200, json=load("settings.json")) if "team(id" in (q := json.loads(req.content))["query"]
+        else by_id(q["variables"]["ids"]) if "IssuesById" in q["query"] else httpx.Response(200, json=EMPTY_PAGE)))
+    r = sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW)
+    assert r.ok
+    got = {i.id: i for i in store.load(Issue)}
+    assert got["iss-001"].team_id == "team-elsewhere" and got["iss-002"].trashed
+    assert "iss-001" in asked and "iss-002" in asked
+    assert all(not (got[i].completed_at or got[i].canceled_at) for i in asked)  # only open issues
+    # compute keeps a team's issues by team id and drops gone ones (test_compute covers the filter)
+    assert got["iss-001"].team_id != example_team().linear_team_id and got["iss-002"].trashed and got["iss-002"].gone_at == NOW
+
+
+def test_issue_queries_include_archived_issues():
+    from em.sources.linear import ISSUES_BY_ID_QUERY, ISSUES_QUERY
+    for q in (ISSUES_QUERY, ISSUES_BY_ID_QUERY):
+        assert "includeArchived: true" in q and "archivedAt" in q and "trashed" in q
+
+
+@respx.mock
+def test_archived_and_trashed_fields_parsed(tmp_path):
+    page = load("issues_page2.json")
+    page["data"]["issues"]["nodes"][0].update({"archivedAt": "2026-11-20T10:00:00.000Z", "trashed": True})
+    first = page["data"]["issues"]["nodes"][0]["id"]
+    respx.post(URL).mock(side_effect=lambda req: httpx.Response(
+        200, json=load("settings.json") if "team(id" in json.loads(req.content)["query"] else page))
+    sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW)
+    got = {i.id: i for i in JsonlStore(tmp_path).load(Issue)}
+    assert got[first].trashed and got[first].archived_at is not None
+    assert not any(i.trashed or i.archived_at for k, i in got.items() if k != first)
+
+
+@respx.mock
+def test_transient_errors_retried_with_backoff():
+    """M6: a 5xx or a dropped connection is retried with the same backoff as a rate limit."""
+    ok = httpx.Response(200, json={"data": {"ok": 1}})
+    respx.post(URL).mock(side_effect=[httpx.Response(502), httpx.ConnectError("reset"),
+                                      httpx.Response(503, json={"errors": [{"message": "unavailable"}]}), ok])
+    sleeps = []
+    assert client(sleep=sleeps.append).query("q", {}) == {"ok": 1}
+    assert sleeps == [1, 2, 4]
+
+
+@respx.mock
+def test_recheck_of_a_moved_issue_stores_only_its_new_team_id(tmp_path):
+    """Review fix: an issue moved to another team keeps our stored record with only its team id
+    changed; the foreign record (key, title, comments, history) is never stored."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    before = {i.id: i for i in store.load(Issue)}["iss-001"]
+    events_before = {e.id for e in store.load(IssueEvent) if e.issue_id == "iss-001"}
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes["iss-001"] = {**nodes["iss-001"], "team": {"id": "team-elsewhere"}, "identifier": "OTH-77",
+                        "title": "Foreign title",
+                        "comments": {"nodes": [{"id": "c-foreign", "createdAt": "2026-11-20T10:00:00.000Z",
+                                                "user": {"id": "lin-foreign"}}]},
+                        "history": {"nodes": [{"id": "h-foreign", "createdAt": "2026-11-20T10:00:00.000Z",
+                                               "fromStateId": "st-todo", "toStateId": "st-prog"}],
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+    respx.post(URL).mock(side_effect=lambda req: (
+        httpx.Response(200, json=load("settings.json")) if "team(id" in (q := json.loads(req.content))["query"]
+        else by_id_response(nodes, q["variables"]["ids"]) if "IssuesById" in q["query"]
+        else httpx.Response(200, json=EMPTY_PAGE)))
+    assert sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW).ok
+    after = {i.id: i for i in store.load(Issue)}["iss-001"]
+    assert after == before.model_copy(update={"team_id": "team-elsewhere"})
+    assert {e.id for e in store.load(IssueEvent) if e.issue_id == "iss-001"} == events_before
+    assert "c-foreign" not in {c.id for c in store.load(IssueComment)}
+
+
+@respx.mock
+def test_failed_walk_resumes_from_the_last_stored_page(tmp_path):
+    """Review fix: after page 2 fails, the next run resumes at page 2 (same since) instead of
+    refetching page 1; on completion the cursor is set and the resume state cleared."""
+    from datetime import timedelta
+    store = JsonlStore(tmp_path)
+    mock_linear_page_then_429(respx)
+    first = sync_linear(client(), store, example_team(), {}, NOW)
+    assert not first.ok
+    resume = store.read_state("linear-resume_example")
+    assert resume["end_cursor"] == "cur-1" and resume["since"] == "2025-11-24T12:00:00Z"
+    respx.reset()
+    asked = []
+    pages = {None: load("issues_page1.json"), "cur-1": load("issues_page2.json")}
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"])
+        return httpx.Response(200, json=pages[body["variables"]["cursor"]])
+
+    respx.post(URL).mock(side_effect=handler)
+    later = NOW + timedelta(hours=1)  # a new backfill window start, but the walk resumes on its own
+    r = sync_linear(client(), store, example_team(), {}, later)
+    assert r.ok and [(a["cursor"], a["since"]) for a in asked] == [("cur-1", "2025-11-24T12:00:00Z")]
+    assert r.cursor == max(i.updated_at for i in store.load(Issue)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert store.read_state("linear-resume_example") == {}
+
+
+@respx.mock
+def test_rejected_resume_cursor_starts_over(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.write_state("linear-resume_example", {"from": None, "full_history": False, "since": "2025-11-24T12:00:00Z",
+                                            "end_cursor": "stale", "newest_so_far": "2026-11-01T00:00:00Z",
+                                            "written_at": "2026-11-24T11:00:00Z"})
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"]["cursor"])
+        if body["variables"]["cursor"] == "stale":
+            return httpx.Response(400, json={"errors": [{"message": "Invalid cursor"}]})
+        return httpx.Response(200, json=load("issues_page1.json" if body["variables"]["cursor"] is None
+                                             else "issues_page2.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    assert r.ok and asked == ["stale", None, "cur-1"] and r.records["issues"] == 150
+
+
+def test_settings_queries_size_every_connection():
+    """Review fix: the team query was ~18k points (250 projects x 50 unsized milestones); every
+    connection is sized and projects are paged at 50."""
+    import re
+
+    from em.sources.linear import SETTINGS_QUERY, TEAM_CONNECTION_QUERY, TEAM_CONNECTIONS, connection_size
+    queries = [SETTINGS_QUERY, *(TEAM_CONNECTION_QUERY % (name, connection_size(name), fields)
+                                 for name, fields in TEAM_CONNECTIONS.items())]
+    for q in queries:
+        conns = re.findall(r"(\w+)(\([^)]*\))?\s*\{\s*nodes", q)
+        assert conns
+        for name, args in conns:
+            assert re.search(r"\bfirst: \d+", args), (name, q)
+    assert int(re.search(r"projects\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50
+    assert int(re.search(r"projectMilestones\(first: (\d+)", SETTINGS_QUERY).group(1)) <= 50
+
+
+@respx.mock
+def test_resume_state_older_than_a_day_is_ignored(tmp_path):
+    from datetime import timedelta
+    store = JsonlStore(tmp_path)
+    mock_linear_page_then_429(respx)
+    sync_linear(client(), store, example_team(), {}, NOW)
+    resume = store.read_state("linear-resume_example")
+    assert resume["written_at"] == "2026-11-24T12:00:00Z"
+    assert not any(":" in p.name for p in (tmp_path / "state").iterdir())  # Windows-safe names
+    respx.reset()
+    asked = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "team(id" in body["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesById" in body["query"]:
+            return by_id_response(fixture_nodes(), body["variables"]["ids"])
+        asked.append(body["variables"]["cursor"])
+        return httpx.Response(200, json=load("issues_page1.json" if body["variables"]["cursor"] is None
+                                             else "issues_page2.json"))
+
+    respx.post(URL).mock(side_effect=handler)
+    r = sync_linear(client(), store, example_team(), {}, NOW + timedelta(hours=25))
+    assert r.ok and asked == [None, "cur-1"]  # started over
+
+
+@respx.mock
+def test_issue_and_project_urls_are_fetched_and_stored(tmp_path):
+    from em.sources.linear import ISSUES_QUERY, TEAM_CONNECTIONS
+    assert " url " in ISSUES_QUERY and "url" in TEAM_CONNECTIONS["projects"].split()
+    page, settings = _planning_pages()
+    page["data"]["issues"]["nodes"][0]["url"] = "https://linear.app/o/issue/EXA-1/x"
+    settings["data"]["team"]["projects"]["nodes"][0]["url"] = "https://linear.app/o/project/p-1"
+    _planning_route(respx, page, settings)
+    assert sync_linear(client(), JsonlStore(tmp_path), example_team(), {}, NOW).ok
+    store = JsonlStore(tmp_path)
+    assert next(i for i in store.load(Issue) if i.id == "iss-001").url == "https://linear.app/o/issue/EXA-1/x"
+    assert next(p for p in store.load(Project) if p.id == "p1").url == "https://linear.app/o/project/p-1"
+
+
+def test_old_issue_and_project_rows_without_url_load(tmp_path):
+    store = JsonlStore(tmp_path)
+    store.upsert([Project(id="p", name="n", status="x")])
+    f = next((tmp_path / "raw" / "linear" / "projects").glob("*.jsonl"))
+    row = json.loads(f.read_text().strip())
+    row.pop("url", None)
+    f.write_text(json.dumps(row) + "\n")
+    assert store.load(Project)[0].url is None
+
+
+def test_the_recheck_query_is_slim_and_sized():
+    from em.sources.linear import ISSUES_BY_ID_SLIM_QUERY as q
+    assert re.search(r"issues\([^)]*\bfirst: (\d+)", q) and "includeArchived: true" in q
+    for field in ("history", "comments", "relations", "attachments", "labels"):
+        assert field not in q
+    assert "team { id }" in q and "archivedAt" in q and "trashed" in q and "updatedAt" in q
+
+
+@respx.mock
+def test_recheck_reads_in_full_only_issues_whose_updated_at_changed(tmp_path):
+    """F4: the recheck asks a slim node per open issue and re-reads in full only a changed one."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    open_ids = sorted(i.id for i in store.load(Issue) if not (i.completed_at or i.canceled_at))
+    assert len(open_ids) >= 2
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes[open_ids[0]] = {**nodes[open_ids[0]], "updatedAt": "2026-11-23T08:00:00.000Z", "title": "Edited"}
+    full_asked = []
+
+    def handler(req):
+        q = json.loads(req.content)
+        if "team(id" in q["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesByIdSlim" in q["query"]:
+            return by_id_response({k: {f: v[f] for f in ("id", "team", "archivedAt", "trashed", "updatedAt") if f in v}
+                                   for k, v in nodes.items()}, q["variables"]["ids"])
+        if "IssuesById" in q["query"]:
+            full_asked.extend(q["variables"]["ids"])
+            return by_id_response(nodes, q["variables"]["ids"])
+        return httpx.Response(200, json=EMPTY_PAGE)
+
+    respx.post(URL).mock(side_effect=handler)
+    assert sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW).ok
+    assert full_asked == [open_ids[0]]
+    assert {i.id: i for i in store.load(Issue)}[open_ids[0]].title == "Edited"
+
+
+@respx.mock
+def test_a_failed_sync_returns_the_counts_of_what_it_stored(tmp_path):
+    """M6: like GitHub, a failed result carries what was stored before the failure."""
+    mock_linear_page_then_429(respx)
+    store = JsonlStore(tmp_path)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    assert not r.ok
+    assert r.records["issues"] == len(store.load(Issue)) > 0
+    assert r.records["states"] == len(store.load(State)) == 3

@@ -38,4 +38,6 @@ def test_estimation_not_configured_without_scale():
     ctx = synth_ctx()
     ctx.team.estimates.review.status = "needs_review"
     rows = compute_estimation(ctx)
-    assert rows and all(r.status == "not_configured" for r in rows)
+    # Sweep S12: items_completed is an item count and needs no estimates.
+    assert rows and all(r.status == "not_configured" for r in rows if r.metric_id != "estimation.items_completed")
+    assert all(r.status == "ok" for r in rows if r.metric_id == "estimation.items_completed")

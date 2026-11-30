@@ -341,3 +341,52 @@ def test_only_non_reports_count_toward_min_peers(tmp_path):
     pstore.upsert(recs)
     r = level_ranges(pstore, tstore, team, ON, [*levels, *lv], NOW)["L3"]["items_per_available_week"]
     assert (r["status"], r["n_peers"]) == ("ok", 8)  # reports are still in the range values
+
+
+def _sync_cli(tmp_path, monkeypatch, results, *extra):
+    from typer.testing import CliRunner
+    from em.cli import app
+    from em.sources import SyncResult
+    data = tmp_path / "data"
+    r = CliRunner()
+    assert r.invoke(app, ["person", "peers", "enable", "--approved-on", "2026-11-01", "--note", "ok",
+                          "--data", str(data)]).exit_code == 0
+    monkeypatch.setenv("LINEAR_API_KEY", "x")
+    monkeypatch.setenv("GITHUB_TOKEN", "y")
+    monkeypatch.setattr("em.people.cli.LinearClient", lambda key: object())
+    monkeypatch.setattr("em.people.cli.GitHubClient", lambda key: object())
+    monkeypatch.setattr("em.people.peers.sync_explicit",
+                        lambda *a, **k: {s: SyncResult(s, ok, error=err) for s, (ok, err) in results.items()})
+    return r.invoke(app, ["person", "peers", "sync", "--data", str(data), *extra])
+
+
+RAW = "Linear team not found: team-payments-9f2 in otherorg/payments-service"
+
+
+def test_peers_sync_failure_exits_1_with_categories_only(tmp_path, monkeypatch):
+    res = _sync_cli(tmp_path, monkeypatch, {"linear": (False, RAW), "github": (False, "HTTP 401 bad")})
+    assert res.exit_code == 1
+    assert "linear: failed (not_found)" in res.output and "github: failed (auth)" in res.output
+    assert "team-payments" not in res.output and "otherorg" not in res.output
+    js = _sync_cli(tmp_path, monkeypatch, {"linear": (False, RAW), "github": (False, RAW)}, "--json")
+    assert js.exit_code == 1 and "team-payments" not in js.output and "detail" not in js.output
+
+
+def test_peers_sync_partial_exits_2_and_detail_shows_raw_text(tmp_path, monkeypatch):
+    res = _sync_cli(tmp_path, monkeypatch, {"linear": (False, RAW), "github": (True, None)})
+    assert res.exit_code == 2 and "team-payments" not in res.output
+    res = _sync_cli(tmp_path, monkeypatch, {"linear": (False, RAW), "github": (True, None)}, "--detail")
+    assert res.exit_code == 2 and "team-payments-9f2" in res.output
+
+
+def test_peers_sync_ok_exits_0(tmp_path, monkeypatch):
+    assert _sync_cli(tmp_path, monkeypatch, {"linear": (True, None), "github": (True, None)}).exit_code == 0
+
+
+def test_peer_store_drops_issue_urls():
+    from em.model import Issue
+    from em.people.peers import _minimal
+    t = datetime(2026, 11, 1, tzinfo=UTC)
+    issue = Issue(id="i", key="PAY-1", team_id="t", title="x", state_id="s", created_at=t, updated_at=t,
+                  url="https://linear.app/other/issue/PAY-1/secret-title")
+    assert _minimal(issue).url is None

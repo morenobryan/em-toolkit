@@ -161,3 +161,97 @@ def test_push_raises_after_second_failure(tmp_path):
     (a / "y").write_text("y")
     with pytest.raises(DataRepoError):
         push(storage_at(a), "m")
+
+
+def test_pull_keeps_local_uncommitted_changes(tmp_path):
+    """M3: a sync writes into the checkout before it is pushed; pulling then must not fail on the
+    dirty tree."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (path / "README").write_text("local edit")
+    commit_file(a, "new")
+    git(a, "push", "origin", BRANCH)
+    pull(storage_at(path), remote_url=str(remote))
+    assert (path / "new").exists() and (path / "README").read_text() == "local edit"
+    # pull committed the local data; the next push still publishes it
+    assert push(storage_at(path), "sync") is True
+    assert git(remote, "show", f"{BRANCH}:README") == "local edit"
+
+
+def test_pull_conflicting_local_changes_fails_loudly_and_loses_nothing(tmp_path):
+    """Review fix (M3): --autostash could leave conflict markers that the next push published.
+    pull now commits local changes first and aborts a conflicting rebase."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (a / "README").write_text("remote edit")
+    git(a, "commit", "-am", "remote")
+    git(a, "push", "origin", BRANCH)
+    (path / "README").write_text("local edit")
+    with pytest.raises(DataRepoError, match="conflict with the remote"):
+        pull(storage_at(path), remote_url=str(remote))
+    assert not (path / ".git" / "rebase-merge").exists() and not (path / ".git" / "rebase-apply").exists()
+    for f in path.rglob("*"):
+        if f.is_file() and ".git" not in f.parts:
+            assert "<<<<<<<" not in f.read_text(errors="ignore"), f
+    assert (path / "README").read_text() == "local edit"
+    assert git(path, "show", "HEAD:README") == "local edit"  # the local commit is still there
+    assert git(path, "status", "--porcelain").strip() == ""
+
+
+def test_interrupted_temp_files_are_never_committed(tmp_path):
+    """An interrupted atomic_write leaves .<name>.<random>.tmp next to the file; push skips it."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    (a / "state").mkdir()
+    (a / "state" / ".cursors.json.abc123.tmp").write_text("half")
+    (a / ".cache.sqlite.42.tmp").write_text("x")
+    (a / "state" / "cursors.json").write_text("{}\n")
+    assert push(storage_at(a), "m") is True
+    files = remote_files(remote)
+    assert "state/cursors.json" in files and not any(f.endswith(".tmp") for f in files)
+
+
+def test_pull_failure_without_a_conflict_is_reported_generically(tmp_path, monkeypatch):
+    """A failed rebase that leaves no rebase in progress is not called a conflict."""
+    import em.datarepo as datarepo
+    remote = bare_repo(tmp_path)
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    real = datarepo._git
+    calls = []
+
+    def failing(cwd, *args, **kw):
+        calls.append(args)
+        if args and args[0] == "rebase" and "--abort" not in args:
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="fatal: something else")
+        return real(cwd, *args, **kw)
+
+    monkeypatch.setattr(datarepo, "_git", failing)
+    with pytest.raises(DataRepoError) as err:
+        pull(storage_at(path), remote_url=str(remote))
+    assert "conflict" not in str(err.value) and "could not update the data repo" in str(err.value)
+    assert ("rebase", f"origin/{BRANCH}") in calls  # rebased onto the fetched branch
+
+
+def test_push_gives_the_pull_commit_the_push_message(tmp_path):
+    """M7: local data `pull` committed ("Local data before pull") is published under the push message."""
+    remote = bare_repo(tmp_path)
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (path / "local").write_text("data")
+    pull(storage_at(path), remote_url=str(remote))
+    assert git(path, "log", "-1", "--format=%s").strip() == "Local data before pull"
+    assert push(storage_at(path), "sync: 2026-11-30") is True
+    assert git(remote, "log", "-1", "--format=%s", BRANCH).strip() == "sync: 2026-11-30"
+    assert "Local data before pull" not in git(remote, "log", "--format=%s", BRANCH)
+
+
+def test_sqlite_journals_are_never_committed(tmp_path):
+    """M8: a crash can leave the cache's journal files behind; push skips them."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    for name in ("cache.sqlite-journal", "cache.sqlite.123.tmp-journal", "cache.sqlite.123.tmp"):
+        (a / name).write_text("x")
+    (a / "state.json").write_text("{}\n")
+    assert push(storage_at(a), "m") is True
+    assert remote_files(remote) == {"README", "state.json"}

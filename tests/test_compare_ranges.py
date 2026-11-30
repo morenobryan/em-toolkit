@@ -287,3 +287,13 @@ def test_exactly_min_teams_exposes_only_rounded_quartiles_no_min_max():
     for extreme in (1.1111, 1.1, 5.5555, 5.6, 5.5):
         assert extreme not in nums
     assert not any(k in asdict(c) for k in ("min", "max", "values"))
+
+
+def test_no_data_when_ours_has_no_value_and_is_not_eligible_for_lack_of_weeks():
+    """Sweep M3: team_values marks a no-value metric "not enough weeks"; that is no data, not a config gap."""
+    from em.compare.values import NOT_ENOUGH_WEEKS
+
+    c = cmp(tv(None, eligible=False, reason=NOT_ENOUGH_WEEKS), others_of(1, 2, 3, 4, 5))
+    assert c.status == "no_data"
+    c = cmp(tv(None, eligible=False, reason="no cycles"), others_of(1, 2, 3, 4, 5))
+    assert c.status == "not_comparable"  # a real config gap stays "not measured the same way"

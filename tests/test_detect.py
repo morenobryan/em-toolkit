@@ -147,7 +147,8 @@ def test_detect_repos_workflow_and_linked_team():
           {"name": "Deploy prod", "path": ".github/workflows/release.yml"}]
     cfg, todo = detect_team(*mocked_clients(respx, deployments=False, workflows=wf, other_team=True), "ENG", NOW)
     r = cfg.repos[0]
-    assert r.deploy_source == "workflow" and r.workflow_file == ".github/workflows/release.yml"
+    # the runs endpoint takes the file name (or id), not the path: a path is a 404 (I1)
+    assert r.deploy_source == "workflow" and r.workflow_file == "release.yml"
     assert r.attribution == "linked_linear_team" and r.review.status == "needs_review"
     assert any("org/app" in t for t in todo)
 
@@ -258,7 +259,9 @@ def test_detect_write_migrates_legacy_code_repo_team_file(tmp_path):
 
 
 @respx.mock
-def test_detect_cli_source_error_exits_1(tmp_path):
+def test_detect_cli_source_error_exits_1(tmp_path, monkeypatch):
+    import em.sources.linear as linear_mod
+    monkeypatch.setattr(linear_mod, "BACKOFF", (0, 0, 0, 0, 0))  # 5xx is retried (M6): don't sleep 31 s
     respx.post(LIN).mock(return_value=httpx.Response(500))
     res = run_cli(tmp_path)
     assert res.exit_code == 1

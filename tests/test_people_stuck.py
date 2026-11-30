@@ -106,8 +106,13 @@ def test_stale_sync_is_not_long_and_quiet():
     # Mon 23 is the only quiet day the data can see, and the level stays long.
     stale = {"linear": at(24, 12), "github": at(25, 12)}
     s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])], "data_as_of": stale})
-    assert (s.level, s.quiet_days) == ("long", 1)
+    assert (s.level, s.quiet_days) == ("long", None)  # unknown, not a count the stale data cannot back
     assert "data last synced 2026-11-24" in s.context
+    from em.people.cli import _stuck_dict, _stuck_text
+    assert "quiet days unknown (data last synced 2026-11-24)" in "\n".join(_stuck_text(_stuck_dict(s)))
+    # Stale data and a movement newer than the sync: still unknown, never 0.
+    s = _one({"issues": [_long(comments=[{"at": at(25, 9), "by": "ada"}])], "data_as_of": stale})
+    assert s.quiet_days is None
     # Synced the day before: not stale, and the days before it count as quiet.
     s = _one({"issues": [_long(comments=[{"at": at(20), "by": "ada"}])],
               "data_as_of": {"linear": at(26, 12), "github": at(26, 12)}})
@@ -320,3 +325,14 @@ def test_stuck_json_no_other_people(tmp_path):
     assert {i["key"] for i in out["stuck"]} == {"EXA-a1", "EXA-77"}
     assert {w["key"] for w in out["waiting"]} == {"EXA-a3", "EXA-78"}
     assert runner.invoke(app, [*args, "--person", "nobody"]).exit_code == 1
+
+
+def test_gone_issues_get_no_stuck_or_waiting_signal():
+    """Ruling S5: an issue archived, trashed or missing on recheck while open is kept for history,
+    but never shown as stuck or waiting."""
+    specs = {"history": [SIZE3], "issues": [_long("a1", gone=at(25)), _long("a2", state="waiting", gone=at(25)),
+                                            _long("a3")]}
+    ctx, store = people_ctx(specs, NOW)
+    args = (ctx, store, PeopleConfig(), [], active_time_off(store))
+    assert [s.key for s in stuck_issues(*args, coverage=covered())] == ["EXA-a3"]
+    assert waiting_issues(*args) == []

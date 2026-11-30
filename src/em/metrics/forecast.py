@@ -59,7 +59,7 @@ def compute_forecast_rows(ctx: ComputeContext) -> list[MetricRow]:
         extras = {"window": p.mc_window_weeks, "horizon": p.backtest_horizon_weeks}
         for mid, value in (("forecast.backtest_calibration", cal), ("forecast.backtest_error", err)):
             row = make_row(ctx, mid, period, value, n, 1.0 if n else None, segment=unit, extras=extras)
-            if unit == "points" and ctx.team.section_status("estimates") == "needs_review":
+            if unit == "points" and not ctx.team.estimates_ok():
                 row = row.model_copy(update={"status": "not_configured", "value": None})
             rows.append(row)
     return rows

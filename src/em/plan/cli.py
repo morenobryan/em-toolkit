@@ -29,7 +29,7 @@ from em.pipeline import data_as_of, load_config
 from em.plan.forecasts import ProjectForecast, by_date_sim, forecast_json, forecast_project
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.sim import cut_chance
-from em.plan.sprint import plan_sprint, sprint_json, sprint_label
+from em.plan.sprint import plan_sprint, range_text, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.context import plan_context
 from em.plan.track import report_model, project_flags, record_snapshots, update_due
@@ -180,7 +180,8 @@ def plan_sprint_cmd(
         return
     label = sprint_label(plan.cycle_number, plan.weeks, plan.days_left)
     typer.echo(f"sprint {plan.start}..{plan.end} ({label}, {plan.unit}: {plan.unit_reason})")
-    typer.echo(f"commit {plan.low:g} to {plan.high:g} {plan.unit} (P85 to P50); pulled in {plan.pulled_in:g}: {plan.status}")
+    rng = range_text(plan.low, plan.high, plan.unit) + ("" if plan.low is None else " (P85 to P50)")
+    typer.echo(f"{rng}; pulled in {plan.pulled_in:g}: {plan.status}")
     typer.echo(f"capacity {plan.capacity.person_days:g} person-days, ratio {plan.ratio:.2f}")
     cap = plan.capacity
     if cap.no_data:
@@ -390,7 +391,7 @@ def plan_report_cmd(team: TeamOpt = None, config: ConfigOpt = Path("config"), da
         for fl in p["flags"]:
             typer.echo(f"  flag: {fl['text']}")
     s = out["sprint"]
-    typer.echo(f"sprint {s['start']}..{s['end']}: commit {s['low']:g} to {s['high']:g} {s['unit']}, {s['status']}")
+    typer.echo(f"sprint {s['start']}..{s['end']}: {range_text(s['low'], s['high'], s['unit'])}, {s['status']}")
     if s["calendars_not_read"]:
         typer.echo(f"  {unreadable_text(s['calendars_not_read'])}")
 

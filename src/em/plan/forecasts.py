@@ -208,8 +208,8 @@ def forecast_project(
         return _empty(tp, today, [NOTE_NOT_FOUND])
     notes: list[str] = []
 
-    unit, unit_reason = choose_unit(store, ctx.team.key, tp.unit,
-                                    ctx.team.section_status("estimates") != "needs_review")
+    unit, unit_reason = choose_unit(store, ctx.team.key, tp.unit, ctx.team.estimates_ok(),
+                                    unestimated=ctx.team.unestimated)
     med = median_points(ctx)
     open_issues = rank_issues(i for i in ctx.issues if i.project_id == proj.id and _is_open(ctx, i))
 

@@ -24,6 +24,7 @@ from em.compare.config import (
     team_dir,
     writable_compare_path,
 )
+from em.compare.display import excluded_text
 from em.compare.sync import DISABLED_REASON, CompareDisabled, compare_sync, resolve_team_key
 from em.config import SECTIONS, RepoConfig, Review, load_team, save_team
 
@@ -368,6 +369,12 @@ def report(team: TeamOpt = None, config: ConfigOpt = Path("config"), data: DataO
             typer.echo(f"  {o['metric']}: {_fmt(o['ours'])}")
         return
     typer.echo(f"comparison for {rep['team']} (last {rep['window_weeks']} weeks)")
+    dates = [f"{label} {rep[key]}" for label, key in (("data as of", "data_as_of"),
+                                                       ("company data as of", "company_data_as_of")) if rep.get(key)]
+    if dates:
+        typer.echo("; ".join(dates))
+    if rep.get("excluded_teams"):
+        typer.echo(excluded_text(rep["excluded_teams"]))
     for a in rep["areas"]:
         typer.echo(a["area"])
         for m in a["metrics"]:

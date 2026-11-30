@@ -1,7 +1,8 @@
 """Facts for one person's private calibration packet over a date range.
 
 Accepted evidence by theme, output per calendar quarter (ramp-up weeks and weeks with unknown time
-off left out of the median and counted as `ramp_weeks` and `unknown_weeks`), the peer-level
+off left out of the median and counted as `ramp_weeks` and `unknown_weeks`; weeks after the last sync left
+out and counted as `stale_weeks`, with a top-level `data_as_of`), the peer-level
 comparison (or its disabled shape, labelled with its own date range), and context (time off, ramp period, role changes). A later skill writes these to Bryan's
 private Notion. Signals (stuck, waiting, slipping, questions) are never part of it.
 """
@@ -16,8 +17,9 @@ from em.model import TimeOffCoverage
 from em.people.config import PeopleConfig
 from em.people.evidence import EvidenceEntry
 from em.people.peers import compare
-from em.people.roles import LevelEntry, RoleChange, baseline_start, ramp_end
+from em.people.roles import RoleChange, normalised_levels, baseline_start, ramp_end
 from em.people.slipping import output_series
+from em.people.stuck import data_fresh_until, synced_on
 from em.plan.timeoff import TimeOff
 from em.stats.summary import percentile
 from em.store.jsonl import JsonlStore
@@ -51,11 +53,16 @@ def _output(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: s
     if not ser.who.linear_id:
         return []
     tz, sc = ctx.team.timezone, cfg.slipping
-    weeks = [(local_dates(p, tz)[0], ser.week(p)) for p in ctx.weeks if p.end <= ctx.now]
+    fresh_until = data_fresh_until(ctx)
+    # Closed weeks the last sync does not cover would read as zero output: they are counted as stale
+    # and kept out of every median and baseline.
+    closed = [(local_dates(p, tz)[0], p.end <= fresh_until, ser.week(p)) for p in ctx.weeks if p.end <= ctx.now]
+    weeks = [(d, w) for d, ok, w in closed if ok]
     base_from = baseline_start(ser.who, ctx.team, changes)
     ramp = ramp_end(ser.who, ctx.team)
     out = []
-    for key in sorted({_quarter(d) for d, _ in weeks if start <= d <= end}):
+    for key in sorted({_quarter(d) for d, _, _ in closed if start <= d <= end}):
+        stale = sum(1 for d, ok, _ in closed if not ok and _quarter(d) == key and start <= d <= end)
         mine = [(d, w) for d, w in weeks if _quarter(d) == key and start <= d <= end]
         # Ramp-up weeks and weeks with unknown time off are left out of the median, and counted.
         in_ramp = [w for d, w in mine if d < ramp]
@@ -66,6 +73,7 @@ def _output(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: s
         out.append({"quarter": f"{key[0]}-Q{key[1]}", "median_per_available_week": percentile(vals, 50),
                     "baseline_median": percentile(base, 50) if len(base) >= sc.min_baseline_weeks else None,
                     "weeks": len(vals), "ramp_weeks": len(in_ramp), "unknown_weeks": len(unknown),
+                    "stale_weeks": stale,
                     "unit": ser.unit})
     return out
 
@@ -95,10 +103,11 @@ def packet(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, person: st
     ramp = ramp_end(who, ctx.team)
     out = {
         "person": person,
+        "data_as_of": synced_on(ctx),
         "range": {"from": start.isoformat(), "to": end.isoformat()},
         "evidence": _evidence(store, person, start, end),
         "output": _output(ctx, store, cfg, person, start, end, holidays, time_off, coverage, changes),
-        "peers": compare(person, peer_store, store, ctx.team, cfg, store.load(LevelEntry), ctx.now, holidays),
+        "peers": compare(person, peer_store, store, ctx.team, cfg, normalised_levels(store), ctx.now, holidays),
         "context": {
             "time_off_days": _time_off_days(person, start, end, time_off, set(holidays)),
             "ramp": {"start": who.team_start.isoformat(), "end": ramp.isoformat(),

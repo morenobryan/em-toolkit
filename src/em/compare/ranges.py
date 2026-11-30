@@ -13,7 +13,7 @@ from statistics import fmean
 from typing import Literal
 
 from em.compare.config import MIN_TEAMS_FLOOR
-from em.compare.values import TeamValue
+from em.compare.values import NOT_ENOUGH_WEEKS, TeamValue
 from em.stats.summary import median, percentile
 
 Direction = Literal["higher_better", "lower_better"]
@@ -122,11 +122,13 @@ def compare_metric(metric: str, ours: TeamValue, others: list[TeamValue], direct
     min_teams = max(min_teams, MIN_TEAMS_FLOOR)  # Ruling C18: a hard floor, whatever the caller passes
     c = MetricComparison(metric=metric, area=AREAS[metric], direction=direction, ours=ours.value,
                          status="ok", our_trend=_trend(our_weekly))
+    # No value for lack of data (team_values reports it as "not enough weeks") is no_data; the
+    # not-comparable status is for a config gap (sweep M3).
+    if ours.value is None and (ours.eligible or ours.reason == NOT_ENOUGH_WEEKS):
+        c.status, c.text = "no_data", NO_DATA_TEXT
+        return c
     if not ours.eligible:
         c.status, c.text = "not_comparable", NOT_COMPARABLE_TEXT
-        return c
-    if ours.value is None:
-        c.status, c.text = "no_data", NO_DATA_TEXT
         return c
     values = [o.value for o in others if o.eligible and o.value is not None]
     if len(values) < min_teams:

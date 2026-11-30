@@ -43,13 +43,14 @@ from types import SimpleNamespace
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
+from em.compare.sync import error_category
 from em.config import Person, TeamConfig
 from em.metrics.attribution import is_bot, same_login
 from em.metrics.timeline import points
 from em.model import Issue, PrReview, PullRequest, Record, TeamSettings, TimeOffCoverage
 from em.people.availability import week_availability, week_known
 from em.people.config import PeopleConfig, load_people
-from em.people.roles import LevelEntry, RoleChange, level_on
+from em.people.roles import LevelEntry, RoleChange, identity_key, level_on
 from em.people.stuck import person_status
 from em.periods import Period, weeks_between
 from em.pipeline import sync_explicit
@@ -95,7 +96,7 @@ def _minimal(rec: Record) -> Record | None:
     if isinstance(rec, Issue):
         return rec.model_copy(update={"title": "", "labels": [], "relations": [], "pr_urls": [], "project_id": None,
                                       "cycle_id": None, "creator_id": None, "parent_id": None, "priority": None,
-                                      "sort_order": None, "project_milestone_id": None})
+                                      "sort_order": None, "project_milestone_id": None, "url": None})
     if isinstance(rec, PullRequest):
         return rec.model_copy(update={"title": "", "body": "", "head_ref": "", "labels": [], "files": [],
                                       "linear_keys": [], "merge_commit_sha": None, "first_commit_at": None,
@@ -113,7 +114,10 @@ def peer_sync(config_dir: Path, data_dir: Path, now: datetime, linear, github) -
     months = cfg.peers.window_weeks // 4 + 2  # the window plus a margin
     results = sync_explicit(peers_store(data_dir), cfg.peers.linear_team_ids, cfg.peers.repos, now,
                             linear, github, months, keep=_minimal)
-    sources = {s: {"ok": r.ok, "records": r.records, "error": r.error} for s, r in sorted(results.items())}
+    # `error` is a fixed category; the raw text (it can name another team or repo) is `detail`, which
+    # only `em person peers sync --detail` shows.
+    sources = {s: {"ok": r.ok, "records": r.records, "error": error_category(r.error), "detail": r.error}
+               for s, r in sorted(results.items())}
     failed = [s for s, r in results.items() if not r.ok]
     status = "ok" if not failed else "failed" if len(failed) == len(results) else "partial"
     return {"status": status, "sources": sources}
@@ -214,7 +218,7 @@ def _samples(act: _Activity, kind: str, identity: str, lvl: str, report: str | N
 
 
 def _uses_estimates(team: TeamConfig) -> bool:
-    return team.section_status("estimates") != "needs_review" and team.estimates.scale != "none"
+    return team.estimates_ok()
 
 
 def _report_availability(team: TeamConfig, person: Person, window: list[Period], holidays: list[date],
@@ -247,7 +251,7 @@ def _all_samples(peer_store: JsonlStore, team_store: JsonlStore, team: TeamConfi
         window = [w for w in window if local_dates(w, team.timezone)[0] >= since]
     today = now.astimezone(ZoneInfo(team.timezone)).date()
     holidays = list(holidays)
-    in_force = {e.identity.lower() if e.identity.startswith("github:") else e.identity: e.level
+    in_force = {identity_key(e.identity): e.level
                 for e in levels if e.since is None or e.since <= today}
     changes = team_store.load(RoleChange)
     time_off, coverage = active_time_off(team_store), team_store.load(TimeOffCoverage)
@@ -361,7 +365,7 @@ def _level_since(person: Person, team_store: JsonlStore, levels: Iterable[LevelE
               f"github:{person.github.lower()}" if person.github else None} - {None}
     days = [c.on for c in team_store.load(RoleChange) if c.person == person.id and c.level is not None and c.on <= today]
     days += [e.since for e in levels if e.since is not None and e.since <= today
-             and (e.identity.lower() if e.identity.startswith("github:") else e.identity) in idents]
+             and identity_key(e.identity) in idents]
     return max(days, default=None)
 
 

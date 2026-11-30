@@ -78,3 +78,57 @@ def test_future_weeks_not_emitted_and_open_week_flagged():
     ctx = synth_ctx(now=datetime(2026, 7, 29, 12, 0, tzinfo=UTC))
     wk = {r.period for r in compute_flow(ctx)}
     assert max(wk) == "2026-W31" and "2026-W32" not in wk
+
+
+def _with_old_cycles(n: int = 24):
+    """Synth plus `n` older two-week cycles before cycle-1, as Linear returns every cycle
+    while issues are backfilled only so far."""
+    from datetime import timedelta
+
+    from em.model import Cycle
+    from em.periods import cycle_periods
+    ctx = synth_ctx()
+    c1 = min(ctx.cycles, key=lambda c: c.number)
+    old = [Cycle(id=f"old-{i}", team_id=c1.team_id, number=c1.number - n + i,
+                 starts_at=c1.starts_at - timedelta(weeks=2 * (n - i)),
+                 ends_at=c1.starts_at - timedelta(weeks=2 * (n - 1 - i))) for i in range(n)]
+    ctx.cycles = old + ctx.cycles
+    ctx.cycle_periods = cycle_periods(ctx.cycles)
+    return ctx
+
+
+def test_cycles_before_the_velocity_series_start_emit_no_rows():
+    """Sweep C1 / Ruling S8: cycle rows start where the issue data starts."""
+    from em.compute import annotate_xmr
+    ctx = _with_old_cycles()
+    ctx.series_start = {"velocity": ctx.weeks[0].id}
+    rows = annotate_xmr(compute_velocity(ctx), ctx.team.process_changes, ctx.catalogue.params,
+                        ctx.team.timezone)
+    cycles = {r.period for r in rows if r.period_kind == "cycle"}
+    assert not {c for c in cycles if c.startswith("cycle--") or c == "cycle-0"}
+    assert "cycle-1" in cycles
+    v1 = by_id(rows, "cycle-1")["velocity.points"]
+    assert "beyond_limit" not in v1.signals
+    assert by_id(rows, "cycle-1")["velocity.rolling_mean"].value == 17  # no old zeros in the window
+
+
+def test_cycle_straddling_the_series_start_week_counts():
+    """A cycle counts if it ends after the start of the series-start week (Ruling S8)."""
+    ctx = synth_ctx()
+    c2 = next(p for p in ctx.cycle_periods if p.id == "cycle-2")
+    from em.periods import week_id
+    ctx.series_start = {"velocity": week_id(c2.end - (c2.end - c2.start) / 4, ctx.team.timezone)}
+    cycles = {r.period for r in compute_velocity(ctx) if r.period_kind == "cycle"}
+    assert "cycle-1" not in cycles and "cycle-2" in cycles
+
+
+def test_no_velocity_series_start_emits_no_cycle_rows():
+    ctx = _with_old_cycles()
+    ctx.series_start = {"velocity": None}
+    assert not [r for r in compute_velocity(ctx) if r.period_kind == "cycle"]
+
+
+def test_canceled_item_is_not_carryover():
+    """Sweep I5: EXA-127 (2 pts) is canceled in cycle-5, so nothing carries over."""
+    r = by_id(compute_velocity(synth_ctx()), period="cycle-5")
+    assert r["commitment.carryover_items"].value == 0 and r["commitment.carryover_points"].value == 0

@@ -57,6 +57,13 @@ def test_retro_and_daily_by_title():
     assert [c.type for c in out] == ["retro", "daily"]
 
 
+def test_retro_needs_a_team_member():
+    """Another team's retro on Bryan's calendar is not ours."""
+    outsiders = ["bryan@example.com", "x@example.com", "y@example.com"]
+    assert classify([ev(outsiders, title="Sprint Retro")], cfg(), team()) == []
+    assert [c.type for c in classify([ev(outsiders + ["alex@example.com"], title="Sprint Retro")], cfg(), team())] == ["retro"]
+
+
 def test_daily_needs_team_member():
     assert classify([ev(["bryan@example.com", "x@example.com", "y@example.com"], title="Daily")], cfg(), team()) == []
 

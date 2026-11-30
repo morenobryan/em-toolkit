@@ -30,9 +30,9 @@ from em.pipeline import DATA_TEAMS, SOURCES, data_as_of, load_config, run
 from em.plan.capacity_cli import capacity_app
 from em.plan.cli import plan_app
 from em.query import describe, rows
-from em.runlog import RunRecord, last_success
+from em.runlog import RunRecord, last_failed, last_success
 from em.store.jsonl import JsonlStore
-from em.store.sqlite import rebuild
+from em.store.sqlite import ensure_cache, rebuild
 from em.workweek import load_after_hours, load_holidays
 
 app = typer.Typer(help="Engineering-manager toolkit: sync GitHub/Linear, compute metrics.",
@@ -81,7 +81,7 @@ def sync(
     config: ConfigOpt = Path("config"), data: DataOpt = Path("data"), json_out: JsonOpt = False,
     now: NowOpt = None,
     full_history: Annotated[bool, typer.Option(
-        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).")] = False,
+        "--full-history", help="Re-fetch Linear from the backfill window, ignoring the cursor, and re-fetch stored GitHub PRs, which also refreshes evidence links (once, after upgrading).")] = False,
 ) -> None:
     """Sync sources only (no compute). Exit code: 0 ok, 2 partial, 1 failed."""
     if source is not None and source not in SOURCES:
@@ -102,7 +102,7 @@ def compute(
     teams, catalogue, bands = load_config(config, data)
     store = JsonlStore(data)
     last = last_success(store)
-    res = compute_all(store, teams, catalogue, now_or(now), data_as_of(last), set(), last, bands,
+    res = compute_all(store, teams, catalogue, now_or(now), data_as_of(last), last_failed(store), last, bands,
                       load_holidays(config, data), after_hours=load_after_hours(config))
     rebuild(store, data / "cache.sqlite")
     out = {"rows_changed": res.rows_changed, "proposals": [p.model_dump(mode="json") for p in res.proposals]}
@@ -159,7 +159,7 @@ def query(
         return
     store = JsonlStore(data)
     db = data / "cache.sqlite"
-    rebuild(store, db)
+    ensure_cache(store, db)  # rebuilt only when the store changed (I4)
     result = rows(db, metric, team, last)
 
     def human(rs):

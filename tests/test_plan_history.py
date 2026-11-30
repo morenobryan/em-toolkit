@@ -242,3 +242,21 @@ def test_series_exposes_the_baseline_week():
     seen = {"a": f"m1@{NOW.date().isoformat()}"}  # first seen in the milestone this (open) week
     m = project_series(ctx, "p1", "items", milestone_id="m1", milestone_seen=seen)
     assert len(m.weeks) == 6 and m.growth_from == 6  # no closed week after the baseline yet
+
+
+def test_choose_unit_never_points_for_an_unestimated_team(tmp_path):
+    """Sweep I1 / Ruling S9: `scale: none` plans in items, even when points look calibrated."""
+    store = JsonlStore(tmp_path)
+    write_snapshots(store, [_cal("items", 0.6), _cal("points", 0.85)])
+    for requested in ("auto", "points"):
+        unit, why = choose_unit(store, "EXA", requested, False, unestimated=True)
+        assert unit == "items" and "estimate" in why
+
+
+def test_paused_project_falls_back_to_the_team_not_zero():
+    """Sweep I3: work in old weeks, but nothing in the sampled 8 weeks, is "assumed", not all zeros."""
+    p = CatalogueParams()
+    weeks = [f"W{n:02d}" for n in range(1, 17)]
+    paused = ProjectSeries(weeks=weeks, done=[3.0] * 8 + [0.0] * 8, added=[0.0] * 16)
+    done, _, basis = sample_basis(paused, [6.0, 5.0], 0.5, None, p)
+    assert done == [3.0, 2.5] and basis.done == "assumed"

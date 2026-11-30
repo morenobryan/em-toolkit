@@ -42,3 +42,9 @@ def test_backtest_stationary_series_is_calibrated():
 def test_backtest_no_windows():
     r = backtest([1, 2, 3], window=12, horizon=2, trials=100, seed=1)
     assert r.n_windows == 0 and r.calibration_p85 is None and r.median_ape_p50 is None
+
+
+def test_backtest_all_zero_series_has_no_calibration():
+    """Sweep I1: a series with nothing done (points of an unestimated team) is not 100% calibrated."""
+    r = backtest([0.0] * 20, window=12, horizon=2, trials=100, seed=1)
+    assert r.calibration_p85 is None and r.median_ape_p50 is None

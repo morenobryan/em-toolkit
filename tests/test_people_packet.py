@@ -12,7 +12,7 @@ from em.people.packet import packet
 from em.people.peers import DISABLED_REASON, peers_store
 from em.people.roles import RoleChange
 from em.plan.timeoff import TimeOff, active_time_off
-from fixtures.peoplefix import people_ctx
+from fixtures.peoplefix import people_ctx, synced
 from fixtures.synth import CATALOGUE
 from test_people_slipping import covered, series
 
@@ -105,6 +105,7 @@ def test_packet_peers_disabled_text(tmp_path):
     (data / "config" / "teams").mkdir(parents=True)
     save_team(ctx.team, data / "config" / "teams" / "exa.yaml")
     _add(store, "ada", date(2026, 4, 1), "delivery", "shipped it")
+    synced(store, NOW)  # without a logged sync every week would be left out as not yet synced
     args = ["--config", str(CONFIG_DIR), "--data", str(data), "--now", NOW.isoformat(), "--person", "ada",
             "--from", "2026-01-01", "--to", "2026-12-31"]
     r = runner.invoke(app, ["person", "packet", *args])
@@ -153,3 +154,28 @@ def test_packet_quarters_leave_out_ramp_and_unknown_weeks(tmp_path):
     assert (q3["quarter"], q3["weeks"], q3["ramp_weeks"], q3["unknown_weeks"]) == ("2026-Q3", 5, 4, 0)
     assert (q4["quarter"], q4["weeks"], q4["ramp_weeks"], q4["unknown_weeks"]) == ("2026-Q4", 5, 0, 2)
     assert q3["median_per_available_week"] == 3
+
+
+def test_packet_leaves_out_weeks_the_sync_has_not_covered(tmp_path):
+    """Weeks after the last Linear/GitHub sync would read as zero output; they are counted as stale instead."""
+    from datetime import timedelta
+    vals = [3] * 10 + [0] * 6  # the last 6 weeks were never synced
+    asof = NOW - timedelta(weeks=6)
+    ctx, store = people_ctx({"issues": series(vals), "snapshots": False,
+                             "data_as_of": {"linear": asof, "github": asof}}, NOW, store_root=tmp_path / "d")
+    stale = _build(ctx, store)
+    ctx2, store2 = people_ctx({"issues": series(vals), "snapshots": False}, NOW, store_root=tmp_path / "f")
+    fresh = _build(ctx2, store2)
+    assert stale["data_as_of"] == "2026-10-16" and fresh["data_as_of"] == "2026-11-27"
+    assert sum(q["stale_weeks"] for q in stale["output"]) == 6
+    assert sum(q["stale_weeks"] for q in fresh["output"]) == 0
+    assert sum(q["weeks"] for q in stale["output"]) < sum(q["weeks"] for q in fresh["output"])
+    assert all(q["median_per_available_week"] != 0 for q in stale["output"] if q["weeks"])
+
+
+def test_packet_header_says_never_synced(tmp_path):
+    from em.people.cli import _packet_text
+    data, ctx, store = _setup(tmp_path)
+    out = _build(ctx, store)
+    assert "(data synced up to 2026-11-27)" in _packet_text(out)[0]
+    assert "(data never synced)" in _packet_text({**out, "data_as_of": "never"})[0]

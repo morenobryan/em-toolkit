@@ -29,7 +29,7 @@ def _ratio(num: float, den: float) -> float | None:
 
 
 def compute_velocity(ctx: ComputeContext) -> list[MetricRow]:
-    periods = ctx.cycle_periods if ctx.team.cycles.enabled else ctx.area_weeks("velocity")
+    periods = ctx.area_cycles("velocity") if ctx.team.cycles.enabled else ctx.area_weeks("velocity")
     rows: list[MetricRow] = []
     series: list[float] = []
     window = ctx.catalogue.params.velocity_window
@@ -106,7 +106,8 @@ def _commitment_rows(ctx: ComputeContext, p: Period, cid: str) -> list[MetricRow
             added.append((t, joined))
         if left is not None and not (t.done_at is not None and t.done_at < left):
             removed.append((t, left))
-        if t.cycle_at(p.end - EPS) == cid and not (t.done_at is not None and t.done_at < p.end):
+        if (t.cycle_at(p.end - EPS) == cid and not (t.done_at is not None and t.done_at < p.end)
+                and t.category_at(p.end - EPS) != "canceled"):  # a canceled item carries nothing over (I5)
             carry.append(t)
 
     c_pts = sum(_pts(t.points_at(p.start)) for t in committed)

@@ -133,9 +133,9 @@ def test_build_context_passes_ctx_now_to_timelines(tmp_path, monkeypatch):
     seen = {}
     real = compute.build_timelines
 
-    def spy(issues, events, team, now=None):
+    def spy(issues, events, team, now=None, **kw):
         seen["now"] = now
-        return real(issues, events, team, now=now)
+        return real(issues, events, team, now=now, **kw)
 
     monkeypatch.setattr(compute, "build_timelines", spy)
     build_context(synth_store(tmp_path), synth_team().config, cat(), NOW, AS_OF)
@@ -294,6 +294,20 @@ def test_no_rows_before_area_start_and_starts_persisted(tmp_path):
             assert r.period >= ctx.series_start[area], r
 
 
+def test_moved_series_start_governs_cycle_rows(tmp_path):
+    """Sweep C1 / Ruling S8: `em baseline reset --series-start` moves the velocity start, and
+    cycles that end on or before that week's start emit no rows."""
+    store = synth_store(tmp_path)
+    from em.compute import ISSUE_AREAS
+    store.write_state("series_start", {"EXA": dict.fromkeys(ISSUE_AREAS, "2026-W30")})
+    ctx = build_context(store, synth_team().config, cat(), NOW, AS_OF)
+    cycles = {r.period for r in compute_team(ctx) if r.period_kind == "cycle"}
+    first = week_period("2026-W30", ctx.team.timezone).start
+    kept = {p.id for p in ctx.cycle_periods if p.end > first}
+    assert cycles and cycles <= kept
+    assert "cycle-4" not in cycles and "cycle-5" in cycles  # cycle-5 starts in W30
+
+
 def test_old_created_issue_moves_neither_start_nor_limits(tmp_path):
     base_store = synth_store(tmp_path / "a")
     old_store = synth_store(tmp_path / "b")
@@ -341,3 +355,142 @@ def test_write_snapshots_rejects_duplicate_keys(tmp_path):
     r = row(0, 1.0)
     with pytest.raises(ValueError, match="duplicate"):
         write_snapshots(JsonlStore(tmp_path), [r, r.model_copy(update={"value": 2.0})])
+
+
+def _gone_ctx(tmp_path, issues, events=()):
+    from em.compute import build_context
+    from em.store.jsonl import JsonlStore
+    store = JsonlStore(tmp_path)
+    store.upsert([*issues, *events])
+    return build_context(store, synth_team().config, cat(), NOW, AS_OF)
+
+
+def _rows(ctx, metric):
+    from em.metrics.flow import compute_flow
+    return {r.period: r.value for r in compute_flow(ctx) if r.metric_id == metric}
+
+
+def test_issue_gone_while_open_ends_at_gone_at_but_keeps_its_past(tmp_path):
+    """Ruling S5: going (archived or trashed while open, or missing on recheck) ends an issue's
+    life as a cancel at gone_at; its past weeks still count it."""
+    from em.model import Issue, IssueEvent
+    team = synth_team().config
+    # gone on Monday of the current week: the previous week ended with the issue still open
+    created, started, gone = NOW - timedelta(days=30), NOW - timedelta(days=28), NOW - timedelta(days=1)
+    issue = Issue(id="g", key="EXA-1", team_id=team.linear_team_id, title="x", state_id="state-in-progress",
+                  created_at=created, started_at=started, updated_at=gone, archived_at=gone, gone_at=gone)
+    ev = IssueEvent(id="e:state", issue_id="g", at=started, kind="state",
+                    from_value="state-todo", to_value="state-in-progress")
+    # a done issue starts the weekly series (Ruling R7)
+    early = Issue(id="e", key="EXA-9", team_id=team.linear_team_id, title="x", state_id="state-done",
+                  created_at=created - timedelta(days=10), started_at=created - timedelta(days=9),
+                  completed_at=created - timedelta(days=8), updated_at=created)
+    ctx = _gone_ctx(tmp_path, [issue, early], [ev])
+    assert sorted(i.id for i in ctx.issues) == ["e", "g"]  # not erased
+    tl = ctx.timelines["g"]
+    assert tl.category_at(gone - timedelta(days=1)) == "active" and tl.category_at(NOW) == "canceled"
+    wip = _rows(ctx, "flow.wip")
+    weeks = sorted(wip)
+    assert wip[weeks[-2]] == 1.0 and wip[weeks[-1]] == 0.0  # a past week counts it, the current one does not
+
+
+def test_completed_then_trashed_issue_still_counts_in_past_throughput(tmp_path):
+    from em.model import Issue, IssueEvent
+    team = synth_team().config
+    created, started, done = NOW - timedelta(days=30), NOW - timedelta(days=28), NOW - timedelta(days=20)
+    gone = NOW - timedelta(days=2)
+    issue = Issue(id="d", key="EXA-2", team_id=team.linear_team_id, title="x", state_id="state-done",
+                  created_at=created, started_at=started, completed_at=done, updated_at=gone,
+                  trashed=True, archived_at=gone, gone_at=gone)
+    evs = [IssueEvent(id="e1:state", issue_id="d", at=started, kind="state", from_value="state-todo",
+                      to_value="state-in-progress"),
+           IssueEvent(id="e2:state", issue_id="d", at=done, kind="state", from_value="state-in-progress",
+                      to_value="state-done")]
+    ctx = _gone_ctx(tmp_path, [issue], evs)
+    tl = ctx.timelines["d"]
+    assert tl.done_at == done and not tl.canceled and tl.category_at(NOW) == "done"
+    assert sum(_rows(ctx, "flow.throughput").values()) == 1.0
+
+
+def _moved_issue_records(team, extra_events=()):
+    from em.model import Issue, IssueEvent, State
+    t0 = NOW - timedelta(days=20)
+    states = [State(id="a-todo", team_id="team-a", name="Todo", type="unstarted"),
+              State(id="a-doing", team_id="team-a", name="Doing", type="started")]
+    issue = Issue(id="m", key="EXA-5", team_id=team.linear_team_id, title="x", state_id="state-in-progress",
+                  created_at=t0, started_at=t0 + timedelta(days=1), updated_at=t0 + timedelta(days=5))
+    evs = [IssueEvent(id="h1:state", issue_id="m", at=t0 + timedelta(days=1), kind="state",
+                      from_value="a-todo", to_value="a-doing"),
+           IssueEvent(id="h2:state", issue_id="m", at=t0 + timedelta(days=5), kind="state",
+                      from_value="a-doing", to_value="state-in-progress"),  # moved to our team
+           *extra_events]
+    done = Issue(id="e", key="EXA-9", team_id=team.linear_team_id, title="x", state_id="state-done",
+                 created_at=t0 - timedelta(days=10), started_at=t0 - timedelta(days=9),
+                 completed_at=t0 - timedelta(days=8), updated_at=t0)  # starts the weekly series
+    return [*states, issue, done, *evs], t0
+
+
+def test_issue_moved_from_another_team_uses_that_teams_state_types(tmp_path):
+    """Ruling S7: a moved issue's history holds the old team's state ids; they are categorised by
+    the stored State's type instead of crashing the new team's compute."""
+    from em.model import IssueEvent
+    team = synth_team().config
+    ghost = IssueEvent(id="h0:state", issue_id="m", at=NOW - timedelta(days=19), kind="state",
+                       from_value="gone-state", to_value="a-todo")  # no State record: ignored
+    records, t0 = _moved_issue_records(team, [ghost])
+    ctx = _gone_ctx(tmp_path, records)
+    tl = ctx.timelines["m"]
+    assert tl.first_active_at == t0 + timedelta(days=1)
+    assert tl.category_at(t0 + timedelta(days=2)) == "active" and tl.category_at(NOW) == "active"
+    wip = _rows(ctx, "flow.wip")
+    assert wip[max(wip)] == 1.0
+
+
+def test_unknown_state_of_our_own_team_still_raises(tmp_path):
+    import pytest
+
+    from em.model import IssueEvent, State
+    team = synth_team().config
+    ours = State(id="state-unmapped", team_id=team.linear_team_id, name="New", type="started")
+    ev = IssueEvent(id="h9:state", issue_id="m", at=NOW - timedelta(days=2), kind="state",
+                    from_value="state-in-progress", to_value="state-unmapped")
+    records, _ = _moved_issue_records(team, [ev])
+    with pytest.raises(KeyError, match="state-unmapped"):
+        _gone_ctx(tmp_path, [*records, ours])
+
+
+def test_window_rows_are_stored_once_after_the_series_start_moves(tmp_path):
+    """Sweep I4 / Ruling S11: a window row's partition is its week's start, not its (moving) period_start."""
+    from collections import Counter
+
+    from em.metrics.estimation import compute_estimation
+    from em.store.jsonl import JsonlStore
+
+    store = JsonlStore(tmp_path)
+    ctx = synth_ctx()
+    ids = [w.id for w in ctx.weeks]
+
+    def stored():
+        keys = Counter()
+        for p in sorted((tmp_path / "snapshots" / "metrics").glob("*.jsonl")):
+            for obj in store.read_partition(f"snapshots/metrics/{p.name}").values():
+                keys[(obj["metric_id"], obj["segment"], obj["period"], obj["period_kind"])] += 1
+        return keys
+
+    ctx.series_start = {"estimation": ids[0]}
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    ctx.series_start = {"estimation": ids[6]}
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    assert stored() and max(stored().values()) == 1
+    # A store already holding the old copy in another partition heals on the next write.
+    stale = next(r for r in compute_estimation(ctx) if r.period_kind == "window")
+    old = stale.model_copy(update={"period_start": stale.period_start - timedelta(days=60)})
+    part = f"snapshots/metrics/{old.period_start.astimezone(UTC).strftime('%Y-%m')}.jsonl"
+    cur = store.read_partition(part)
+    from em.compute import snapshot_id
+
+    cur[snapshot_id(old)] = {"id": snapshot_id(old), **old.model_dump(mode="json")}
+    store.write_partition(part, cur)
+    assert max(stored().values()) == 2
+    write_snapshots(store, [r for r in compute_estimation(ctx) if r.period_kind == "window"])
+    assert max(stored().values()) == 1

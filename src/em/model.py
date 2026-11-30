@@ -49,6 +49,7 @@ class Issue(Record):
     key: str
     team_id: str
     title: str
+    url: str | None = None  # the issue's web address; None in data synced before it was fetched
     project_id: str | None = None
     cycle_id: str | None = None
     estimate: float | None = None
@@ -67,6 +68,12 @@ class Issue(Record):
     pr_urls: list[str] = []
     sort_order: float | None = None
     project_milestone_id: str | None = None
+    # I3: archived in Linear, or trashed (deleted, or no longer readable when rechecked by id)
+    archived_at: UtcDatetime | None = None
+    trashed: bool = False
+    # When the issue went (Ruling S5): its archived_at, or the recheck time for one missing on
+    # recheck. An issue still open then is canceled at gone_at in its timeline; its past stays.
+    gone_at: UtcDatetime | None = None
 
 
 class IssueEvent(Record):
@@ -118,6 +125,7 @@ class Project(Record):
     target_date: date | None = None
     start_date: date | None = None
     lead_id: str | None = None
+    url: str | None = None  # the project's web address; None in data synced before it was fetched
 
 
 class ProjectMilestone(Record):

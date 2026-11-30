@@ -98,7 +98,8 @@ def build_context(
     ids = {i.id for i in issues}
     events = [e for e in store.load(IssueEvent) if e.issue_id in ids]
     cycles = [c for c in store.load(Cycle) if c.team_id == team.linear_team_id]
-    states = [s for s in store.load(State) if s.team_id == team.linear_team_id]
+    all_states = store.load(State)
+    states = [s for s in all_states if s.team_id == team.linear_team_id]
     repos = {r.name.lower() for r in team.repos}
     prs = [p for p in store.load(PullRequest) if p.repo.lower() in repos]
     pr_ids = {p.id for p in prs}
@@ -107,7 +108,7 @@ def build_context(
     ctx = ComputeContext(
         team=team, catalogue=catalogue, issues=issues, events=events, cycles=cycles,
         states=states, prs=prs, reviews=reviews, deploys=deploys,
-        timelines=build_timelines(issues, events, team, now=now),
+        timelines=build_timelines(issues, events, team, now=now, states=all_states),
         weeks=[],
         cycle_periods=cycle_periods(cycles) if team.cycles.enabled else [],
         now=now, data_as_of=dict(data_as_of), holidays=tuple(holidays),
@@ -256,12 +257,26 @@ def _content(obj: dict) -> dict:
     return {k: v for k, v in obj.items() if k != "id" and k not in VOLATILE}
 
 
+def _partition_start(r: MetricRow) -> datetime:
+    """The date a row is partitioned by: its period_start, except a window row, whose start moves
+    with the series start, so it goes by its week's Monday (Ruling S11)."""
+    if r.period_kind != "window":
+        return r.period_start
+    try:
+        year, week = r.period.split("-W")
+        return datetime.combine(date.fromisocalendar(int(year), int(week), 1), time.min, tzinfo=UTC)
+    except ValueError:  # not a week id: keep the row's own start
+        return r.period_start
+
+
 def write_snapshots(store: JsonlStore, rows: list[MetricRow]) -> int:
     """Upsert rows into snapshots/metrics/<YYYY-MM of period_start (UTC)>.jsonl by key();
-    an existing row is replaced only when its content (all but computed_at, data_as_of) differs."""
+    an existing row is replaced only when its content (all but computed_at, data_as_of) differs.
+    A window row is partitioned by its week's start, and the same key is dropped from any other
+    partition, so a store written before that heals (Ruling S11)."""
     parts: dict[str, dict[str, MetricRow]] = defaultdict(dict)
     for r in rows:
-        month = r.period_start.astimezone(UTC).strftime("%Y-%m")
+        month = _partition_start(r).astimezone(UTC).strftime("%Y-%m")
         part, sid = parts[f"{SNAPSHOT_DIR}/{month}.jsonl"], snapshot_id(r)
         if sid in part:
             raise ValueError(f"duplicate metric row key in one run: {r.key()}")
@@ -279,7 +294,32 @@ def write_snapshots(store: JsonlStore, rows: list[MetricRow]) -> int:
         if diff:
             store.write_partition(rel, current)
             changed += diff
+    changed += _drop_moved_windows(store, parts)
     return changed
+
+
+def _drop_moved_windows(store: JsonlStore, parts: dict[str, dict[str, MetricRow]]) -> int:
+    """Remove window rows just written from every other partition they were stored in before."""
+    windows = {rel: {sid for sid, r in part.items() if r.period_kind == "window"} for rel, part in parts.items()}
+    if not any(windows.values()):
+        return 0
+    wanted = {sid: rel for rel, sids in windows.items() for sid in sids}
+    dropped = 0
+    snap = store.root / SNAPSHOT_DIR
+    for path in sorted(snap.glob("*.jsonl")) if snap.exists() else []:
+        rel = f"{SNAPSHOT_DIR}/{path.name}"
+        current = store.read_partition(rel)
+        gone = [sid for sid in current if wanted.get(sid, rel) != rel]
+        if not gone:
+            continue
+        for sid in gone:
+            del current[sid]
+        if current:
+            store.write_partition(rel, current)
+        else:
+            path.unlink()
+        dropped += len(gone)
+    return dropped
 
 
 # --------------------------------------------------------------------- all

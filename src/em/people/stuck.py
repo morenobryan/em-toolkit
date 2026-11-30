@@ -64,7 +64,7 @@ class StuckIssue:
     usual_days: float  # the P85 cycle time in calendar days
     usual_basis: Literal["size", "all_sizes"]
     last_movement: date | None  # latest day of attributable movement by the assignee
-    quiet_days: int | None  # full working days since, minus time off; None when movement is unknown
+    quiet_days: int | None  # full working days since, minus time off; None when movement is unknown or data is stale
     movement_known: bool
     context: list[str]
     question: str
@@ -273,6 +273,8 @@ def _candidates(ctx: ComputeContext, cfg: PeopleConfig, person: str | None):
         timeline = ctx.timelines[issue.id]
         if team.workflow.states.get(issue.state_id) not in ("active", "waiting") or timeline.first_active_at is None:
             continue
+        if issue.gone_at is not None:  # archived, trashed or missing: no stuck or waiting signal (S5)
+            continue
         owner = by_linear.get(issue.assignee_id)
         if owner is None or (person is not None and owner.id != person) or person_status(ctx, owner.id) != "ok":
             continue
@@ -316,7 +318,8 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
     usual = _usual(ctx, store, cfg)
     ids = {i.id for i in ctx.issues}
     comments = [c for c in store.load(IssueComment) if c.issue_id in ids]
-    open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")}
+    open_ids = {i.id for i in ctx.issues if team.workflow.states.get(i.state_id) not in ("done", "canceled")
+                and i.gone_at is None}
     # Ruling P11: quiet days count only up to the last sync, and stale data never says quiet.
     fresh_day = min(_local(data_fresh_until(ctx), tz), today)
     stale = _working_days(fresh_day, today, holidays) > STALE_WORKING_DAYS
@@ -353,6 +356,8 @@ def stuck_issues(ctx: ComputeContext, store: JsonlStore, cfg: PeopleConfig, holi
         unknown_off = level == "long_and_quiet" and not all(_off_known(owner.id, d, coverage, mine) for d in quiet_days)
         if stale or unknown_off:
             level = "long"
+        if stale:
+            quiet = None  # the quiet days up to an old sync say nothing about today: unknown, never a count
 
         context: list[str] = []
         if start != began:

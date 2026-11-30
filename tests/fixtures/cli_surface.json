@@ -48,7 +48,7 @@
    },
    {
     "default": "False",
-    "help": "Also move the persisted series start of all areas of the team to the ISO week of --from, so no rows are emitted before it (Ruling R7).",
+    "help": "Also move the persisted series start of all areas of the team to the ISO week of --from, so no rows are emitted before it (Ruling R7); cycles ending after the start week count.",
     "name": "series_start",
     "opts": [
      "--series-start"
@@ -2868,7 +2868,7 @@
   ]
  },
  "person forget": {
-  "help": "Delete a person's evidence, role changes, time-off coverage and levels from the current data.",
+  "help": "Delete a person's evidence, role changes, time-off coverage, time-off records and levels from the current data.",
   "params": [
    {
     "default": "None",
@@ -3266,6 +3266,15 @@
     "name": "json_out",
     "opts": [
      "--json"
+    ],
+    "req": false
+   },
+   {
+    "default": "False",
+    "help": "Also show the raw error text (it can name other teams and repos; never in an unattended run).",
+    "name": "detail",
+    "opts": [
+     "--detail"
     ],
     "req": false
    }
@@ -4596,7 +4605,7 @@
    },
    {
     "default": "False",
-    "help": "Re-fetch Linear from the backfill window, ignoring the cursor (once, after upgrading).",
+    "help": "Re-fetch Linear from the backfill window, ignoring the cursor, and re-fetch stored GitHub PRs, which also refreshes evidence links (once, after upgrading).",
     "name": "full_history",
     "opts": [
      "--full-history"
