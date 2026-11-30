@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -626,3 +627,42 @@ def test_old_issue_and_project_rows_without_url_load(tmp_path):
     row.pop("url", None)
     f.write_text(json.dumps(row) + "\n")
     assert store.load(Project)[0].url is None
+
+
+def test_the_recheck_query_is_slim_and_sized():
+    from em.sources.linear import ISSUES_BY_ID_SLIM_QUERY as q
+    assert re.search(r"issues\([^)]*\bfirst: (\d+)", q) and "includeArchived: true" in q
+    for field in ("history", "comments", "relations", "attachments", "labels"):
+        assert field not in q
+    assert "team { id }" in q and "archivedAt" in q and "trashed" in q and "updatedAt" in q
+
+
+@respx.mock
+def test_recheck_reads_in_full_only_issues_whose_updated_at_changed(tmp_path):
+    """F4: the recheck asks a slim node per open issue and re-reads in full only a changed one."""
+    store = JsonlStore(tmp_path)
+    mock_linear_pages(respx, P1, P2)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    open_ids = sorted(i.id for i in store.load(Issue) if not (i.completed_at or i.canceled_at))
+    assert len(open_ids) >= 2
+    respx.reset()
+    nodes = fixture_nodes()
+    nodes[open_ids[0]] = {**nodes[open_ids[0]], "updatedAt": "2026-11-23T08:00:00.000Z", "title": "Edited"}
+    full_asked = []
+
+    def handler(req):
+        q = json.loads(req.content)
+        if "team(id" in q["query"]:
+            return httpx.Response(200, json=load("settings.json"))
+        if "IssuesByIdSlim" in q["query"]:
+            return by_id_response({k: {f: v[f] for f in ("id", "team", "archivedAt", "trashed", "updatedAt") if f in v}
+                                   for k, v in nodes.items()}, q["variables"]["ids"])
+        if "IssuesById" in q["query"]:
+            full_asked.extend(q["variables"]["ids"])
+            return by_id_response(nodes, q["variables"]["ids"])
+        return httpx.Response(200, json=EMPTY_PAGE)
+
+    respx.post(URL).mock(side_effect=handler)
+    assert sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW).ok
+    assert full_asked == [open_ids[0]]
+    assert {i.id: i for i in store.load(Issue)}[open_ids[0]].title == "Edited"

@@ -56,6 +56,18 @@ query IssuesById($ids: [ID!], $cursor: String) {
 }
 """
 
+# The recheck first asks only what decides whether an open issue changed: its team, whether it is
+# archived or trashed, and its updatedAt. Only a changed one is read in full (ISSUES_BY_ID_QUERY).
+SLIM_PAGE = 100
+ISSUES_BY_ID_SLIM_QUERY = """
+query IssuesByIdSlim($ids: [ID!], $cursor: String) {
+  issues(filter: {id: {in: $ids}}, first: %(page)d, after: $cursor, includeArchived: true) {
+    nodes { id team { id } archivedAt trashed updatedAt }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+""" % {"page": SLIM_PAGE}
+
 HISTORY_FIELDS = ("id createdAt fromStateId toStateId fromEstimate toEstimate fromCycleId toCycleId "
                   "fromAssigneeId toAssigneeId fromProjectId toProjectId actor { id }")
 ISSUE_NODE = ISSUE_NODE % {"history": HISTORY_FIELDS, "relations": RELATION_PAGE, "inline_history": INLINE_HISTORY}
@@ -372,19 +384,38 @@ def recheck_open_issues(client: LinearClient, store: JsonlStore, team_id: str, s
              if i.team_id == team_id and i.id not in skip and i.gone_at is None
              and i.completed_at is None and i.canceled_at is None}
     ids = sorted(open_)
-    for start in range(0, len(ids), ISSUE_PAGE):
-        batch = ids[start:start + ISSUE_PAGE]
-        seen: set[str] = set()
-        for issues, events, comments, _ in _pages(client, ISSUES_BY_ID_QUERY, {"ids": batch}):
-            ours = {i.id for i in issues if i.team_id == team_id}
-            moved = [open_[i.id].model_copy(update={"team_id": i.team_id}) for i in issues if i.id not in ours]
-            store.upsert([*(i for i in issues if i.id in ours), *(e for e in events if e.issue_id in ours),
-                          *(c for c in comments if c.issue_id in ours), *moved])
-            seen.update(i.id for i in issues)
-        missing = [open_[i].model_copy(update={"trashed": True, "gone_at": now}) for i in batch if i not in seen]
-        if missing:
-            store.upsert(missing)
+    for start in range(0, len(ids), SLIM_PAGE):
+        batch = ids[start:start + SLIM_PAGE]
+        slim = _slim_by_id(client, batch)
+        moved = [open_[i].model_copy(update={"team_id": n["team"]["id"]}) for i, n in slim.items()
+                 if n["team"]["id"] != team_id]
+        missing = [open_[i].model_copy(update={"trashed": True, "gone_at": now}) for i in batch if i not in slim]
+        if moved or missing:
+            store.upsert([*moved, *missing])
+        changed = [i for i, n in slim.items() if n["team"]["id"] == team_id and _changed(open_[i], n)]
+        for at in range(0, len(changed), ISSUE_PAGE):
+            for issues, events, comments, _ in _pages(client, ISSUES_BY_ID_QUERY, {"ids": changed[at:at + ISSUE_PAGE]}):
+                ours = {i.id for i in issues if i.team_id == team_id}
+                store.upsert([*(i for i in issues if i.id in ours), *(e for e in events if e.issue_id in ours),
+                              *(c for c in comments if c.issue_id in ours)])
     return len(ids)
+
+
+def _slim_by_id(client: LinearClient, ids: list[str]) -> dict[str, dict]:
+    """The slim node of each of `ids` Linear still returns, by id."""
+    out: dict[str, dict] = {}
+    after = None
+    while True:
+        conn = client.query(ISSUES_BY_ID_SLIM_QUERY, {"ids": ids, "cursor": after})["issues"]
+        out.update({n["id"]: n for n in conn["nodes"]})
+        after = _next_cursor(conn)
+        if not after:
+            return out
+
+
+def _changed(stored: Issue, n: dict) -> bool:
+    return (_ts(n["updatedAt"]) != stored.updated_at or _ts(n.get("archivedAt")) != stored.archived_at
+            or bool(n.get("trashed")) != stored.trashed)
 
 
 def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, cursors: dict, now: datetime,
