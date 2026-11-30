@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from em.demo.comparison import write_comparison
 from em.demo.private import write_private
 from em.demo.safety import prepare_target
 from em.demo.sandbox import (
@@ -35,6 +36,7 @@ def generate(out: Path, seed: int, now: datetime, force: bool, config_dir: Path,
     write_data_configs(data, worlds)
     write_records(data, worlds)
     write_private(config, data, worlds, seed, now)
+    write_comparison(data, seed, now)
     log_run(data, now, worlds)
     compute_now(config, data, now)
     return GenerateResult(out=root, config=config, data=data, tour=root / "TOUR.md", teams=())

@@ -460,3 +460,12 @@ def test_linear_resume_state_uses_the_neutral_key(tmp_path):
     names = [p.name for p in (tmp_path / "data" / "compare").rglob("*")]
     assert not any(REAL_KEY.casefold() in n.casefold() for n in names)
     assert REAL_KEY not in stored_text(tmp_path / "data")
+
+
+def test_compare_keep_uses_a_given_secret(monkeypatch):
+    monkeypatch.delenv("EM_COMPARE_SECRET")
+    monkeypatch.setattr("em.compare.sync.compare_secret", lambda: pytest.fail("secret file read"))
+    keep = compare_keep(CompareTeam(key="t1", repos=["o/r"]), secret=b"x" * 32)
+    pr = PullRequest(id="o/r#1", repo="o/r", number=1, author="alice", title="t", body="", head_ref="x",
+                     created_at=NOW, additions=1, deletions=0, updated_at=NOW)
+    assert keep(pr).author == opaque_login("alice", b"x" * 32)
