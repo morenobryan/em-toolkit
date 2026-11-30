@@ -442,11 +442,14 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
     if fresh and resume.get("end_cursor") and {k: resume.get(k) for k in start} == start:
         since, after, newest = resume["since"], resume["end_cursor"], _ts(resume.get("newest_so_far"))
     n_issues = n_events = n_comments = 0
+    settings_counts: dict[str, int] = {}
     try:
         team_node = fetch_team(client, team.linear_team_id)
         settings, states, labels, users = parse_settings(team_node)
         cycles, projects, milestones = _cycles_and_projects(team_node)
         store.upsert([*cycles, *projects, *milestones, settings, *states, *labels, *users])
+        settings_counts = {"cycles": len(cycles), "projects": len(projects), "project_milestones": len(milestones),
+                           "states": len(states), "labels": len(labels), "users": len(users)}
         fetched: set[str] = set()
         pages = _pages(client, ISSUES_QUERY, {"teamId": team.linear_team_id, "since": since}, after)
         try:
@@ -468,7 +471,10 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
                                                 "written_at": _iso(now)})
         recheck_open_issues(client, store, team.linear_team_id, fetched, now)
     except (SourceError, KeyError, TypeError, ValueError) as e:
-        return SyncResult("linear", False, {}, old, str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
+        # What was stored before the failure is counted, as GitHub does.
+        stored = {"issues": n_issues, "issue_events": n_events, "issue_comments": n_comments, **settings_counts}
+        return SyncResult("linear", False, {k: v for k, v in stored.items() if v}, old,
+                          str(e) if isinstance(e, SourceError) else f"Linear payload error: {e!r}")
     store.clear_state(resume_name)
 
     new_cursor = _iso(newest) if newest is not None else old
@@ -476,8 +482,6 @@ def sync_linear(client: LinearClient, store: JsonlStore, team: TeamConfig, curso
         new_cursor = since if old else None
     return SyncResult(
         "linear", True,
-        {"issues": n_issues, "issue_events": n_events, "issue_comments": n_comments, "cycles": len(cycles),
-         "projects": len(projects), "project_milestones": len(milestones),
-         "states": len(states), "labels": len(labels), "users": len(users)},
+        {"issues": n_issues, "issue_events": n_events, "issue_comments": n_comments, **settings_counts},
         new_cursor, None,
     )

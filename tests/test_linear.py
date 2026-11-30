@@ -666,3 +666,14 @@ def test_recheck_reads_in_full_only_issues_whose_updated_at_changed(tmp_path):
     assert sync_linear(client(), store, example_team(), {"linear:EXA": r.cursor}, NOW).ok
     assert full_asked == [open_ids[0]]
     assert {i.id: i for i in store.load(Issue)}[open_ids[0]].title == "Edited"
+
+
+@respx.mock
+def test_a_failed_sync_returns_the_counts_of_what_it_stored(tmp_path):
+    """M6: like GitHub, a failed result carries what was stored before the failure."""
+    mock_linear_page_then_429(respx)
+    store = JsonlStore(tmp_path)
+    r = sync_linear(client(), store, example_team(), {}, NOW)
+    assert not r.ok
+    assert r.records["issues"] == len(store.load(Issue)) > 0
+    assert r.records["states"] == len(store.load(State)) == 3
