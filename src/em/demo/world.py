@@ -201,9 +201,11 @@ def world_as_of(worlds: Iterable[TeamWorld], at: datetime) -> dict[type[Record],
         for p in w.prs:
             if p.created_at > at:
                 continue
-            if p.merged_at is not None and p.merged_at > at:
-                p = p.model_copy(update={"merged_at": None, "merge_commit_sha": None})
-            out[PullRequest].append(p.model_copy(update={"updated_at": min(p.updated_at, at)}))
+            if p.merged_at is not None and p.merged_at > at:  # still open at `at`: last seen activity is a review
+                seen = [r.submitted_at for r in w.reviews if r.pr_id == p.id and r.submitted_at <= at]
+                p = p.model_copy(update={"merged_at": None, "merge_commit_sha": None,
+                                         "updated_at": max([p.created_at, *seen])})
+            out[PullRequest].append(p)
         out[PrReview] += [r for r in w.reviews if r.submitted_at <= at]
         out[Deploy] += [d for d in w.deploys if d.at <= at]
         out[State] += w.states
@@ -400,7 +402,8 @@ def build_team(story: TeamStory, seed: int, now: datetime) -> TeamWorld:
     team = team_config(story, ctx.today)
     key = story.key.lower()
     world = TeamWorld(story=story, team=team, today=ctx.today, start=history_start(now, ctx.tz), cycles=ctx.cycles, now=now)
-    from em.demo.projects import add_projects, add_stuck_issue  # projects builds on this module's drafts
+    from em.demo.github import add_github  # github and projects build on this module's drafts
+    from em.demo.projects import add_projects, add_stuck_issue
 
     ids = [p.id for p in story.people]
     drafts: list[Draft] = []
@@ -416,6 +419,7 @@ def build_team(story: TeamStory, seed: int, now: datetime) -> TeamWorld:
         add_draft(world, d, rng_for(seed, story.key, f"{key}-{len(world.issues) + 1}"))
     add_projects(world, rng_for(seed, story.key, "projects"), now)
     add_stuck_issue(world, rng_for(seed, story.key, "stuck"), now)
+    add_github(world, rng_for(seed, story.key, "github"), now)
     world.states = [State(id=_state_id(story, s), team_id=story.team_id, name=v[0], type=v[1]) for s, v in STATES.items()]
     world.labels = [Label(id=f"{key}-label-{n.lower().replace(' ', '-')}", name=n, team_id=story.team_id) for n in LABELS]
     world.settings = TeamSettings(id=story.team_id, estimation_type="notUsed" if story.estimates == "none" else "fibonacci",

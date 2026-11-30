@@ -8,9 +8,12 @@ from em.compute import build_context
 from em.config import SECTIONS, load_catalogue
 from em.demo.projects import tracked_projects
 from em.demo.stories import COMPARISON_TEAMS, OWN_TEAMS, SLIPPING
+from em.demo.github import merge_sha
 from em.demo.world import build_team, history_start, issue_as_of, poisson, rng_for, world_as_of
 from em.metrics.timeline import build_timelines
-from em.model import Issue, IssueComment, IssueEvent, Project
+from em.metrics.pr import compute_pr
+from em.metrics.wellbeing import compute_wellbeing
+from em.model import Deploy, Issue, IssueComment, IssueEvent, Project, PrReview, PullRequest
 from em.plan.config import resolve_milestone
 from em.plan.history import project_series
 from em.store.jsonl import JsonlStore
@@ -121,7 +124,7 @@ def test_helpers():
 def test_comparison_keys():
     w = build_team(COMPARISON_TEAMS[0], 1, NOW)
     assert w.issues[0].key.startswith("t1-") and w.team.linear_team_key == "t1"
-    assert w.projects == [] and w.prs == []
+    assert w.projects == []
 
 
 def store_with(world, path):
@@ -188,3 +191,108 @@ def test_completed_projects_and_as_of_views():
     view = world_as_of([w], at)
     assert all(p.start_date <= at.date() for p in view[Project])
     assert all(i.created_at <= at for i in view[Issue])
+
+
+def test_prs_link_and_ship():
+    w = build_team(OWN_TEAMS[0], 1, NOW)
+    keys = {i.key for i in w.issues}
+    assert all(set(p.linear_keys) <= keys for p in w.prs)
+    shipped = {s for d in w.deploys for s in d.commit_shas}
+    merged = [p for p in w.prs if p.merged_at]
+    assert merged and sum(p.merge_commit_sha in shipped for p in merged) >= 0.8 * len(merged)
+    assert all(p.merge_commit_sha == merge_sha(p.repo, p.number) for p in merged)
+    by_key = {i.key: i for i in w.issues}
+    for p in w.prs:
+        assert f"https://github.com/{p.repo}/pull/{p.number}" in by_key[p.linear_keys[0]].pr_urls
+
+
+def _metric_rows(world, tmp_path, fn, metric_id):
+    ctx = build_context(store_with(world, tmp_path), world.team, load_catalogue(CATALOGUE), NOW,
+                        {"linear": NOW, "github": NOW})
+    return sorted((r for r in fn(ctx) if r.metric_id == metric_id and r.value is not None), key=lambda r: r.period_start)
+
+
+def test_cobalt_review_waits_jump_recently(tmp_path):
+    w = build_team(OWN_TEAMS[2], 1, NOW)
+    rows = _metric_rows(w, tmp_path, compute_pr, "pr.time_to_first_review")
+    monday = history_start(NOW, w.team.timezone) + timedelta(weeks=(NOW - history_start(NOW, w.team.timezone)).days // 7)
+    wk = lambda r: round((monday - r.period_start).days / 7)  # noqa: E731 - weeks before the current one
+    recent = median(r.value for r in rows if 1 <= wk(r) <= 3)
+    before = median(r.value for r in rows if 8 <= wk(r) <= 20)
+    assert recent >= 2.5 * before
+
+
+def test_after_hours_share_by_team(tmp_path):
+    latest = {}
+    for story in (OWN_TEAMS[2], OWN_TEAMS[0]):
+        w = build_team(story, 1, NOW)
+        rows = _metric_rows(w, tmp_path / story.key, compute_wellbeing, "wellbeing.after_hours_share")
+        latest[story.key] = [r for r in rows if r.period_start < NOW - timedelta(days=NOW.weekday() + 1)][-1].value
+    assert latest["COB"] > 0.3 and latest["ATL"] < 0.15
+
+
+def test_atlas_has_no_recent_incident():
+    w = build_team(OWN_TEAMS[0], 1, NOW)
+    incidents = [i for i in w.issues if "incident" in i.labels]
+    assert len(incidents) == OWN_TEAMS[0].incidents
+    assert all(i.created_at < NOW - timedelta(weeks=6) for i in incidents)
+    assert all("Bug" in i.labels and i.completed_at for i in incidents)
+
+
+def test_incidents_are_spread_and_related():
+    for story in (OWN_TEAMS[1], OWN_TEAMS[2]):
+        w = build_team(story, 1, NOW)
+        incidents = [i for i in w.issues if "incident" in i.labels]
+        assert len(incidents) == story.incidents
+        assert any(i.created_at > NOW - timedelta(weeks=1, days=2) for i in incidents)  # one in the last closed week
+        assert all(i.relations and i.relations[0].type == "related" for i in incidents)
+
+
+def test_incidents_attribute_to_deploys(tmp_path):
+    from em.metrics.dora import failures
+    w = build_team(OWN_TEAMS[2], 1, NOW)
+    ctx = build_context(store_with(w, tmp_path), w.team, load_catalogue(CATALOGUE), NOW, {"linear": NOW, "github": NOW})
+    inc = [f for f in failures(ctx) if f.kind == "incident"]
+    assert len(inc) == OWN_TEAMS[2].incidents and all(f.deploy_id for f in inc)
+
+
+def test_pr_order_is_consistent():
+    for p in build_team(OWN_TEAMS[2], 1, NOW).prs:
+        assert p.first_commit_at < p.created_at and (p.merged_at is None or p.merged_at > p.created_at)
+
+
+def test_reviews_and_deploys_are_ordered():
+    w = build_team(OWN_TEAMS[1], 1, NOW)
+    prs = {p.id: p for p in w.prs}
+    for r in w.reviews:
+        p = prs[r.pr_id]
+        assert r.submitted_at > p.created_at and (p.merged_at is None or r.submitted_at < p.merged_at)
+        assert r.author != p.author and r.submitted_at <= NOW
+    assert max(p.updated_at for p in w.prs) <= NOW and max(d.at for d in w.deploys) <= NOW
+    assert sum(d.baseline for d in w.deploys) == 1 and w.deploys[0].baseline and not w.deploys[0].commit_shas
+    done = {i.key: i for i in w.issues}
+    assert all(done[p.linear_keys[0]].completed_at >= p.merged_at for p in w.prs if p.merged_at)
+
+
+def test_as_of_views_never_leak_later_state():
+    for story in OWN_TEAMS:
+        w = build_team(story, 1, NOW)
+        for weeks in range(1, 8):
+            at = NOW - timedelta(weeks=weeks)
+            view = world_as_of([w], at)
+            for i in view[Issue]:
+                for t in (i.started_at, i.completed_at, i.canceled_at):
+                    assert t is None or t <= at
+                assert i.created_at <= i.updated_at <= at
+            for p in view[PullRequest]:
+                assert p.created_at <= at and p.updated_at <= at
+                assert p.merged_at is None or p.merged_at <= at
+                assert (p.merged_at is None) == (p.merge_commit_sha is None)
+            assert all(r.submitted_at <= at for r in view[PrReview])
+            assert all(d.at <= at for d in view[Deploy])
+            urls = {f"https://github.com/{p.repo}/pull/{p.number}" for p in view[PullRequest]}
+            every = {f"https://github.com/{p.repo}/pull/{p.number}" for p in w.prs}
+            assert all(u in urls for i in view[Issue] for u in i.pr_urls if u in every)
+            shipped = {s for d in view[Deploy] for s in d.commit_shas}
+            merged = {p.merge_commit_sha for p in view[PullRequest] if p.merged_at}
+            assert not {merge_sha(p.repo, p.number) for p in w.prs} & shipped - merged
