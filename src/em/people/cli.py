@@ -344,6 +344,8 @@ def register(person_app: typer.Typer) -> None:
             typer.echo(f"{out['skipped_forgotten']} skipped (dated on or before a forget date)")
         if out["skipped_not_member"]:
             typer.echo(f"{out['skipped_not_member']} skipped (not a current member)")
+        if out["skipped_existing"]:
+            typer.echo(f"{out['skipped_existing']} skipped (already stored)")
 
     @person_app.command("forget")
     def person_forget(person: Annotated[str, typer.Argument(help="Person id.")],

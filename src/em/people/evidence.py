@@ -159,7 +159,7 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     The whole file is validated before anything is written. `people` are the team-config ids (an
     unknown person is an error). Entries dated on or before the person's forget date are skipped,
     and design docs are kept only for `members`, today's team members. Returns
-    {"imported", "skipped_forgotten", "skipped_not_member"}."""
+    {"imported", "skipped_forgotten", "skipped_not_member", "skipped_existing"}."""
     if source not in IMPORT_KINDS:
         raise ValueError(f"unknown import source: {source!r}")
     try:
@@ -174,11 +174,12 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
     entries = []
     seen_rows: set[tuple[str, str, str]] = set()
     stored = store.load(EvidenceEntry) if source == "manual" else []
-    # Items an older version stored: id from source and source_ref only, or the same person, source_ref
-    # and title under any id. They are the same item, so a re-import never adds them again.
-    legacy_ids = {e.id for e in stored}
+    # An item already stored is the same item (a re-import never adds it again): the same person,
+    # source_ref and title under any id (an older version's id came from source_ref alone), or its
+    # own id. A different title from the same meeting is a new item.
+    stored_ids = {e.id for e in stored}
     stored_rows = {(e.person, e.source_ref, e.title) for e in stored if e.source == "manual"}
-    skipped = {"skipped_forgotten": 0, "skipped_not_member": 0}
+    skipped = {"skipped_forgotten": 0, "skipped_not_member": 0, "skipped_existing": 0}
     for n, obj in enumerate(raw):
         try:
             item = ImportItem.model_validate(obj)
@@ -192,8 +193,10 @@ def import_entries(store: JsonlStore, file: Path, source: Literal["design_docs",
                 raise ValueError(f"entry {n}: duplicate row for {item.person!r}, source_ref {item.source_ref!r} "
                                  f"and title {item.title!r}; give each impact item its own title or source_ref")
             seen_rows.add(row)
-        if source == "manual" and (entry_id("manual", item.source_ref, item.person) in legacy_ids
-                                   or (item.person, item.source_ref, item.title) in stored_rows):
+        if source == "manual" and (
+                (item.person, item.source_ref, item.title) in stored_rows
+                or entry_id(source, f"{item.source_ref}:{item.theme}:{item.title}", item.person) in stored_ids):
+            skipped["skipped_existing"] += 1
             continue
         if item.person in forgotten and item.date <= forgotten[item.person]:
             skipped["skipped_forgotten"] += 1

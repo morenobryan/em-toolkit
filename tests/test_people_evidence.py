@@ -288,7 +288,7 @@ def test_forget_then_import_brings_nothing_old_back(tmp_path):
     forget(store, "ada", today=date(2026, 11, 27))
     doc = {**ITEM, "date": "2026-10-01", "theme": "leadership", "title": "RFC: old design", "source_ref": "notion:old"}
     out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, members={"ada", "bo"})
-    assert out == {"imported": 0, "skipped_forgotten": 1, "skipped_not_member": 0}
+    assert out == {"imported": 0, "skipped_forgotten": 1, "skipped_not_member": 0, "skipped_existing": 0}
     out = import_entries(store, _write(tmp_path, [{**ITEM, "date": "2026-11-27"}]), "manual", NOW)
     assert out["imported"] == 0 and out["skipped_forgotten"] == 1  # on the forget date: skipped too
     assert store.load(EvidenceEntry) == []
@@ -301,7 +301,7 @@ def test_design_doc_import_only_for_current_members(tmp_path):
     store = people_ctx({}, NOW)[1]
     doc = {**ITEM, "person": "bo", "theme": "leadership", "title": "RFC: queue design", "source_ref": "notion:abc"}
     out = import_entries(store, _write(tmp_path, [doc]), "design_docs", NOW, people={"ada", "bo"}, members={"ada"})
-    assert out == {"imported": 0, "skipped_forgotten": 0, "skipped_not_member": 1}
+    assert out == {"imported": 0, "skipped_forgotten": 0, "skipped_not_member": 1, "skipped_existing": 0}
     # The manual (capture) source accepts any team-config person.
     out = import_entries(store, _write(tmp_path, [{**ITEM, "person": "bo"}]), "manual", NOW, people={"ada", "bo"},
                          members={"ada"})
@@ -496,3 +496,20 @@ def test_manual_reimport_skips_items_stored_under_the_legacy_id(tmp_path):
     assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 0
     # A different title from the same meeting is new.
     assert import_entries(store, _write(tmp_path, [{**ITEM, "title": "Another thing"}]), "manual", NOW)["imported"] == 1
+
+
+def test_manual_reimport_imports_a_new_title_from_a_meeting_with_a_legacy_entry(tmp_path):
+    """M5: the legacy entry (id from source_ref alone) only covers its own title; another item
+    from the same meeting is imported, and what is already stored is counted as skipped."""
+    store = people_ctx({}, NOW)[1]
+    assert import_entries(store, _write(tmp_path, [ITEM]), "manual", NOW)["imported"] == 1
+    [new] = store.load(EvidenceEntry)
+    store.delete(EvidenceEntry, [new.id])
+    store.upsert([new.model_copy(update={"id": entry_id("manual", ITEM["source_ref"], "ada")})])
+    out = import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "title": "Mentored a new hire", "theme": "growth"}]),
+                         "manual", NOW)
+    assert out["imported"] == 1 and out["skipped_existing"] == 1
+    assert sorted(e.title for e in store.load(EvidenceEntry)) == sorted([ITEM["title"], "Mentored a new hire"])
+    again = import_entries(store, _write(tmp_path, [ITEM, {**ITEM, "title": "Mentored a new hire", "theme": "growth"}]),
+                           "manual", NOW)
+    assert again["imported"] == 0 and again["skipped_existing"] == 2
