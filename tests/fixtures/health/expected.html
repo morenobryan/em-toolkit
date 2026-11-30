@@ -31,7 +31,27 @@ ul.metrics li{padding:6px 0;border-top:1px solid var(--line)}
 .note{display:block;color:var(--muted);font-size:.8125rem;font-style:italic}
 svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
-svg.spark circle{fill:currentColor}</style></head><body><main>
+svg.spark circle{fill:currentColor}
+svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
+.chart .band{fill:var(--range-1)}
+.chart .line{fill:none;stroke:var(--muted);stroke-width:1.5}
+.chart .pt{fill:var(--muted)}
+.chart .threshold{stroke:var(--line-strong);stroke-dasharray:3 3}
+.chart .last.red{fill:var(--red)}.chart .last.yellow{fill:var(--amber)}
+.chart .last.green{fill:var(--green)}.chart .last.grey{fill:var(--grey)}
+.chart .r1{fill:var(--range-1)}.chart .r2{fill:var(--range-2)}
+.chart .r3{fill:var(--range-3)}.chart .r4{fill:var(--range-4)}
+.chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}
+.chart .tick{stroke:var(--text);stroke-width:1.5}
+.chart .finish{fill:var(--range-2)}
+.chart .target{stroke:var(--text);stroke-width:2}
+.chart .axis{stroke:var(--line-strong)}
+.chart .scope{fill:none;stroke:var(--muted);stroke-dasharray:4 3}
+.chart .done{fill:none;stroke:var(--text);stroke-width:2}
+.chart circle.scope{fill:var(--muted);stroke:none}.chart circle.done{fill:var(--text);stroke:none}
+.chart .gap{fill:var(--range-1)}
+.chart .empty{stroke:var(--line)}
+.axis-label{font:11px var(--font-sans);fill:var(--muted)}</style></head><body><main>
 <h1>Example Synthetic Team</h1>
 <p class="meta">Data as of 2026-11-25 08:10 CET · Built 2026-11-25 11:00 CET</p>
 <p class="banner" id="stale-check" role="alert" hidden data-stale-after="2026-11-25T14:07:00+01:00" data-built="2026-11-25 11:00 CET"></p>

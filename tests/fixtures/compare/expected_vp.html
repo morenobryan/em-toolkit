@@ -32,6 +32,26 @@ ul.metrics li{padding:6px 0;border-top:1px solid var(--line)}
 svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
 svg.spark circle{fill:currentColor}
+svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
+.chart .band{fill:var(--range-1)}
+.chart .line{fill:none;stroke:var(--muted);stroke-width:1.5}
+.chart .pt{fill:var(--muted)}
+.chart .threshold{stroke:var(--line-strong);stroke-dasharray:3 3}
+.chart .last.red{fill:var(--red)}.chart .last.yellow{fill:var(--amber)}
+.chart .last.green{fill:var(--green)}.chart .last.grey{fill:var(--grey)}
+.chart .r1{fill:var(--range-1)}.chart .r2{fill:var(--range-2)}
+.chart .r3{fill:var(--range-3)}.chart .r4{fill:var(--range-4)}
+.chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}
+.chart .tick{stroke:var(--text);stroke-width:1.5}
+.chart .finish{fill:var(--range-2)}
+.chart .target{stroke:var(--text);stroke-width:2}
+.chart .axis{stroke:var(--line-strong)}
+.chart .scope{fill:none;stroke:var(--muted);stroke-dasharray:4 3}
+.chart .done{fill:none;stroke:var(--text);stroke-width:2}
+.chart circle.scope{fill:var(--muted);stroke:none}.chart circle.done{fill:var(--text);stroke:none}
+.chart .gap{fill:var(--range-1)}
+.chart .empty{stroke:var(--line)}
+.axis-label{font:11px var(--font-sans);fill:var(--muted)}
 .tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}.vp th,.vp td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}.vp caption{text-align:left;font-weight:600;padding:8px 0 4px}.focus{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:0 0 16px}.focus h2{margin:0 0 4px;font-size:1.125rem}.vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}.subtitle{margin:0 0 4px;color:var(--muted)}@media (max-width:600px){.vp{table-layout:auto;min-width:30rem}}</style></head><body><main>
 <h1>Example Synthetic Team</h1>
 <p class="subtitle">Team comparison</p>
