@@ -85,6 +85,9 @@ def _health(**changes: Rating) -> dict[str, Rating]:
     return {s: changes.get(s, ("green", "flat")) for s in _SLUGS}
 
 
+# Tuned for seeds 1-5 (tests/test_demo_generate.py, EM_DEMO_SEEDS=1): Atlas after-hours share .02, so no
+# week of ~45 PR events can reach the red band by chance (at .04, seed 2 hit 16% in one week); review_hours 2
+# (was 4), after which seed 4 no longer lands a one-week review-wait spike beyond the upper limit.
 ATL = TeamStory(
     key="ATL", name="Atlas", team_id="demo-team-atl", repo="demo-org/atlas-app", estimates="fibonacci",
     people=(
@@ -98,8 +101,8 @@ ATL = TeamStory(
                      lead="calm-heron", unit="points"),
     ),
     completed_projects=2,
-    cycle_days=2.5, recent_cycle_days=2.5, review_hours=4, recent_review_hours=4,
-    after_hours=.04, recent_after_hours=.04, carryover=.08, recent_carryover=.08,
+    cycle_days=2.5, recent_cycle_days=2.5, review_hours=2, recent_review_hours=2,
+    after_hours=.02, recent_after_hours=.02, carryover=.08, recent_carryover=.08,
     mid_cycle_adds=.10, recent_mid_cycle_adds=.10,
     deploys_per_week=6, incidents=3, quiet_incident_weeks=6,
     health=_health(fun=("green", "up")), overdue_items=0, stale_tickets=0,

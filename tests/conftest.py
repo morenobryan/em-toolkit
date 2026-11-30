@@ -64,3 +64,22 @@ def pytest_configure(config):
 def _compare_secret(monkeypatch):
     """A test that changes or removes the variable gets it back afterwards."""
     monkeypatch.setenv("EM_COMPARE_SECRET", TEST_COMPARE_SECRET)
+
+
+@pytest.fixture(scope="session")
+def demo_sandbox(tmp_path_factory):
+    """One demo sandbox (seed 1, at NOW) shared by the demo test modules, plus its regeneration bytes."""
+    from types import SimpleNamespace
+
+    from em.demo.generate import generate
+
+    base = tmp_path_factory.mktemp("demo-sandbox")
+    cfg = base / "cfg"
+    cfg.mkdir()
+    out = base / "demo"
+    now_arg = NOW.isoformat()
+    res = generate(out, 1, NOW, False, cfg, now_arg=now_arg)
+    first = snapshot_bytes(out)
+    generate(out, 1, NOW, True, cfg, now_arg=now_arg)
+    return SimpleNamespace(out=out, config=res.config, data=res.data, steps=res.steps, teams=res.teams,
+                           now_arg=now_arg, first=first, second=snapshot_bytes(out))

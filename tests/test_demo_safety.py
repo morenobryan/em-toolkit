@@ -14,6 +14,15 @@ def _storage(config_dir: Path, local_path: str) -> None:
     (config_dir / "storage.yaml").write_text(f"owner: x\nrepo: y\nlocal_path: {local_path}\n")
 
 
+@pytest.fixture(autouse=True)
+def _light_generate(monkeypatch):
+    """These tests are about the target folder, not the content: generate no teams (the full build takes ~40 s)."""
+    import em.demo.generate as gen
+
+    monkeypatch.setattr(gen, "OWN_TEAMS", ())
+    monkeypatch.setattr(gen, "tour_steps", lambda *a, **k: [])
+
+
 @pytest.fixture
 def cfg(tmp_path):
     """A config dir whose storage.yaml protects <tmp>/realdata."""
@@ -82,7 +91,7 @@ def test_force_removes_only_owned_entries(tmp_path, cfg):
     r = _run(out, cfg, "--force")
     assert r.exit_code == 0, r.output
     assert not (out / "config" / "old.yaml").exists() and not (out / "data" / "stale").exists()
-    assert not (out / "TOUR.md").exists()
+    assert (out / "TOUR.md").read_text() != "old"  # replaced by the new tour
     assert (out / "pages" / "a.html").exists()
 
 

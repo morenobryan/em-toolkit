@@ -5,7 +5,6 @@ import pytest
 
 from em.ceremonies.config import load_ceremonies
 from em.config import load_team
-from em.demo.generate import generate
 from em.compute import build_context
 from em.demo.stories import LONG_LEAVE_DAYS, OWN_TEAMS
 from em.demo.world import build_team
@@ -29,17 +28,13 @@ TODAY = date(2026, 11, 24)
 
 
 @pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    base = tmp_path_factory.mktemp("sandbox")
-    cfg = base / "cfg"
-    cfg.mkdir()
-    out = base / "demo"
-    generate(out, 1, NOW, False, cfg)
-    return out
+def built(demo_sandbox):
+    return demo_sandbox.out
 
 
 def test_layout(built):
-    assert sorted(p.name for p in built.iterdir()) == [".em-demo", "config", "data"]
+    top = sorted(p.name for p in built.iterdir() if p.name != "pages")  # pages/ appears once the tour steps have run
+    assert top == [".em-demo", "TOUR.md", "config", "data"]
     assert sorted(p.name for p in (built / "config").iterdir()) == ["dora_bands_2024.yaml", "health.yaml", "metrics.yaml"]
     assert sorted(p.stem for p in (built / "data/config/teams").glob("*.yaml")) == ["atl", "bor", "cob", "dun"]
 
