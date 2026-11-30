@@ -232,3 +232,26 @@ def test_pull_failure_without_a_conflict_is_reported_generically(tmp_path, monke
         pull(storage_at(path), remote_url=str(remote))
     assert "conflict" not in str(err.value) and "could not update the data repo" in str(err.value)
     assert ("rebase", f"origin/{BRANCH}") in calls  # rebased onto the fetched branch
+
+
+def test_push_gives_the_pull_commit_the_push_message(tmp_path):
+    """M7: local data `pull` committed ("Local data before pull") is published under the push message."""
+    remote = bare_repo(tmp_path)
+    path = pull(storage_at(tmp_path / "data"), remote_url=str(remote))
+    (path / "local").write_text("data")
+    pull(storage_at(path), remote_url=str(remote))
+    assert git(path, "log", "-1", "--format=%s").strip() == "Local data before pull"
+    assert push(storage_at(path), "sync: 2026-11-30") is True
+    assert git(remote, "log", "-1", "--format=%s", BRANCH).strip() == "sync: 2026-11-30"
+    assert "Local data before pull" not in git(remote, "log", "--format=%s", BRANCH)
+
+
+def test_sqlite_journals_are_never_committed(tmp_path):
+    """M8: a crash can leave the cache's journal files behind; push skips them."""
+    remote = bare_repo(tmp_path)
+    a = clone(remote, tmp_path / "a")
+    for name in ("cache.sqlite-journal", "cache.sqlite.123.tmp-journal", "cache.sqlite.123.tmp"):
+        (a / name).write_text("x")
+    (a / "state.json").write_text("{}\n")
+    assert push(storage_at(a), "m") is True
+    assert remote_files(remote) == {"README", "state.json"}

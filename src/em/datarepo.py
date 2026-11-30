@@ -12,8 +12,10 @@ from pathlib import Path
 from em.config import StorageConfig
 
 GIT = ["git"]
-# The cache, a cache rebuild a crash left behind, and an interrupted atomic_write's temp file.
-LOCAL_EXCLUDES = ("cache.sqlite", "cache.sqlite.*.tmp", ".*.tmp")
+# The cache, its SQLite journals, a cache rebuild a crash left behind, and an interrupted atomic_write temp file.
+LOCAL_EXCLUDES = ("cache.sqlite", "cache.sqlite.*.tmp", ".*.tmp", "cache.sqlite*-journal",
+                  "cache.sqlite*.tmp-journal")
+PULL_COMMIT_MESSAGE = "Local data before pull"
 
 
 class DataRepoError(Exception):
@@ -50,7 +52,7 @@ def pull(storage: StorageConfig, remote_url: str | None = None) -> Path:
             # A sync may have written data that is not pushed yet (M3): commit it locally, as push
             # does, then rebase it onto the remote. A conflict aborts the rebase, so nothing is
             # lost and no conflict marker is left for the next push to publish.
-            _commit_local(path, "Local data before pull", storage.sign_commits)
+            _commit_local(path, PULL_COMMIT_MESSAGE, storage.sign_commits)
             try:
                 _git(path, "rebase", f"origin/{branch}", sign=storage.sign_commits)  # fetched above
             except subprocess.CalledProcessError as e:
@@ -110,6 +112,9 @@ def push(storage: StorageConfig, message: str) -> bool:
             if ahead.returncode != 0 or ahead.stdout.strip() == "0":
                 return False
             dirty = True
+            if _git(path, "log", "-1", "--format=%s", check=False).stdout.strip() == PULL_COMMIT_MESSAGE:
+                # the commit `pull` made of local data is still unpublished: it gets the push message
+                _git(path, "commit", "--amend", "-m", message, sign=storage.sign_commits)
     except subprocess.CalledProcessError as e:
         raise _fail("commit", e) from e
     try:
