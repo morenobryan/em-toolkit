@@ -118,8 +118,8 @@ def test_forecast_bar_band_and_target():
 
 def test_forecast_bar_beyond_and_no_target():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=date(2027, 3, 1), p85=None)
-    assert 'class="finish beyond"' in svg and ">beyond<" in svg and '<line class="target"' not in svg
-    assert ">beyond<" in forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=None)
+    assert 'class="finish beyond"' in svg and "P85 beyond" in svg and '<line class="target"' not in svg
+    assert "finish beyond 2 years" in forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=None)
 
 
 def test_burnup_lines_and_gap():
@@ -153,9 +153,54 @@ def test_charts_are_deterministic():
 def test_forecast_bar_target_not_after_today_has_no_colliding_labels():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 11, 20),
                        p50=date(2026, 12, 10), p85=date(2026, 12, 20))
-    assert svg.count("<text") == 1 and "2026-11-20" in svg and "2026-11-30" in svg and _coords_inside(svg)
+    assert svg.count("2026-11-30") == 1 and "today" not in svg and "· target 2026-11-20" in svg and _coords_inside(svg)
 
 
 def test_forecast_bar_p85_without_p50_still_draws_the_finish():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=date(2027, 1, 8))
-    assert '<rect class="finish"' in svg and _coords_inside(svg)
+    assert 'class="finish marker"' in svg and _coords_inside(svg)
+
+
+def _w(svg: str, cls: str) -> float:
+    return float(re.search(rf'<rect class="{cls}"[^>]*width="([\d.]+)"', svg).group(1))
+
+
+def test_forecast_bar_beyond_shows_zone_label_and_target():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=None, p85=None)
+    assert 'class="finish beyond"' in svg and "finish beyond 2 years" in svg
+    assert '<line class="target"' in svg and "2027-01-15" in svg and _coords_inside(svg)
+    assert _w(svg, "finish beyond") > 100
+
+
+def test_forecast_bar_p50_only_label():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=date(2027, 2, 1), p85=None)
+    assert "P50 2027-02-01, P85 beyond" in svg and _coords_inside(svg)
+
+
+def test_forecast_bar_zero_spread_marker():
+    d = date(2027, 1, 8)
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=d, p85=d)
+    assert _w(svg, "finish marker") >= 6 and "finish 2027-01-08" in svg and _coords_inside(svg)
+
+
+def test_forecast_bar_finish_past_target_is_darker():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 1),
+                       p50=date(2027, 1, 20), p85=date(2027, 2, 20))
+    assert 'class="finish late"' in svg and _coords_inside(svg)
+    ok = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 3, 1),
+                      p50=date(2027, 1, 20), p85=date(2027, 2, 20))
+    assert 'class="finish late"' not in ok and 'class="finish"' in ok
+
+
+def test_trend_bridge_joins_sparse_points():
+    vals = [0.5, None, None, 0.4, None, 0.3]
+    plain = trend_chart(vals, label="x", slots=6)
+    bridged = trend_chart(vals, label="x", slots=6, bridge=True, rules=True, domain=(0, 1))
+    assert "<polyline" not in plain and 'class="line bridge"' in bridged and "bridge" not in plain
+    pts = re.search(r'class="line bridge" points="([^"]+)"', bridged).group(1).split()
+    assert len(pts) == 3 and 'class="rule"' in bridged and _coords_inside(bridged)
+
+
+def test_burnup_clamps_negative_scope():
+    svg = burnup_chart(label="b", weeks=["a", "b", "c"], done=[-1, 2, 3], scope=[-2, 4, 1])
+    assert _coords_inside(svg) and "-" not in re.search(r'<polyline class="scope" points="([^"]+)"', svg).group(1)

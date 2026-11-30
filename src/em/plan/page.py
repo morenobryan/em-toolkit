@@ -84,7 +84,9 @@ def burnup(series: ProjectSeries, remaining: float) -> dict:
     if n:
         scope[-1] = done[-1] + remaining
         for i in range(n - 1, 0, -1):
-            scope[i - 1] = scope[i] - series.added[i]
+            scope[i - 1] = max(scope[i] - series.added[i], 0.0)
+    done = [max(d, 0.0) for d in done]
+    scope = [max(v, 0.0) for v in scope]
     return {"weeks": list(series.weeks), "done": done, "scope": scope}
 
 
@@ -204,21 +206,26 @@ CSS = CSS_BASE + """
 .card{border-top:1px solid var(--line);padding:var(--s3) 0 0;margin:0 0 var(--s5)}
 .card h2{margin-top:0}
 .card p{margin:4px 0}
-.big{font-size:1.25rem;font-weight:600}
-section.project{border-top:1px solid var(--line);padding-top:var(--s3);margin-top:var(--s7);min-width:0}
+.big{font-size:2.5rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+section.project{border-top:1px solid var(--line);padding-top:var(--s3);margin-top:var(--s7);min-width:0;
+display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4) var(--s7)}
+@media (min-width:900px){section.project{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
 h2+section.project{margin-top:var(--s4)}
 section.project.red{border-top:2px solid var(--red)}
 section.project.yellow{border-top:2px solid var(--amber)}
 section.project h3{margin:0 0 var(--s1)}
 section.project p{margin:var(--s1) 0}
+.pj-text,.pj-charts{min-width:0}
 .chance{display:flex;align-items:baseline;gap:var(--s3);flex-wrap:wrap}
 .chance .big{font-size:2.5rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .chance .red,.chance .yellow,.chance .green,.chance .grey{font-size:.9375rem}
-section.project svg.chart{margin:var(--s2) 0 var(--s3)}
-section.project svg.fbar,section.project svg.burnup{width:480px;max-width:100%}
-section.project svg.trend{width:240px;max-width:100%}
+section.project svg.chart{margin:var(--s2) 0 var(--s2)}
+section.project svg.fbar,section.project svg.burnup{width:100%;max-width:560px}
+section.project svg.trend{width:100%;max-width:280px;margin-top:var(--s1)}
+section.project p.cap{font-size:.8125rem;margin:0 0 var(--s5)}
+section.project p.trend-label{margin:var(--s4) 0 0}
 ul.flags{margin:var(--s2) 0 0;padding-left:var(--s5);font-size:.875rem;color:var(--muted)}
-details.whatif{margin:0;border-top:1px solid var(--line);padding:var(--s3) 0}
+details.whatif{margin:0;background:none;border:0;border-top:1px solid var(--line);padding:var(--s3) 0}
 .controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:8px 0;font-size:.875rem}
 .controls button{min-width:28px}
 .wi{font-size:.75rem;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:4px;
@@ -336,38 +343,44 @@ def _day(iso: str | None) -> date | None:
 
 def _trend(p: dict) -> str:
     return trend_chart(p["trend"], label=f"{p['name'] or p['project_id']}: tracked chance over the last 28 days",
-                       status=STATUS_COLOUR.get(p["status"], "grey"), domain=(0.0, 1.0), slots=TREND_DAYS)
+                       status=STATUS_COLOUR.get(p["status"], "grey"), domain=(0.0, 1.0), slots=TREND_DAYS,
+                       bridge=True, rules=True, height=40)
 
 
 def _project_section(i: int, p: dict, b: dict) -> str:
     name = escape(p["name"] or p["project_id"])
     label_name = p["name"] or p["project_id"]
     colour = STATUS_COLOUR.get(p["status"], "grey")
-    parts = [
+    text = [
         f'<h3 id="pj-{i}"><a href="#wi-{i}" data-open="wi-{i}">{name}</a></h3>',
         f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>',
         f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span> '
         f'<span class="{colour}">{status_mark(colour)} {escape(STATUS_TEXT[p["status"]])}</span></p>',
     ]
+    if p["flags"]:
+        text.append('<ul class="flags">' + "".join(f'<li>{escape(f["text"])}</li>' for f in p["flags"]) + "</ul>")
+    else:
+        text.append('<p class="meta">—</p>')
+    charts = []
     if p["inputs"]:
         fin = p["finish"]
-        parts.append(forecast_bar(
+        charts.append(forecast_bar(
             label=f"{label_name}: finish 50% by {fin['p50'] or BEYOND}, 85% by {fin['p85'] or BEYOND}; "
                   f"target {p['target'] or 'none'}",
             today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
             p85=_day(fin["p85"])))
     if b["weeks"]:
-        parts.append(burnup_chart(
-            label=f"{label_name}: burn-up over {len(b['weeks'])} closed weeks, {b['done'][-1]:g} of "
+        n = len(b["weeks"])
+        charts.append(burnup_chart(
+            label=f"{label_name}: burn-up over {n} closed weeks since {b['weeks'][0]}, {b['done'][-1]:g} of "
                   f"{b['scope'][-1]:g} {p['unit']} done; scope {b['scope'][0]:g} to {b['scope'][-1]:g}",
             weeks=b["weeks"], done=b["done"], scope=b["scope"]))
-    parts.append('<p class="meta">4-week trend</p>')
-    parts.append(_trend(p))
-    if p["flags"]:
-        parts.append('<ul class="flags">' + "".join(f'<li>{escape(f["text"])}</li>' for f in p["flags"]) + "</ul>")
-    else:
-        parts.append('<p class="meta">—</p>')
-    return (f'<section class="project {colour}" aria-labelledby="pj-{i}">' + "".join(parts) + "</section>")
+        charts.append(f'<p class="meta cap">Scope reconstructed from work remaining now and scope added each '
+                      f'week · last {n} closed weeks</p>')
+    charts.append('<p class="meta trend-label">4-week trend</p>')
+    charts.append(_trend(p))
+    return (f'<section class="project {colour}" aria-labelledby="pj-{i}">'
+            f'<div class="pj-text">{"".join(text)}</div><div class="pj-charts">{"".join(charts)}</div></section>')
 
 
 def _projects(projects: list[dict], burnups: tuple[dict, ...]) -> str:

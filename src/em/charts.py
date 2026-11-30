@@ -55,7 +55,9 @@ def _svg(kind: str, w: int, h: int, label: str, body: str, *, empty: bool = Fals
 def trend_chart(values: Sequence[float | None], *, label: str, status: str = "grey",
                 band: tuple[float | None, float | None] | None = None, threshold: float | None = None,
                 domain: tuple[float, float] | None = None, slots: int | None = None,
-                width: int = 240, height: int = 56) -> str:
+                bridge: bool = False, rules: bool = False, width: int = 240, height: int = 56) -> str:
+    """`bridge` joins the points across gaps with one dashed polyline (sparse histories); `rules`
+    draws faint lines at the domain ends so a flat series reads against its scale."""
     vals = [_fin(v) for v in values]
     if not any(v is not None for v in vals):
         return _svg("trend", width, height, label, "", empty=True)
@@ -90,6 +92,10 @@ def trend_chart(values: Sequence[float | None], *, label: str, status: str = "gr
         top, bot = min(min(max(top, 0), height), min(max(bot, 0), height)), max(
             min(max(top, 0), height), min(max(bot, 0), height))
         parts.append(f'<rect class="band" x="0.0" y="{top:.1f}" width="{width:.1f}" height="{bot - top:.1f}"/>')
+    if rules and domain is not None:
+        for edge in (d0, d1):
+            ey = _n(y(edge), 0, height)
+            parts.append(f'<line class="rule" x1="0.0" y1="{ey}" x2="{width:.1f}" y2="{ey}"/>')
     if thr is not None:
         ty = _n(y(thr), 0, height)
         parts.append(f'<line class="threshold" x1="0.0" y1="{ty}" x2="{width:.1f}" y2="{ty}"/>')
@@ -104,6 +110,9 @@ def trend_chart(values: Sequence[float | None], *, label: str, status: str = "gr
             cur.append((x(i), y(v)))
     if cur:
         runs.append(cur)
+    if bridge and len([1 for r in runs for _ in r]) > 1 and len(runs) > 1:
+        allp = " ".join(f"{_n(a, 0, width)},{_n(b, 0, height)}" for r in runs for a, b in r)
+        parts.append(f'<polyline class="line bridge" points="{allp}"/>')
     for k, run in enumerate(runs):
         if len(run) > 1:
             pts_s = " ".join(f"{_n(a, 0, width)},{_n(b, 0, height)}" for a, b in run)
@@ -169,47 +178,73 @@ def range_strip(*, label: str, ours: float | None, bands: Sequence[tuple[float |
 
 def forecast_bar(*, label: str, today: date, target: date | None, p50: date | None, p85: date | None,
                  width: int = 480, height: int = 56) -> str:
+    """Today to the finish range, with the target as a line. The finish is always drawn: a range
+    (darker when the median lands after the target), a 6px marker when P50 and P85 coincide, or a
+    "beyond" zone to the right when the forecast does not finish inside the horizon."""
     pad = 8
-    end = max([today + timedelta(days=14)] + [d for d in (target, p85 or p50) if d is not None])
-    span = (end - today).days
-    total = span * 1.1
+    if p50 is None and p85 is not None:  # a P85 alone is a single finish date
+        p50 = p85
+    beyond = p50 is None or p85 is None
+    anchor = max([today] + [d for d in (target, p50) if d is not None])
+    if beyond:
+        end = anchor + timedelta(days=max(14, round(0.4 * (anchor - today).days)))
+    else:
+        end = max([today + timedelta(days=14), p85] + ([target] if target else []))
+    span = max((end - today).days, 1)
+    total = span if beyond else span * 1.1
+    right = float(width - pad)
 
     def x(d: date) -> float:
-        return min(max(pad + (d - today).days / total * (width - 2 * pad), pad), width - pad)
+        return min(max(pad + (d - today).days / total * (width - 2 * pad), pad), right)
 
-    right = float(width - pad)
+    def text(cls_x: float, y: float, anchor_: str, body: str) -> str:
+        return f'<text class="axis-label" x="{cls_x:.1f}" y="{y:.1f}" text-anchor="{anchor_}">{escape(body)}</text>'
+
+    def top_label(body: str, x0: float, x1: float) -> str:
+        w = 5.6 * len(body)
+        start = min(max((x0 + x1) / 2 - w / 2, pad), max(right - w, pad))
+        return text(start, 8.0, "start", body)
+
     parts = [f'<line class="axis" x1="{pad:.1f}" y1="36.0" x2="{right:.1f}" y2="36.0"/>']
-    if p50 is None and p85 is not None:  # a P85 alone still marks where the finish lands
-        p50 = p85
-    if p50 is not None:
-        x0 = x(p50)
-        if p85 is None:
-            parts.append(f'<rect class="finish beyond" x="{x0:.1f}" y="14.0" width="{right - x0:.1f}" height="16.0"/>')
+    if beyond:
+        left = x(p50) if p50 is not None else (x(target) if target is not None and target > today else pad)
+        if p50 is None and target is None:
+            left = pad + 0.6 * (right - pad)
+        parts.append(f'<rect class="finish beyond" x="{left:.1f}" y="16.0" width="{right - left:.1f}" '
+                     f'height="14.0"/>')
+        if p50 is None:
+            parts.append(text((left + right) / 2, 26.5, "middle", "finish beyond 2 years"))
         else:
-            x1 = max(x(p85), x0)
-            parts.append(f'<rect class="finish" x="{x0:.1f}" y="14.0" width="{max(x1 - x0, 2.0):.1f}" '
-                         f'height="16.0"/>')
-    if p85 is None:
-        parts.append(f'<text class="axis-label" x="{right:.1f}" y="26.0" text-anchor="end">beyond</text>')
+            parts.append(text((left + right) / 2, 26.5, "middle", f"P50 {p50.isoformat()}, P85 beyond"))
+    else:
+        x0, x1 = x(p50), x(p85)
+        late = target is not None and p50 > target
+        cls = "finish late" if late else "finish"
+        if x1 - x0 < 6:
+            mid = min(max((x0 + x1) / 2, pad + 3), right - 3)
+            parts.append(f'<rect class="finish marker" x="{mid - 3:.1f}" y="16.0" width="6.0" height="14.0"/>')
+            parts.append(top_label(f"finish {p50.isoformat()}", mid, mid))
+        else:
+            parts.append(f'<rect class="{cls}" x="{x0:.1f}" y="16.0" width="{x1 - x0:.1f}" height="14.0"/>')
+            parts.append(top_label(f"P50 {p50.isoformat()} · P85 {p85.isoformat()}", x0, x1))
+    near = target is not None and (target <= today or x(target) - 40 < pad + 64)
     if target is not None:
         tx = x(target)
-        parts.append(f'<line class="target" x1="{tx:.1f}" y1="6.0" x2="{tx:.1f}" y2="38.0"/>')
-    if target is not None and (target <= today or x(target) - 40 < pad + 64):
-        # The target sits on or near today: one label, so the two dates cannot overlap.
-        text = f"{today.isoformat()} · target {target.isoformat()}"
-        parts.append(f'<text class="axis-label" x="{pad:.1f}" y="52.0" text-anchor="start">{text}</text>')
+        parts.append(f'<line class="target" x1="{tx:.1f}" y1="12.0" x2="{tx:.1f}" y2="38.0"/>')
+    if near:  # target on or near today: one label so the two dates cannot overlap
+        parts.append(text(pad, 52.0, "start", f"{today.isoformat()} · target {target.isoformat()}"))
     else:
-        parts.append(f'<text class="axis-label" x="{pad:.1f}" y="52.0" text-anchor="start">'
-                     f'{today.isoformat()}</text>')
-    if target is not None and not (target <= today or x(target) - 40 < pad + 64):
-        parts.append(f'<text class="axis-label" x="{min(max(x(target), 40), width - 40):.1f}" y="52.0" '
-                     f'text-anchor="middle">{target.isoformat()}</text>')
+        parts.append(text(pad, 52.0, "start", today.isoformat()))
+        if target is not None:
+            parts.append(text(min(max(x(target), 40), width - 40), 52.0, "middle", target.isoformat()))
     return _svg("fbar", width, height, label, "".join(parts))
 
 
 def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], scope: Sequence[float],
                  width: int = 480, height: int = 140) -> str:
     n = min(len(weeks), len(done), len(scope))
+    done = [max(float(v), 0.0) if _fin(v) is not None else v for v in done]
+    scope = [max(float(v), 0.0) if _fin(v) is not None else v for v in scope]
     idx = [i for i in range(n) if _fin(done[i]) is not None and _fin(scope[i]) is not None]
     if not idx:
         return _svg("burnup", width, height, label, "", empty=True)

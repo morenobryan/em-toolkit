@@ -235,6 +235,8 @@ def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
 
 def test_burnup_scope_reconstructs_from_remaining():
     s = ProjectSeries(weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1.0, 2.0, 0.0], added=[0.0, 1.0, 2.0])
+    desc = ProjectSeries(weeks=["a", "b"], done=[1.0, 0.0], added=[0.0, 5.0])
+    assert burnup(desc, 1.0)["scope"] == [0.0, 2.0] and min(burnup(desc, -9.0)["done"]) >= 0
     assert burnup(s, 4.0) == {"weeks": s.weeks, "done": [1.0, 3.0, 3.0], "scope": [4.0, 5.0, 7.0]}
     assert burnup(ProjectSeries(weeks=[], done=[], added=[]), 3.0) == {"weeks": [], "done": [], "scope": []}
 
@@ -284,3 +286,10 @@ def test_every_status_mark_sits_beside_its_word(tmp_path):
     assert marks >= 2
     found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> [a-zA-Z ]+</span>', body)
     assert len(found) == marks
+
+
+def test_project_section_layout_and_caption(tmp_path):
+    _, page = _build(tmp_path)
+    assert page.count('<div class="pj-text">') == 2 and page.count('<div class="pj-charts">') == 2
+    assert page.count("Scope reconstructed from work remaining now and scope added each week · last ") == 2
+    assert " closed weeks since 20" in page
