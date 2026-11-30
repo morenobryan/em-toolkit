@@ -87,7 +87,16 @@ def test_trend_lone_interior_point_is_a_dot():
 def test_strip_bands_ours_and_tick():
     svg = range_strip(label="Cycle time", ours=7.5, bands=[(3.1, 5.6, 1)], tick=3.1, ours_status="red")
     assert '<rect class="r1"' in svg and '<line class="tick"' in svg and 'class="ours red"' in svg
+    assert '<rect class="track"' in svg and '<circle class="ours red"' in svg
+    assert '<line class="link"' in svg  # ours is outside the band: a connector shows the gap
     assert _coords_inside(svg)
+
+
+def test_strip_no_connector_inside_band_and_dot_for_zero_width_range():
+    inside = range_strip(label="x", ours=4.0, bands=[(3.0, 5.0, 2)])
+    assert 'class="link"' not in inside
+    zero = range_strip(label="x", ours=0.0, bands=[(0.0, 0.0, 2)], tick=0.0)
+    assert '<circle class="r2"' in zero and '<rect class="r2"' not in zero and _coords_inside(zero)
 
 
 def test_strip_open_ended_bands_reach_the_edges():
@@ -96,7 +105,7 @@ def test_strip_open_ended_bands_reach_the_edges():
 
 
 def test_strip_without_ours_or_values():
-    assert '<rect class="ours' not in range_strip(label="x", ours=None, bands=[(1, 2, 1)])
+    assert 'class="ours' not in range_strip(label="x", ours=None, bands=[(1, 2, 1)])
     assert 'aria-label="x: no data"' in range_strip(label="x", ours=None, bands=[])
 
 

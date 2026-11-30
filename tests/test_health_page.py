@@ -14,7 +14,7 @@ from em.dashboard_config import Area, HealthConfig, MetricRef
 from em.render import FONT_LINK
 from em.compute import BANDS_FILE
 from em.health.page import build_model, dora_strip_bands, render_html, render_json
-from em.stats.bands import load_bands
+from em.stats.bands import Bands, load_bands
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -448,3 +448,42 @@ def test_learning_rows_have_range_strips(tmp_path):
     assert sec.count('<svg class="chart strip"') == 2  # one table row, one gap
     assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days; top quarter 3.1 days"' in sec
     assert 'class="ours red"' in sec and "<th>Teams</th>" in sec
+    assert "Bar = company middle half · tick = top quarter · dot = ours" in sec
+
+
+def test_dora_strip_bands_tolerates_malformed_bands():
+    for raw in (None, [], "x", {"deploy_frequency": None}, {"deploy_frequency": [1]},
+                {"deploy_frequency": {"elite": None, "high": {"min": 1}, "medium": {"min": 0.2}}}):
+        assert dora_strip_bands(Bands(raw=raw), "dora.deploy_frequency") is None
+
+
+def test_build_model_survives_bad_bands_and_skips_non_monotone(tmp_path):
+    plain = render_json(model(tmp_path))
+    for raw in (None, {"deploy_frequency": None},
+                {"deploy_frequency": {"elite": {"min": 1}, "high": {"min": 5}, "medium": {"min": 0.23}}}):
+        m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=Bands(raw=raw))
+        assert m.band_strips is None and 'class="chart strip"' not in render_html(m)
+        assert render_json(m) == plain
+
+
+def test_dora_strip_ours_colour(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    strip = html[html.index('<svg class="chart strip"'):]
+    strip = strip[:strip.index("</svg>")]
+    assert '<circle class="ours yellow"' in strip  # this metric is coloured yellow on the page
+
+
+def test_cli_dashboard_build_with_missing_or_empty_bands(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    base = ["dashboard", "build", "--json", "--config", str(config), "--data", str(data),
+            "--now", "2026-11-25T10:00:00Z"]
+    (config / BANDS_FILE).unlink(missing_ok=True)
+    r0 = runner.invoke(app, base)
+    assert r0.exit_code == 0, r0.output
+    (config / BANDS_FILE).write_text("", encoding="utf-8")
+    r1 = runner.invoke(app, base)
+    assert r1.exit_code == 0 and r1.output == r0.output
+    (config / BANDS_FILE).write_text("- a\n- b\n", encoding="utf-8")
+    r2 = runner.invoke(app, base)
+    assert r2.exit_code == 0 and r2.output == r0.output

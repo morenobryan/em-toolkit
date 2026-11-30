@@ -73,7 +73,8 @@ def dora_strip_bands(bands: Bands, metric_id: str) -> tuple[tuple[float | None, 
     """Four bands (lo, hi, level 1=low..4=elite) in ascending value order, or None when the metric has no
     table or its cluster edges are not strictly ordered (Ruling D3)."""
     key = BANDED.get(metric_id)
-    table = bands.raw.get(key) if key else None
+    raw = bands.raw if isinstance(bands.raw, dict) else {}
+    table = raw.get(key) if key else None
     if not isinstance(table, dict):
         return None
     edges, kinds = [], set()
@@ -176,10 +177,13 @@ def render_json(model: DashboardModel) -> str:
 LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
                 ".learning table{border-collapse:collapse;width:100%}"
                 ".learning th,.learning td{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}"
-                ".learning td.rng{white-space:nowrap}.learning td.rng svg.chart{width:200px;margin-bottom:2px}"
+                ".learning th,.learning td{padding:var(--s3) 12px}.learning td.rng span{display:inline-block;vertical-align:middle}"
+                ".learning td.rng svg.chart{display:inline-block;vertical-align:middle;width:176px;margin-right:12px;flex:none}"
+                ".learning .key{margin-top:0}"
                 ".learning td span.red,.learning td span.green{white-space:nowrap}"
-                ".learning ul.metrics li{display:block}.learning ul.metrics li svg.strip{width:240px;margin:var(--s2) 0}")
+                ".learning ul.metrics li{display:block}.learning ul.metrics li svg.strip{width:240px;margin:var(--s2) 0 var(--s3)}")
 
+LEARNING_KEY = "Bar = company middle half · tick = top quarter · dot = ours"
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
@@ -329,7 +333,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             tq_value = m["p25"] if m["direction"] == "lower_better" else m["p75"]
             tq = d.fmt_value(tq_value, mid, u, sig=d.COMPANY_SIGNIFICANT)
             strip = range_strip(label=strip_label(metric_name(mid), ours, rng, tq), ours=m["ours"],
-                                bands=[(m["p25"], m["p75"], 2)], tick=tq_value,
+                                bands=[(m["p25"], m["p75"], 3)], tick=tq_value,
                                 ours_status={"worse": "red"}.get(m["position"]))
             word = escape(d.POSITION_WORDS.get(m["position"], ""))
             mark = {"worse": "red", "better": "green"}.get(m["position"])
@@ -347,7 +351,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
         rng = d.fmt_range(r["p25"], r["p75"], mid, u)
         tq = d.fmt_value(g["top_quarter"], mid, u, sig=d.COMPANY_SIGNIFICANT)
         strip = range_strip(label=strip_label(metric_name(mid), ours, rng, tq), ours=g["ours"],
-                            bands=[(r["p25"], r["p75"], 2)], tick=g["top_quarter"], ours_status="red")
+                            bands=[(r["p25"], r["p75"], 3)], tick=g["top_quarter"], ours_status="red")
         gaps.append(f'<li><span class="id">{escape(metric_name(mid))}</span>: ours {ours}; company range '
                     f'{rng}; top-quarter teams: {tq}{strip}'
                     f'<span class="reason">{escape(g["why"])}</span><span class="reason">{escape(g["practice"])}</span></li>')
@@ -360,6 +364,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
         meta.append(escape(d.excluded_text(learning["excluded_teams"])))
     return ('<section class="learning"><h2>Learning from other teams</h2>\n'
             f'<p class="meta">{" · ".join(meta)}</p>\n'
+            f'<p class="meta key">{escape(LEARNING_KEY)}</p>\n'
             '<div class="tw"><table><thead><tr><th>Metric</th><th>Ours</th><th>Company range</th><th>Teams</th>'
             f'<th>Position</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>\n'
             + (f'<h3>Biggest gaps</h3>\n<ul class="metrics">{"".join(gaps)}</ul>\n' if gaps else "")

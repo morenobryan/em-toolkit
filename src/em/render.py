@@ -74,7 +74,9 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 .chart .r1{fill:var(--range-1)}.chart .r2{fill:var(--range-2)}
 .chart .r3{fill:var(--range-3)}.chart .r4{fill:var(--range-4)}
 .chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}
-.chart .tick{stroke:var(--text);stroke-width:1.5}
+.chart .track{fill:var(--range-1)}
+.chart .link{stroke:var(--muted);stroke-width:1}
+.chart .tick{stroke:var(--muted);stroke-width:2;stroke-dasharray:3 2}
 .chart .finish{fill:var(--range-2)}
 .chart .target{stroke:var(--text);stroke-width:2}
 .chart .axis{stroke:var(--line-strong)}

@@ -125,7 +125,7 @@ def range_strip(*, label: str, ours: float | None, bands: Sequence[tuple[float |
     if not nums:
         return _svg("strip", width, height, label, "", empty=True)
     lo, hi = _domain(min(nums), max(nums))
-    pad = (hi - lo) * 0.1
+    pad = (hi - lo) * 0.06
     d0, d1 = lo - pad, hi + pad
     if all(v >= 0 for v in nums):
         d0 = max(d0, 0.0)
@@ -133,22 +133,37 @@ def range_strip(*, label: str, ours: float | None, bands: Sequence[tuple[float |
     def x(v: float) -> float:
         return (v - d0) / (d1 - d0) * width
 
-    parts = []
+    parts = [f'<rect class="track" x="0.0" y="8.0" width="{width:.1f}" height="4.0"/>']
+    spans = []
     for b_lo, b_hi, level in bands:
         a = _fin(b_lo)
         b = _fin(b_hi)
         xa = 0.0 if a is None else min(max(x(a), 0), width)
         xb = float(width) if b is None else min(max(x(b), 0), width)
         xa, xb = min(xa, xb), max(xa, xb)
+        spans.append((xa, xb))
         lvl = min(max(int(level), 1), 4)
-        parts.append(f'<rect class="r{lvl}" x="{xa:.1f}" y="6.0" width="{xb - xa:.1f}" height="8.0"/>')
+        if a is not None and b is not None and xb - xa < 1.0:  # zero-width range: a dot, not a lone tick
+            parts.append(f'<circle class="r{lvl}" cx="{min(max(xa, 3.5), width - 3.5):.1f}" cy="10.0" r="3.5"/>')
+        else:
+            parts.append(f'<rect class="r{lvl}" x="{xa:.1f}" y="6.0" width="{xb - xa:.1f}" height="8.0"/>')
+    ox = None
+    if o is not None:
+        ox = min(max(x(o), 4.0), width - 4.0)
+        if spans:
+            near = None
+            if ox < min(a for a, _ in spans):
+                near = min(a for a, _ in spans)
+            elif ox > max(b for _, b in spans):
+                near = max(b for _, b in spans)
+            if near is not None:
+                parts.append(f'<line class="link" x1="{ox:.1f}" y1="10.0" x2="{near:.1f}" y2="10.0"/>')
     if t is not None:
         tx = _n(x(t), 0, width)
-        parts.append(f'<line class="tick" x1="{tx}" y1="2.0" x2="{tx}" y2="18.0"/>')
-    if o is not None:
-        ox = min(max(x(o) - 1.5, 0), width - 3)
+        parts.append(f'<line class="tick" x1="{tx}" y1="1.0" x2="{tx}" y2="19.0"/>')
+    if ox is not None:
         cls = f"ours {ours_status}" if ours_status in _STATUSES else "ours"
-        parts.append(f'<rect class="{cls}" x="{ox:.1f}" y="1.0" width="3.0" height="18.0"/>')
+        parts.append(f'<circle class="{cls}" cx="{ox:.1f}" cy="10.0" r="4.0"/>')
     return _svg("strip", width, height, label, "".join(parts))
 
 
