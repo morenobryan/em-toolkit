@@ -2,8 +2,8 @@
 
 `build_team` writes each issue's history (assignee, state, cycle and estimate events) from the
 team's story and a seed. `issue_as_of` replays that history to any moment, and `world_as_of` does
-it for whole teams (used for the weekly snapshots). Projects, PRs, reviews and deploys are added
-to the world by later steps; here those lists stay empty."""
+it for whole teams (used for the weekly snapshots). Projects and the stuck issue come from `em.demo.projects`; PRs, reviews
+and deploys are added to the world by later steps."""
 
 from __future__ import annotations
 
@@ -118,6 +118,7 @@ class TeamWorld:
     reviews: list[PrReview] = field(default_factory=list)
     deploys: list[Deploy] = field(default_factory=list)
     stuck_issue_key: str | None = None
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def records(self) -> list[Record]:
         lists = (self.issues, self.events, self.comments, self.cycles, self.states, self.labels,
@@ -216,7 +217,7 @@ def world_as_of(worlds: Iterable[TeamWorld], at: datetime) -> dict[type[Record],
 
 
 @dataclass
-class _Draft:
+class Draft:
     created: datetime
     creator: str  # person id
     assignee: str | None
@@ -226,7 +227,9 @@ class _Draft:
     labels: list[str]
     changes: list[tuple[datetime, str, object, object, str | None]]  # at, kind, from, to, actor person id
     comment: datetime | None = None
-    stuck: bool = False
+    project_id: str | None = None
+    milestone_id: str | None = None
+    sort_order: float | None = None
 
 
 class _Ctx:
@@ -296,7 +299,7 @@ def _labels(rng: random.Random) -> list[str]:
     return [rng.choices([n for n, _ in WORK_LABELS], weights=[w for _, w in WORK_LABELS])[0]]
 
 
-def _done_draft(ctx: _Ctx, rng: random.Random, p: PersonStory, week: int, creator_pool: list[str]) -> _Draft:
+def _done_draft(ctx: _Ctx, rng: random.Random, p: PersonStory, week: int, creator_pool: list[str]) -> Draft:
     s = ctx.story
     ago = ctx.week_now - week
     done = ctx.working_time(rng, week)
@@ -333,7 +336,7 @@ def _done_draft(ctx: _Ctx, rng: random.Random, p: PersonStory, week: int, creato
     comment = start + (done - start) * rng.random() if rng.random() < 0.30 else None
     creator = rng.choice(creator_pool)
     changes.append((created, "assignee", None, f"lin-{p.id}", creator))
-    return _Draft(created=created, creator=creator, assignee=p.id, state="todo", estimate=estimate,
+    return Draft(created=created, creator=creator, assignee=p.id, state="todo", estimate=estimate,
                   cycle=cycle_id, labels=_labels(rng), changes=changes, comment=comment)
 
 
@@ -346,54 +349,47 @@ def _working_days_back(ctx: _Ctx, n: int) -> date:
     return d
 
 
-def _open_drafts(ctx: _Ctx, rng: random.Random, creator_pool: list[str]) -> list[_Draft]:
+def _open_drafts(ctx: _Ctx, rng: random.Random, creator_pool: list[str]) -> list[Draft]:
     s, now = ctx.story, ctx.now
-    drafts: list[_Draft] = []
+    drafts: list[Draft] = []
     current = ctx.cycles[ctx.cycle_index(now)]
     lo, hi = ctx.today + timedelta(days=LONG_LEAVE_DAYS[0]), ctx.today + timedelta(days=LONG_LEAVE_DAYS[1])
     for p in s.people:
         if p.role == "long_leave" and lo <= ctx.today <= hi:
             continue
-        stuck = p.role == "stuck"
-        for n in range(rng.randint(1, 2)):
-            if stuck and n == 0:
-                start = ctx.at(ctx.today - timedelta(days=20), 10, rng.randrange(60))
-            else:
-                day = _working_days_back(ctx, rng.randint(0, 3))
-                start = ctx.at(day, rng.randint(9, 17), rng.randrange(60))
-                if start > now - timedelta(hours=1):
-                    start = now - timedelta(hours=rng.uniform(1, 4))
+        for _n in range(rng.randint(1, 2)):  # the stuck person's long-running issue comes from add_stuck_issue
+            day = _working_days_back(ctx, rng.randint(0, 3))
+            start = ctx.at(day, rng.randint(9, 17), rng.randrange(60))
+            if start > now - timedelta(hours=1):
+                start = now - timedelta(hours=rng.uniform(1, 4))
             home = ctx.cycles[ctx.cycle_index(start)]
             created = min(home.starts_at - timedelta(days=3), start - timedelta(days=1))
             changes: list[tuple[datetime, str, object, object, str | None]] = [
                 (start, "state", "todo", "in-progress", p.id), (created, "assignee", None, f"lin-{p.id}", rng.choice(creator_pool))]
             state = "in-progress"
-            if not stuck and now - start > timedelta(days=2) and rng.random() < 0.3:
+            if now - start > timedelta(days=2) and rng.random() < 0.3:
                 changes.append((start + (now - start) * ACTIVE_SHARE, "state", "in-progress", "in-review", p.id))
-            if stuck and n == 0:
-                for c in ctx.cycles[ctx.cycle_index(start) + 1:ctx.cycle_index(now) + 1]:
-                    changes.append((c.starts_at + timedelta(hours=1), "cycle", ctx.cycles[c.number - 2].id, c.id, None))
             est = None if s.estimates == "none" else float(rng.choices(list(POINTS), weights=list(POINTS.values()))[0])
-            drafts.append(_Draft(created=created, creator=changes[1][4], assignee=p.id, state=state, estimate=est,
-                                 cycle=home.id, labels=_labels(rng), changes=changes, stuck=stuck and n == 0))
+            drafts.append(Draft(created=created, creator=changes[1][4], assignee=p.id, state=state, estimate=est,
+                                 cycle=home.id, labels=_labels(rng), changes=changes))
     for _ in range(10):  # Todo in the current cycle
         who = rng.choice(creator_pool) if rng.random() < 0.7 else None
         created = current.starts_at - timedelta(days=3)
         est = None if s.estimates == "none" else float(rng.choices(list(POINTS), weights=list(POINTS.values()))[0])
-        drafts.append(_Draft(created=created, creator=rng.choice(creator_pool), assignee=who, state="todo",
+        drafts.append(Draft(created=created, creator=rng.choice(creator_pool), assignee=who, state="todo",
                              estimate=est, cycle=current.id, labels=_labels(rng),
                              changes=[(created, "assignee", None, f"lin-{who}", rng.choice(creator_pool))] if who else []))
     stale = s.stale_tickets
     for n in range(8):  # Backlog
         age = rng.uniform(90, 250) if n < stale else rng.uniform(2, 60)
-        drafts.append(_Draft(created=now - timedelta(days=age, hours=rng.uniform(0, 8)), creator=rng.choice(creator_pool),
+        drafts.append(Draft(created=now - timedelta(days=age, hours=rng.uniform(0, 8)), creator=rng.choice(creator_pool),
                              assignee=None, state="backlog", estimate=None, cycle=None, labels=_labels(rng), changes=[]))
     for _ in range(3):  # Canceled, spread over the year
         week = rng.randrange(0, ctx.week_now - 1)
         created = ctx.working_time(rng, week)
         who = rng.choice([p.id for p in s.people])
         closed = created + timedelta(days=rng.uniform(2, 20))
-        drafts.append(_Draft(created=created, creator=who, assignee=who, state="todo", estimate=None, cycle=None,
+        drafts.append(Draft(created=created, creator=who, assignee=who, state="todo", estimate=None, cycle=None,
                              labels=_labels(rng),
                              changes=[(created, "assignee", None, f"lin-{who}", who), (closed, "state", "todo", "canceled", who)]))
     return drafts
@@ -403,9 +399,11 @@ def build_team(story: TeamStory, seed: int, now: datetime) -> TeamWorld:
     ctx = _Ctx(story, seed, now)
     team = team_config(story, ctx.today)
     key = story.key.lower()
-    world = TeamWorld(story=story, team=team, today=ctx.today, start=history_start(now, ctx.tz), cycles=ctx.cycles)
+    world = TeamWorld(story=story, team=team, today=ctx.today, start=history_start(now, ctx.tz), cycles=ctx.cycles, now=now)
+    from em.demo.projects import add_projects, add_stuck_issue  # projects builds on this module's drafts
+
     ids = [p.id for p in story.people]
-    drafts: list[_Draft] = []
+    drafts: list[Draft] = []
     for p in story.people:
         rng = rng_for(seed, story.key, p.id)
         for week in range(ctx.week_now):
@@ -414,35 +412,44 @@ def build_team(story: TeamStory, seed: int, now: datetime) -> TeamWorld:
     drafts += _open_drafts(ctx, rng_for(seed, story.key, "open"), ids)
 
     drafts.sort(key=lambda d: (d.created, d.assignee or "", d.state))
-    for n, d in enumerate(drafts, start=1):
-        iid, ikey = f"{key}-{n}", f"{story.key}-{n}"
-        evs = sorted(d.changes, key=lambda c: c[0])
-        out_events = []
-        for j, (when, kind, frm, to, actor) in enumerate(evs):
-            if kind == "state":
-                frm, to = _state_id(story, frm), _state_id(story, to)
-            out_events.append(IssueEvent(id=f"{iid}:h{j:02d}:{kind}", issue_id=iid, at=when, kind=kind,
-                                         from_value=frm, to_value=to,
-                                         actor_id=None if actor is None else (f"lin-{actor}" if not str(actor).startswith("lin-") else actor)))
-        base = Issue(id=iid, key=ikey, team_id=story.team_id, title="", url=f"https://linear.app/demo-org/issue/{ikey}",
-                     cycle_id=d.cycle, estimate=d.estimate, priority=None, labels=d.labels,
-                     creator_id=f"lin-{d.creator}", state_id=_state_id(story, d.state), created_at=d.created,
-                     updated_at=d.created)
-        base = base.model_copy(update={"title": _title(rng_for(seed, story.key, iid))})
-        issue = issue_as_of(base, out_events, now, team)
-        assert issue is not None
-        world.issues.append(issue)
-        world.events += out_events
-        if d.comment is not None and d.assignee:
-            world.comments.append(IssueComment(id=f"{iid}:c01", issue_id=iid, author_id=f"lin-{d.assignee}", created_at=d.comment))
-        if d.stuck:
-            world.stuck_issue_key = ikey
+    for d in drafts:
+        add_draft(world, d, rng_for(seed, story.key, f"{key}-{len(world.issues) + 1}"))
+    add_projects(world, rng_for(seed, story.key, "projects"), now)
+    add_stuck_issue(world, rng_for(seed, story.key, "stuck"), now)
     world.states = [State(id=_state_id(story, s), team_id=story.team_id, name=v[0], type=v[1]) for s, v in STATES.items()]
     world.labels = [Label(id=f"{key}-label-{n.lower().replace(' ', '-')}", name=n, team_id=story.team_id) for n in LABELS]
     world.settings = TeamSettings(id=story.team_id, estimation_type="notUsed" if story.estimates == "none" else "fibonacci",
                                   cycles_enabled=True, cycle_duration_weeks=2)
     world.users = [LinearUser(id=f"lin-{p.id}", name=p.name, email=f"{p.id}@demo.invalid") for p in story.people]
     return world
+
+
+def add_draft(world: TeamWorld, d: Draft, title_rng: random.Random) -> Issue:
+    """Turn a draft into the next numbered issue, its events and comment. The issue's final fields
+    come from `issue_as_of` at the world's `now`, the one path for every issue."""
+    story, team = world.story, world.team
+    n = len(world.issues) + 1
+    iid, ikey = f"{story.key.lower()}-{n}", f"{story.key}-{n}"
+    out_events = []
+    for j, (when, kind, frm, to, actor) in enumerate(sorted(d.changes, key=lambda c: c[0])):
+        if kind == "state":
+            frm, to = _state_id(story, frm), _state_id(story, to)
+        out_events.append(IssueEvent(id=f"{iid}:h{j:02d}:{kind}", issue_id=iid, at=when, kind=kind,
+                                     from_value=frm, to_value=to,
+                                     actor_id=None if actor is None else (f"lin-{actor}" if not str(actor).startswith("lin-") else actor)))
+    base = Issue(id=iid, key=ikey, team_id=story.team_id, title=_title(title_rng),
+                 url=f"https://linear.app/demo-org/issue/{ikey}", project_id=d.project_id,
+                 project_milestone_id=d.milestone_id, sort_order=d.sort_order,
+                 cycle_id=d.cycle, estimate=d.estimate, priority=None, labels=d.labels,
+                 creator_id=f"lin-{d.creator}", state_id=_state_id(story, d.state), created_at=d.created,
+                 updated_at=d.created)
+    issue = issue_as_of(base, out_events, world.now, team)
+    assert issue is not None
+    world.issues.append(issue)
+    world.events += out_events
+    if d.comment is not None and d.assignee:
+        world.comments.append(IssueComment(id=f"{iid}:c01", issue_id=iid, author_id=f"lin-{d.assignee}", created_at=d.comment))
+    return issue
 
 
 def _title(rng: random.Random) -> str:
