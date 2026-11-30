@@ -814,3 +814,13 @@ def test_schedules_never_use_the_detail_option():
     """--detail prints raw error text (other teams' ids and repos); unattended schedules must not ask for it."""
     for path in sorted((ROOT / "schedules").glob("*.md")):
         assert "--detail" not in path.read_text(), path.name
+
+
+def test_packet_skill_quotes_a_never_synced_data_as_of():
+    t = _skill("em-person-packet")
+    assert "`never`" in t and "data never synced" in t
+
+
+def test_setup_skill_peers_sync_failure_and_detail():
+    t = _skill("em-person-setup")
+    assert "Exit code 1 or 2 means the sync failed" in t and "`--detail`" in t and "while Bryan is present" in t
