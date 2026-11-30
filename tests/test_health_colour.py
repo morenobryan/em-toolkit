@@ -228,6 +228,20 @@ def test_sparkline_last_12_closed_values():
     assert mc.sparkline == [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, None, 15.0]
 
 
+def test_metric_colour_carries_latest_limits_and_threshold():
+    rows = [row("W40", 3, centre=5, upper=7, lower=1), row("W41", 4, centre=5, upper=8, lower=2)]
+    mc = metric_colour(ref_lower("flow.cycle_time"), rows, TODAY, cfg(), "days")
+    assert mc.limits == (2.0, 8.0) and mc.threshold is None
+    t = metric_colour(ref_threshold(), [row("W47", 1, metric="followthrough.overdue_items")],
+                      TODAY, cfg(), "items")
+    assert t.threshold == 0
+    only_red = MetricRef(id="followthrough.overdue_items", direction="lower_better", role="threshold", red_above=5)
+    t2 = metric_colour(only_red, [row("W47", 1, metric="followthrough.overdue_items")], TODAY, cfg(), "items")
+    assert t2.threshold == 5
+    empty = metric_colour(ref_lower("flow.cycle_time"), [], TODAY, cfg(), "days")
+    assert empty.limits == (None, None) and empty.threshold is None
+
+
 # ---------------------------------------------------------------- area / overall / ranking
 
 

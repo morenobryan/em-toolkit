@@ -11,7 +11,10 @@ from em.cli import app
 from em.compute import write_snapshots
 from em.config import load_catalogue, save_team
 from em.dashboard_config import Area, HealthConfig, MetricRef
-from em.health.page import build_model, render_html, render_json, sparkline
+from em.render import FONT_LINK
+from em.compute import BANDS_FILE
+from em.health.page import build_model, dora_strip_bands, render_html, render_json
+from em.stats.bands import Bands, load_bands
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -19,6 +22,7 @@ from fixtures.synth import synth_config, synth_store
 from test_health_colour import hc_row, row
 
 ROOT = Path(__file__).resolve().parent.parent
+BANDS = load_bands(ROOT / "config" / BANDS_FILE)
 EXPECTED = ROOT / "tests" / "fixtures" / "health" / "expected.html"
 FIXED_NOW = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
 TEAM = "EXA"
@@ -88,10 +92,12 @@ def test_snapshot_byte_identical(tmp_path):
 
 def test_self_contained_no_external(tmp_path):
     html = render_html(model(tmp_path))
-    assert "<script src" not in html and "http://" not in html and "https://" not in html
+    assert html.count(FONT_LINK) == 1
+    rest = html.replace(FONT_LINK, "")
+    assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
     assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
-    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details>" in html
+    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details" not in html and 'class="grid"' in html
 
 
 def test_escaping(tmp_path):
@@ -105,8 +111,9 @@ def test_ribbon_badges_match_ranking(tmp_path):
     html = render_html(m)
     for i, a, _ in m.address_first:
         badge = "①②③"[i - 1]
-        assert re.search(rf"</span> {re.escape(a.name)} {badge}</summary>", html)  # on the tile
-        assert re.search(rf"<li>{badge} {re.escape(a.name)} ", html)  # in the ribbon
+        assert re.search(rf"</span> {re.escape(a.name)} {badge}</h3>", html)  # on the tile
+        assert re.search(rf'<li class="(?:red|yellow)"><span class="badge">{badge}</span> '
+                         rf'<span class="area">{re.escape(a.name)}</span>', html)  # in Address first
 
 
 def test_open_period_ignored_and_colours(tmp_path):
@@ -155,9 +162,33 @@ def test_server_stale_page_has_no_client_banner(tmp_path):
     assert 'id="stale-check"' not in html and "<script>" in html
 
 
-def test_sparkline_breaks_on_none():
-    assert sparkline([1.0, 2.0, None, 3.0, 4.0]).count("<polyline") == 2
-    assert "<circle" in sparkline([None, 1.0, None])
+def test_no_emoji_and_every_status_has_mark_and_word(tmp_path):
+    html = render_html(model(tmp_path))
+    assert not any(e in html for e in "🔴🟡🟢⚪")
+    for word in ("Red", "Yellow", "Green", "Grey"):
+        assert re.search(rf'<svg class="mark"[^>]*>.*?</svg> {word}</span>', html)
+
+
+def test_every_mark_sits_in_a_status_class(tmp_path):
+    html = render_html(model(tmp_path))
+    marks = html.count('<svg class="mark"')
+    assert marks > 0
+    assert len(re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark"', html)) == marks
+
+
+def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
+    m = model(tmp_path)
+    html = render_html(m)
+    assert 'aria-label="Cycle time: last 12 periods; normal range 2 to 8"' in html
+    assert 'aria-label="Overdue follow-ups: last 1 period; limit 0"' in html
+    assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
+
+
+def test_json_has_no_chart_fields(tmp_path):
+    obj = json.loads(render_json(model(tmp_path)))
+    for a in obj["areas"]:
+        for m in a["metrics"]:
+            assert "limits" not in m and "threshold" not in m
 
 
 def test_json_sorted_and_stable(tmp_path):
@@ -306,7 +337,7 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
 
 def test_fraction_shown_as_percentage(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id">commitment.say_do</span> <span>90%</span> (W47)' in html
+    assert '<span class="id" title="commitment.say_do">Say-do ratio</span><span class="val">90% <span class="period">(W47)</span></span>' in html
     assert "fraction" not in html.split("</style>")[1]
     assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
 
@@ -374,3 +405,121 @@ def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
     assert html == EXPECTED.read_text(encoding="utf-8")
     model = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
     assert "learning" not in json.loads(render_json(model))
+
+
+def test_names_values_and_health_check_ratings(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<span class="id" title="flow.cycle_time">Cycle time</span>' in html
+    assert re.search(r'title="health_check\.\w+">Health check: [a-z ]+</span><span class="val">(Red|Yellow|Green)</span>', html)
+    assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
+    vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
+    assert "count" not in vals and "ratio" not in vals
+
+
+def test_display_value_rounding():
+    from em.health.page import display_value
+    assert display_value(5.79849, "days") == "5.8 days"
+    assert display_value(0.351467, "ratio") == "0.351"
+    assert display_value(14.5747, "hours") == "14.6 hours"
+    assert display_value(17.0, "count") == "17" and display_value(1234.0, "count") == "1234"
+    assert display_value(0.9, "fraction") == "90%" and display_value(0.4567, "fraction") == "45.7%"
+    assert display_value(6.0, "items") == "6 items"
+
+
+def test_dora_strip_bands_only_for_monotone_clusters():
+    assert dora_strip_bands(BANDS, "dora.deploy_frequency") == ((None, 0.23, 1), (0.23, 1, 2), (1, 5, 3), (5, None, 4))
+    assert dora_strip_bands(BANDS, "dora.lead_time") == ((None, 24, 4), (24, 168, 3), (168, 720, 2), (720, None, 1))
+    assert dora_strip_bands(BANDS, "dora.change_failure_rate") is None
+    assert dora_strip_bands(BANDS, "dora.recovery_time") is None
+    assert dora_strip_bands(BANDS, "flow.cycle_time") is None
+
+
+def test_dashboard_draws_a_dora_strip_when_bands_are_given(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert 'aria-label="Deploy frequency: 3' in html and 'against the DORA 2024 bands, low to elite"' in html
+    assert html.count('<svg class="chart strip"') == 1
+    assert "band_strips" not in render_json(m) and render_json(m) == render_json(model(tmp_path))
+
+
+def test_learning_rows_have_range_strips(tmp_path):
+    html = _html(tmp_path, LEARNING)
+    sec = html[html.index('<section class="learning">'):]
+    assert sec.count('<svg class="chart strip"') == 2  # one table row, one gap
+    assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days; top quarter 3.1 days"' in sec
+    assert 'class="ours red"' in sec and "<th>Teams</th>" in sec
+    assert "Bar = company middle half · tick = top quarter · dot = ours" in sec
+
+
+def test_dora_strip_bands_tolerates_malformed_bands():
+    for raw in (None, [], "x", {"deploy_frequency": None}, {"deploy_frequency": [1]},
+                {"deploy_frequency": {"elite": None, "high": {"min": 1}, "medium": {"min": 0.2}}}):
+        assert dora_strip_bands(Bands(raw=raw), "dora.deploy_frequency") is None
+
+
+def test_build_model_survives_bad_bands_and_skips_non_monotone(tmp_path):
+    plain = render_json(model(tmp_path))
+    for raw in (None, {"deploy_frequency": None},
+                {"deploy_frequency": {"elite": {"min": 1}, "high": {"min": 5}, "medium": {"min": 0.23}}}):
+        m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=Bands(raw=raw))
+        assert m.band_strips is None and 'class="chart strip"' not in render_html(m)
+        assert render_json(m) == plain
+
+
+def test_dora_strip_ours_colour(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    strip = html[html.index('<svg class="chart strip"'):]
+    strip = strip[:strip.index("</svg>")]
+    assert '<circle class="ours yellow"' in strip  # this metric is coloured yellow on the page
+
+
+def test_cli_dashboard_build_with_missing_or_empty_bands(tmp_path):
+    config, data = _cli_setup(tmp_path)
+    base = ["dashboard", "build", "--json", "--config", str(config), "--data", str(data),
+            "--now", "2026-11-25T10:00:00Z"]
+    (config / BANDS_FILE).unlink(missing_ok=True)
+    r0 = runner.invoke(app, base)
+    assert r0.exit_code == 0, r0.output
+    (config / BANDS_FILE).write_text("", encoding="utf-8")
+    r1 = runner.invoke(app, base)
+    assert r1.exit_code == 0 and r1.output == r0.output
+    (config / BANDS_FILE).write_text("- a\n- b\n", encoding="utf-8")
+    r2 = runner.invoke(app, base)
+    assert r2.exit_code == 0 and r2.output == r0.output
+
+
+def test_dora_strip_has_a_visible_caption_in_its_direction(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert html.count("DORA 2024 bands: ") == html.count('<svg class="chart strip"') == 1
+    assert "DORA 2024 bands: low · medium · high · elite (left to right)" in html  # deploy frequency: higher is better
+    assert "DORA 2024 bands" not in render_html(model(tmp_path))
+
+
+def test_dora_caption_for_lower_is_better_reads_elite_first():
+    from em.health.page import dora_caption
+    assert dora_caption(dora_strip_bands(BANDS, "dora.lead_time")) == (
+        "DORA 2024 bands: elite · high · medium · low (left to right)")
+
+
+def test_dashboard_chart_labels_use_metric_names(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    html = render_html(m)
+    assert 'aria-label="dora.' not in html and "Deploy frequency: last" in html
+    assert "Deploy frequency: 3" in html and "against the DORA 2024 bands" in html
+
+
+def test_learning_better_row_dot_is_green(tmp_path):
+    better = {**LEARNING, "areas": [{**a, "metrics": [{**x, "position": "better"} for x in a["metrics"]]}
+                                    for a in LEARNING["areas"]]}
+    assert 'class="ours green"' in _html(tmp_path, better)
+
+
+def test_health_check_rating_survives_nan_and_inf():
+    from em.health.colour import MetricColour
+    from em.health.page import _metric_li
+    for v in (float("nan"), float("inf")):
+        m = MetricColour(metric_id="health_check.team", colour="grey", reason="r", value=v, unit="", n=1,
+                         period=None, first_seen=None, sparkline=[])
+        assert "No rating" in _metric_li(m)

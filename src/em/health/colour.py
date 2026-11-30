@@ -42,6 +42,8 @@ class MetricColour:
     period: str | None
     first_seen: str | None
     sparkline: list[float | None]
+    limits: tuple[float | None, float | None] = (None, None)  # latest closed row's (lower, upper)
+    threshold: float | None = None  # threshold metrics: yellow_above if set, else red_above
 
 
 @dataclass(frozen=True)
@@ -161,9 +163,12 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
         return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark)
     last = len(closed) - 1
     r = closed[last]
+    limits = (r.lower, r.upper)
+    threshold = ((ref.yellow_above if ref.yellow_above is not None else ref.red_above)
+                 if ref.role == "threshold" else None)
     if ref.id.startswith(FOLLOWTHROUGH_PREFIX) and _before_last_week(r, today):
         return MetricColour(ref.id, "grey", f"Not updated since {r.period}", r.value, unit, r.n, r.period,
-                            None, spark)
+                            None, spark, limits, threshold)
     colour, reason = _classify(ref, closed, last, today, cfg, unit)
     first_seen = None
     if colour in ("red", "yellow"):
@@ -171,7 +176,7 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
         while j > 0 and _classify(ref, closed, j - 1, _as_of(ref, closed[j - 1], today), cfg, unit)[0] == colour:
             j -= 1
         first_seen = closed[j].period
-    return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark)
+    return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark, limits, threshold)
 
 
 # ---------------------------------------------------------------- area / overall

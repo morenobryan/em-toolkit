@@ -10,9 +10,13 @@ from em.config import save_team
 from em.health.page import STALE_SCRIPT
 from em.model import Issue
 from em.plan.config import PlanningConfig, TrackedProject, save_planning, writable_planning_path
-from em.plan.page import build_planning_model, render_planning_html, render_planning_json
+from dataclasses import replace
+
+from em.plan.history import ProjectSeries
+from em.plan.page import build_planning_model, burnup, render_planning_html, render_planning_json
 from em.plan.timeoff import add_time_off
 from em.plan.track import PlanSnapshot
+from em.render import FONT_LINK
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -73,7 +77,9 @@ def test_page_snapshot(tmp_path):
 def test_page_self_contained(tmp_path):
     _, page = _build(tmp_path)
     assert page.startswith("<!doctype html>") and "<title>Team planning</title>" in page
-    assert "<script src" not in page and "http://" not in page and "https://" not in page
+    assert page.count(FONT_LINK) == 1
+    rest = page.replace(FONT_LINK, "")
+    assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert page.count("<script") == 2
     assert page.count("<script>") == 1 and page.count('<script type="application/json" id="plan-data">') == 1
     assert STALE_SCRIPT.removeprefix("<script>").removesuffix("</script>") in page
@@ -139,7 +145,7 @@ def test_model_contents(tmp_path):
     assert set(s["inputs"]) >= {"done_samples", "ratios", "weeks", "sizes", "seed", "trials", "week_days", "typical"}
     # The table, the what-if views and their opening view.
     assert 'data-project="0" data-view="date"' in page and 'data-project="1" data-view="scope"' in page
-    assert 'aria-label="Last 28 days"' in page and 'data-mode="mvp"' in page and 'data-mode="will"' in page
+    assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page and 'data-mode="mvp"' in page and 'data-mode="will"' in page
     assert json.loads(render_planning_json(model))["projects"][0]["name"] == "Alpha"
     j = render_planning_json(model)
     assert j == json.dumps(json.loads(j), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
@@ -225,3 +231,97 @@ def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
     card = page[page.index('aria-label="Next sprint"'):]
     card = card[:card.index("</section>")]
     assert "No history yet" in card and "no history yet" in card and "Commit None" not in card
+
+
+def test_burnup_scope_reconstructs_from_remaining():
+    s = ProjectSeries(weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1.0, 2.0, 0.0], added=[0.0, 1.0, 2.0])
+    desc = ProjectSeries(weeks=["a", "b"], done=[1.0, 0.0], added=[0.0, 5.0])
+    assert burnup(desc, 1.0)["scope"] == [0.0, 2.0] and min(burnup(desc, -9.0)["done"]) >= 0
+    assert burnup(s, 4.0) == {"weeks": s.weeks, "done": [1.0, 3.0, 3.0], "scope": [4.0, 5.0, 7.0]}
+    assert burnup(ProjectSeries(weeks=[], done=[], added=[]), 3.0) == {"weeks": [], "done": [], "scope": []}
+
+
+def test_project_sections_have_charts(tmp_path):
+    model, page = _build(tmp_path)
+    assert page.count('<section class="project') == len(model.projects) == 2
+    assert page.count('<svg class="chart fbar"') == 2 and page.count('<svg class="chart burnup"') == 2
+    assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page
+    assert '<a href="#wi-0" data-open="wi-0">Alpha</a>' in page and "●" not in page
+
+
+def test_burnups_never_reach_json_or_the_data_block(tmp_path):
+    model, page = _build(tmp_path)
+    assert len(model.burnups) == 2 and "burnups" not in render_planning_json(model)
+    assert set(json.loads(_data_block(page))) == {"sprint", "projects"}
+
+
+def test_chart_labels_escape_project_names(tmp_path):
+    _, page = _build(tmp_path)
+    assert 'aria-label="Beta &amp; &lt;Co&gt;: burn-up over' in page
+    assert "<Co>" not in page.replace(_data_block(page), "")
+
+
+def test_project_without_forecast_has_no_bar(tmp_path):
+    model, _ = _build(tmp_path)
+    p = {**model.projects[1], "inputs": {}, "notes": ["No forecast"]}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[1],)))
+    assert '<svg class="chart fbar"' not in html and '<section class="project' in html
+
+
+def test_whatif_hooks_survive(tmp_path):
+    _, page = _build(tmp_path)
+    for hook in ('<details class="whatif card" id="wi-0" data-project="0"', 'id="wi-sprint"', 'data-out="-1"',
+                 'data-o="out"', 'data-o="range"', 'data-o="status"', 'data-o="chance"', 'data-o="target"',
+                 'data-o="p50"', 'data-o="p85"', 'data-o="p95"', 'data-o="cut"', 'data-o="hist"',
+                 'class="wi" hidden', 'class="wi wi-scope" hidden', 'class="wi wi-cut" hidden', "data-reset",
+                 '<input type="date"', "<select>", '<input type="number"', '<ol class="ranked">',
+                 '<li class="cut" role="slider"', 'class="cut-label"', 'class="pc"', 'class="band"'):
+        assert hook in page, hook
+
+
+def test_every_status_mark_sits_beside_its_word(tmp_path):
+    _, page = _build(tmp_path)
+    body = page.split("<main>", 1)[1].split("</main>", 1)[0]
+    marks = body.count('<svg class="mark"')
+    assert marks >= 2
+    found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> [a-zA-Z ]+</span>', body)
+    assert len(found) == marks
+
+
+def test_project_section_layout_and_caption(tmp_path):
+    _, page = _build(tmp_path)
+    assert page.count('<div class="pj-text">') == 2 and page.count('<div class="pj-charts">') == 2
+    assert page.count("Scope reconstructed from work remaining now and scope added each week · last ") == 2
+    assert " closed weeks since 20" in page
+
+
+def _late_page(model, kind, i=0):
+    today = date.fromisoformat(model.projects[i]["today"])
+    p = {**model.projects[i], "kind": kind, "target": today.isoformat(),
+         "finish": {"p50": (today + timedelta(days=10)).isoformat(), "p85": (today + timedelta(days=40)).isoformat(),
+                    "p95": None}}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[i],)))
+    return html[html.index('<svg class="chart fbar"'):html.index("</svg>", html.index('<svg class="chart fbar"'))], html
+
+
+def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
+    model, _ = _build(tmp_path)
+    svg, html = _late_page(model, "fixed_scope")
+    assert 'class="finish late"' in svg and "All scope" not in html
+    svg, html = _late_page(model, "fixed_date")
+    assert "finish late" not in svg and 'class="finish"' in svg
+    assert "all scope" in svg
+    assert '<p class="meta cap">All scope · the chance above is for the MVP by the target</p>' in html
+
+
+def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
+    model, _ = _build(tmp_path)
+    model.sprint.update(low=23.0233, high=29.3023, unit="items")
+    card = render_planning_html(model)
+    card = card[card.index('aria-label="Next sprint"'):]
+    assert "Commit 23 to 29 items" in card
+    assert "85% likely to finish 23, 50% likely to finish 29" in card
+    assert '<b data-o="range">23.0233 to 29.3023</b>' in card
+    model.sprint.update(low=2.3456, high=9.8765, unit="weeks")
+    card = render_planning_html(model)
+    assert "Commit 2.35 to 9.88 weeks" in card
