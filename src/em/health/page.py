@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from em.compare import display as disp
 from em.config import Catalogue, TeamConfig
 from em.health.colour import (
     AreaColour,
@@ -24,12 +25,22 @@ from em.dashboard_config import HealthConfig
 from em.health.rows import latest_rows
 from em.staleness import Staleness, stale_after, staleness
 from em.charts import status_mark, trend_chart
-from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STALE_SCRIPT, escape, format_value, stamp
+from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STALE_SCRIPT, escape, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
 LABELS: dict[str, str] = {"red": "Red", "yellow": "Yellow", "green": "Green", "grey": "Grey"}
+# Dashboard-only display names; compare's labels win where a metric has one (Ruling D5).
+EXTRA_LABELS = {
+    "flow.lead_time": "Lead time", "flow.throughput": "Throughput",
+    "dora.rework_rate": "Rework rate", "followthrough.overdue_items": "Overdue follow-ups",
+    "followthrough.stale_retro_tickets": "Stale retro tickets",
+    "forecast.backtest_calibration": "Forecast calibration", "plan.projects_at_risk": "Projects at risk",
+    "wellbeing.after_hours_share": "After-hours work share",
+}
+UNITS_NOT_SHOWN = {"count", "ratio", "fraction", ""}
 BADGES = {1: "①", 2: "②", 3: "③"}
+RATING_WORDS = {2: "green", 1: "yellow", 0: "red"}
 HEALTH_CHECK_NOTE = "team's own rating, not a measured score"
 HEALTH_CHECK_PREFIX = "health_check."
 
@@ -133,9 +144,10 @@ ol.af li:last-child{border-bottom:1px solid var(--line)}
 ol.af .badge{font-size:1.25rem;line-height:1.2;margin-right:var(--s3)}
 ol.af .area{font-weight:600;margin-right:var(--s2)}
 ol.af li>span.red,ol.af li>span.yellow{font-size:.875rem}
+ol.af .name{color:var(--text)}
 ol.af .reason{display:block;flex:1 1 0;min-width:0;margin:0 var(--s4) 0 var(--s2);font-size:.9375rem}
 ol.af svg.chart{flex:0 0 240px;width:240px}
-.grid{display:grid;grid-template-columns:1fr;gap:var(--s6);margin-top:var(--s6)}
+.grid{display:grid;align-items:start;grid-template-columns:1fr;gap:var(--s6);margin-top:var(--s6)}
 @media (min-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 section.area{color:var(--text);border-top:1px solid var(--line);padding-top:var(--s3);min-width:0}
 section.area.red{border-top:2px solid var(--red)}
@@ -150,7 +162,7 @@ li.metric .id{grid-area:id;font-weight:500;overflow-wrap:anywhere}
 li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{grid-area:status;justify-self:end;
 font-size:.875rem;white-space:nowrap}
 li.metric .val{grid-area:val;font-size:1.5rem;font-weight:600;line-height:1.2;min-height:1.2em}
-li.metric .period{font-size:.875rem;font-weight:400;color:var(--muted)}
+li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var(--muted)}
 li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
 li.metric .reason{grid-area:reason}
 li.metric .note{grid-area:note}
@@ -170,8 +182,34 @@ def _tag(colour: str) -> str:
     return f'<span class="{escape(colour)}">{status_mark(colour)} {LABELS[colour]}</span>'
 
 
+def metric_name(metric_id: str) -> str:
+    if metric_id in disp.LABELS:
+        return disp.LABELS[metric_id]
+    if metric_id in EXTRA_LABELS:
+        return EXTRA_LABELS[metric_id]
+    if metric_id.startswith(HEALTH_CHECK_PREFIX):
+        return "Health check: " + metric_id[len(HEALTH_CHECK_PREFIX):].replace("_", " ")
+    return metric_id
+
+
+def _name(metric_id: str, cls: str = "name") -> str:
+    return f'<span class="{cls}" title="{escape(metric_id)}">{escape(metric_name(metric_id))}</span>'
+
+
+def display_value(value: float, unit: str) -> str:
+    """Ruling D6: 3 significant figures, integers kept whole, no "count" or "ratio" words."""
+    if unit == "fraction":
+        return disp.fmt_value(value, "", "fraction")
+    if float(value).is_integer():
+        num = str(int(value))
+    else:
+        num = disp.fmt_value(value, "", "")
+    return num if unit in UNITS_NOT_SHOWN else f"{num} {escape(unit)}"
+
+
 def _label(m: MetricColour) -> str:
-    label = f"{m.metric_id}: last {len(m.sparkline)} periods"
+    n = len(m.sparkline)
+    label = f"{m.metric_id}: last {n} period{'' if n == 1 else 's'}"
     lo, hi = m.limits
     if lo is not None and hi is not None:
         label += f"; normal range {lo:g} to {hi:g}"
@@ -189,12 +227,15 @@ def _trend(m: MetricColour) -> str:
 def _metric_li(m: MetricColour) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     value = period = ""
-    if m.value is not None and not health:
-        value = format_value(m.value, m.unit)
+    if health:
+        rating = RATING_WORDS.get(int(m.value)) if m.value is not None else None
+        value = LABELS[rating] if rating else "No rating"
+    elif m.value is not None:
+        value = display_value(m.value, m.unit)
         if m.period:
             period = f' <span class="period">({escape(m.period)})</span>'
     note = f'<span class="note">{escape(HEALTH_CHECK_NOTE)}</span>' if health else ""
-    return (f'<li class="metric {escape(m.colour)}"><span class="id">{escape(m.metric_id)}</span>'
+    return (f'<li class="metric {escape(m.colour)}">{_name(m.metric_id, "id")}'
             f'<span class="val">{value}{period}</span>{_tag(m.colour)}{_trend(m)}'
             f'<span class="reason">{escape(m.reason)}</span>{note}</li>')
 
@@ -272,7 +313,7 @@ def render_html(model: DashboardModel) -> str:
         entries = "".join(
             f'<li class="{escape(a.colour)}"><span class="badge">{BADGES[i]}</span> '
             f'<span class="area">{escape(a.name)}</span> {_tag(a.colour)}: '
-            f'<span class="reason">{escape(m.reason)}</span>{_trend(m)}</li>'
+            f'<span class="reason">{_name(m.metric_id)}: {escape(m.reason)}</span>{_trend(m)}</li>'
             for i, a, m in model.address_first)
         address = (f'<section class="address" aria-label="Address first"><h2>Address first</h2>'
                    f'<ol class="af">{entries}</ol></section>')

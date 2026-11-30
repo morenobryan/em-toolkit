@@ -177,7 +177,7 @@ def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     m = model(tmp_path)
     html = render_html(m)
     assert 'aria-label="flow.cycle_time: last 12 periods; normal range 2 to 8"' in html
-    assert 'aria-label="followthrough.overdue_items: last 1 periods; limit 0"' in html
+    assert 'aria-label="followthrough.overdue_items: last 1 period; limit 0"' in html
     assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
 
 
@@ -334,7 +334,7 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
 
 def test_fraction_shown_as_percentage(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id">commitment.say_do</span><span class="val">90% <span class="period">(W47)</span></span>' in html
+    assert '<span class="id" title="commitment.say_do">Say-do ratio</span><span class="val">90% <span class="period">(W47)</span></span>' in html
     assert "fraction" not in html.split("</style>")[1]
     assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
 
@@ -402,3 +402,22 @@ def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
     assert html == EXPECTED.read_text(encoding="utf-8")
     model = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
     assert "learning" not in json.loads(render_json(model))
+
+
+def test_names_values_and_health_check_ratings(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<span class="id" title="flow.cycle_time">Cycle time</span>' in html
+    assert re.search(r'title="health_check\.\w+">Health check: [a-z ]+</span><span class="val">(Red|Yellow|Green)</span>', html)
+    assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
+    vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
+    assert "count" not in vals and "ratio" not in vals
+
+
+def test_display_value_rounding():
+    from em.health.page import display_value
+    assert display_value(5.79849, "days") == "5.8 days"
+    assert display_value(0.351467, "ratio") == "0.351"
+    assert display_value(14.5747, "hours") == "14.6 hours"
+    assert display_value(17.0, "count") == "17" and display_value(1234.0, "count") == "1234"
+    assert display_value(0.9, "fraction") == "90%" and display_value(0.4567, "fraction") == "45.7%"
+    assert display_value(6.0, "items") == "6 items"
