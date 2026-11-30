@@ -24,7 +24,7 @@ from em.config import TeamConfig, load_catalogue
 from em.dashboard_config import load_health
 from em.pipeline import select_team
 from em.public import Number, PublicModel
-from em.render import CSS, STALE_SCRIPT, escape, stamp
+from em.render import CSS, FONT_LINK, STALE_SCRIPT, escape, stamp
 from em.staleness import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
@@ -41,7 +41,7 @@ LEGEND = "Arrows = our trend / company trend"
 VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}.vp th:first-child{width:36%}"
           ".vp th,.vp td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}"
           ".vp caption{text-align:left;font-weight:600;padding:8px 0 4px}"
-          ".focus{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:0 0 16px}"
+          ".focus{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:0 0 16px}"
           ".focus h2{margin:0 0 4px;font-size:1.125rem}"
           ".vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
           ".subtitle{margin:0 0 4px;color:var(--muted)}"
@@ -218,7 +218,8 @@ def render_html(model: dict) -> str:
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+        FONT_LINK +
         "<title>Team comparison</title>"
         f"<style>{CSS}\n{VP_CSS}</style></head><body><main>\n"
         f"<h1>{escape(model['team'])}</h1>\n"

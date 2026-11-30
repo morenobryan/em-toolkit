@@ -11,6 +11,7 @@ from em.cli import app
 from em.compute import write_snapshots
 from em.config import load_catalogue, save_team
 from em.dashboard_config import Area, HealthConfig, MetricRef
+from em.render import FONT_LINK
 from em.health.page import build_model, render_html, render_json, sparkline
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
@@ -88,7 +89,9 @@ def test_snapshot_byte_identical(tmp_path):
 
 def test_self_contained_no_external(tmp_path):
     html = render_html(model(tmp_path))
-    assert "<script src" not in html and "http://" not in html and "https://" not in html
+    assert html.count(FONT_LINK) == 1
+    rest = html.replace(FONT_LINK, "")
+    assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
     assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
     assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details>" in html

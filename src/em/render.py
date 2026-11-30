@@ -8,35 +8,69 @@ from zoneinfo import ZoneInfo
 
 SPARKLINE_LEN = 12
 
-CSS = """
-:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#1c2128;--muted:#5b6573;--card:#fff;--line:#d8dde3;
---red:#b42318;--yellow:#946200;--green:#1a7f37;--grey:#5b6573;--banner:#fff4d6}
-@media (prefers-color-scheme:dark){:root{--bg:#12161b;--fg:#e6e9ed;--muted:#a0a9b5;--card:#1b2128;
---line:#323a44;--red:#ff8b82;--yellow:#e3b341;--green:#56d364;--grey:#a0a9b5;--banner:#3a3014}}
-*{box-sizing:border-box}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);
-font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1100px;margin:0 auto}
-h1{margin:0 0 4px;font-size:1.5rem}
-.meta{color:var(--muted);font-size:.875rem;margin:0 0 12px}
-.banner{background:var(--banner);border:1px solid var(--yellow);border-radius:8px;padding:8px 12px;margin:0 0 12px}
-.overall{font-size:1.25rem;font-weight:600;margin:0 0 12px}
-.ribbon{list-style:none;margin:0 0 16px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.ribbon li{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+TOKENS_LIGHT = {
+    "bg": "#f7f7f5", "surface": "#ffffff", "line": "#e4e4e0", "line-strong": "#c8c8c2",
+    "muted": "#5c6066", "text": "#1d1f22",
+    "red": "#b3261e", "red-soft": "#fbe9e7", "amber": "#8a5300", "amber-soft": "#fbf0d9",
+    "green": "#2e6b42", "green-soft": "#e3efe6", "grey": "#5c6066",
+    "range-1": "#eceef1", "range-2": "#d9dde3", "range-3": "#c2c8d1", "range-4": "#a9b1bd",
+}
+TOKENS_DARK = {
+    "bg": "#121416", "surface": "#1a1d20", "line": "#2c3034", "line-strong": "#41464c",
+    "muted": "#a3a8ae", "text": "#e8e9ea",
+    "red": "#ff8a80", "red-soft": "#3a1f1d", "amber": "#e8b04a", "amber-soft": "#3a2f17",
+    "green": "#7cc49a", "green-soft": "#1c3326", "grey": "#a3a8ae",
+    "range-1": "#23272c", "range-2": "#2f353c", "range-3": "#3d444d", "range-4": "#4d5661",
+}
+
+FONT_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600'
+             '&amp;family=Source+Serif+4:wght@600;700&amp;display=swap">')
+
+
+def _vars(tokens: dict[str, str]) -> str:
+    return ";".join(f"--{k}:{v}" for k, v in tokens.items())
+
+
+_SCALE = ";".join(f"--s{i}:{px}px" for i, px in enumerate((4, 8, 12, 16, 24, 32, 48, 64), start=1))
+
+CSS = (
+    f":root{{color-scheme:light dark;{_vars(TOKENS_LIGHT)};{_SCALE};--max:1200px;"
+    '--font-serif:"Source Serif 4",Georgia,serif;'
+    '--font-sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}\n'
+    f"@media (prefers-color-scheme:dark){{:root{{{_vars(TOKENS_DARK)}}}}}\n"
+    """*{box-sizing:border-box}
+body{margin:0;padding:var(--s7) var(--s6);background:var(--bg);color:var(--text);
+font:400 16px/1.5 var(--font-sans)}
+@media (max-width:600px){body{padding:var(--s6) var(--s4)}}
+main{max-width:var(--max);margin:0 auto}
+h1{margin:0 0 var(--s1);font:700 2rem/1.2 var(--font-serif)}
+h2{margin:var(--s7) 0 var(--s3);font:600 1.375rem/1.3 var(--font-serif)}
+h3{margin:var(--s5) 0 var(--s2);font:600 1.125rem/1.3 var(--font-serif)}
+.meta{color:var(--muted);font-size:.875rem;margin:0 0 var(--s3)}
+.val,.big,.chance,td,.num{font-variant-numeric:tabular-nums}
+.banner{background:var(--amber-soft);border-left:3px solid var(--amber);color:var(--text);
+padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+.overall{font-size:1.25rem;font-weight:600;margin:0 0 var(--s3)}
+.ribbon{list-style:none;margin:0 0 var(--s4);padding:0;display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ribbon li{background:var(--surface);border:1px solid var(--line);padding:6px var(--s3)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s3)}
 @media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:600px){.grid{grid-template-columns:1fr}}
-details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+details{background:var(--surface);border:1px solid var(--line);padding:var(--s3)}
 summary{cursor:pointer;font-weight:600}
-.red{color:var(--red)}.yellow{color:var(--yellow)}.green{color:var(--green)}.grey{color:var(--grey)}
-ul.metrics{list-style:none;margin:8px 0 0;padding:0}
+.red{color:var(--red)}.yellow{color:var(--amber)}.green{color:var(--green)}.grey{color:var(--grey)}
+svg.mark{width:12px;height:12px;vertical-align:-1px}
+.tw{overflow-x:auto}
+a{color:var(--text);text-decoration-color:var(--line-strong)}
+ul.metrics{list-style:none;margin:var(--s2) 0 0;padding:0}
 ul.metrics li{padding:6px 0;border-top:1px solid var(--line)}
 .id{font-weight:600}.reason{display:block;color:var(--muted);font-size:.875rem}
 .note{display:block;color:var(--muted);font-size:.8125rem;font-style:italic}
 svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
 svg.spark circle{fill:currentColor}
-""".strip()
+"""
+).strip()
 
 
 # Ruling Q7: the page's one inline script (no external scripts, spec §7.6). Constant text: only the

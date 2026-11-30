@@ -23,7 +23,7 @@ from em.health.colour import (
 from em.dashboard_config import HealthConfig
 from em.health.rows import latest_rows
 from em.staleness import Staleness, stale_after, staleness
-from em.render import CSS, STALE_SCRIPT, escape, format_value, sparkline, stamp
+from em.render import CSS, FONT_LINK, STALE_SCRIPT, escape, format_value, sparkline, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
@@ -216,7 +216,8 @@ def render_html(model: DashboardModel) -> str:
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+        FONT_LINK +
         "<title>Team health</title>"
         f"<style>{css}</style></head><body><main>\n"
         f"<h1>{escape(model.team)}</h1>\n"

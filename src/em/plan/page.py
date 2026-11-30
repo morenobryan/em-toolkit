@@ -23,6 +23,7 @@ from em.staleness import Staleness, stale_after, staleness
 from em.model import Project
 from em.pipeline import data_as_of, load_config
 from em.render import CSS as CSS_BASE
+from em.render import FONT_LINK
 from em.render import STALE_SCRIPT, escape, sparkline, stamp
 from em.plan.config import load_planning
 from em.plan.forecasts import BACKTEST_METRIC, ProjectForecast, capacity_weeks, forecast_json, forecast_project
@@ -180,19 +181,19 @@ def render_planning_json(model: PlanningModel) -> str:
 # --------------------------------------------------------------------------- html
 
 CSS = CSS_BASE + """
-h2{font-size:1.125rem;margin:20px 0 8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 12px}
+.card h2{margin-top:0}
 .card p{margin:4px 0}
 .big{font-size:1.25rem;font-weight:600}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px}
 th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:middle}
 th{font-size:.8125rem;color:var(--muted);font-weight:600;border-top:0}
 td.flags{font-size:.875rem;color:var(--muted)}
 .whatif{margin:0 0 12px}
 .controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:8px 0;font-size:.875rem}
 .controls button{min-width:28px}
-.wi{font-size:.75rem;font-weight:600;color:var(--yellow);border:1px solid var(--yellow);border-radius:4px;
+.wi{font-size:.75rem;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:4px;
 padding:0 4px;margin-left:4px}
 .wi[hidden]{display:none}
 [data-view=scope] .out-date,[data-view=date] .out-scope{display:none}
@@ -202,12 +203,12 @@ svg.hist .target{stroke:var(--red);stroke-width:2}
 .axis{display:block;color:var(--muted);font-size:.75rem}
 ol.ranked{list-style:none;margin:8px 0 0;padding:0}
 ol.ranked li{padding:4px 8px;border-top:1px solid var(--line);border-left:4px solid var(--grey)}
-ol.ranked li.will{border-left-color:var(--green)}ol.ranked li.coin{border-left-color:var(--yellow)}
+ol.ranked li.will{border-left-color:var(--green)}ol.ranked li.coin{border-left-color:var(--amber)}
 ol.ranked li.wont{border-left-color:var(--red)}ol.ranked li.sel{font-weight:600}
 ol.ranked .key{font-family:ui-monospace,monospace;font-size:.8125rem}
 ol.ranked .pc,ol.ranked .band{color:var(--muted);font-size:.8125rem;margin-left:6px}
 .mvp{font-size:.75rem;border:1px solid var(--muted);border-radius:4px;padding:0 4px;margin-left:4px}
-li.cut{border:2px dashed var(--fg)!important;cursor:ns-resize;touch-action:none;text-align:center;
+li.cut{border:2px dashed var(--text)!important;cursor:ns-resize;touch-action:none;text-align:center;
 font-size:.8125rem;user-select:none}
 """.rstrip()
 
@@ -398,7 +399,8 @@ def render_planning_html(model: PlanningModel) -> str:
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+        FONT_LINK +
         "<title>Team planning</title>"
         f"<style>{CSS}</style></head><body><main>\n"
         f"<h1>{escape(model.team)} · Planning</h1>\n"

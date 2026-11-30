@@ -20,6 +20,7 @@ from em.compare.vp_page import POSITION_WORDS, build_vp, render_html
 from em.compute import write_snapshots
 from em.config import save_team
 from em.metrics.rows import MetricRow
+from em.render import FONT_LINK
 from em.people.evidence import EvidenceEntry
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world, write_compare
@@ -181,7 +182,9 @@ def test_vp_self_contained_and_escaped():
     assert "&lt;script&gt;" in out
     ok = render_html(sample_model())
     assert ok.count("<script>") == 1  # the one constant stale-banner script
-    assert re.search(r"(?:src|href)\s*=\s*[\"']https?:", ok) is None and "<link" not in ok and "@import" not in ok
+    assert ok.count(FONT_LINK) == 1
+    rest = ok.replace(FONT_LINK, "")
+    assert re.search(r"(?:src|href)\s*=\s*[\"']https?:", rest) is None and "<link" not in rest and "@import" not in rest
     assert ok.startswith("<!doctype html>") and 'id="stale-check"' in ok and "data-stale-after=" in ok
     assert "Data as of 2026-11-25" in ok
 

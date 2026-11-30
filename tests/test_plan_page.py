@@ -13,6 +13,7 @@ from em.plan.config import PlanningConfig, TrackedProject, save_planning, writab
 from em.plan.page import build_planning_model, render_planning_html, render_planning_json
 from em.plan.timeoff import add_time_off
 from em.plan.track import PlanSnapshot
+from em.render import FONT_LINK
 from em.runlog import RunRecord, append_run
 from em.sources import SyncResult
 from em.store.jsonl import JsonlStore
@@ -73,7 +74,9 @@ def test_page_snapshot(tmp_path):
 def test_page_self_contained(tmp_path):
     _, page = _build(tmp_path)
     assert page.startswith("<!doctype html>") and "<title>Team planning</title>" in page
-    assert "<script src" not in page and "http://" not in page and "https://" not in page
+    assert page.count(FONT_LINK) == 1
+    rest = page.replace(FONT_LINK, "")
+    assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert page.count("<script") == 2
     assert page.count("<script>") == 1 and page.count('<script type="application/json" id="plan-data">') == 1
     assert STALE_SCRIPT.removeprefix("<script>").removesuffix("</script>") in page
