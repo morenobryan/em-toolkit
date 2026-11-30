@@ -73,15 +73,15 @@ def test_force_removes_only_owned_entries(tmp_path, cfg):
     out = tmp_path / "demo"
     (out / "config").mkdir(parents=True)
     (out / "config" / "old.yaml").write_text("a: 1")
-    (out / "data" / "raw").mkdir(parents=True)
-    (out / "data" / "raw" / "x.jsonl").write_text("{}")
+    (out / "data" / "stale").mkdir(parents=True)
+    (out / "data" / "stale" / "x.jsonl").write_text("{}")
     (out / "pages").mkdir()
     (out / "pages" / "a.html").write_text("<p>")
     (out / "TOUR.md").write_text("old")
     (out / MARKER).write_text(MARKER_TEXT)
     r = _run(out, cfg, "--force")
     assert r.exit_code == 0, r.output
-    assert not (out / "config" / "old.yaml").exists() and not (out / "data" / "raw").exists()
+    assert not (out / "config" / "old.yaml").exists() and not (out / "data" / "stale").exists()
     assert not (out / "TOUR.md").exists()
     assert (out / "pages" / "a.html").exists()
 

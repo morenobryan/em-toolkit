@@ -7,6 +7,11 @@ from datetime import datetime
 from pathlib import Path
 
 from em.demo.safety import prepare_target
+from em.demo.sandbox import (
+    compute_now, log_run, write_config_dir, write_data_configs, write_records, write_team_configs,
+)
+from em.demo.stories import OWN_TEAMS
+from em.demo.world import build_team
 
 
 @dataclass(frozen=True)
@@ -22,6 +27,12 @@ def generate(out: Path, seed: int, now: datetime, force: bool, config_dir: Path,
              now_arg: str | None = None) -> GenerateResult:
     root = prepare_target(out, force, config_dir)
     config, data = root / "config", root / "data"
-    config.mkdir()
     data.mkdir()
+    write_config_dir(config)
+    worlds = [build_team(s, seed, now) for s in OWN_TEAMS]
+    write_team_configs(data, worlds)
+    write_data_configs(data, worlds)
+    write_records(data, worlds)
+    log_run(data, now, worlds)
+    compute_now(config, data, now)
     return GenerateResult(out=root, config=config, data=data, tour=root / "TOUR.md", teams=())
