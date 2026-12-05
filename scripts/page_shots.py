@@ -15,7 +15,8 @@ width, so the 390 px shots and the overflow check render a wrapper page that
 holds a 390 px-wide <iframe> of the page; the overflow check measures the
 iframe document's scrollWidth (needs --allow-file-access-from-files so the
 wrapper may read the file:// iframe). Dark mode has no working Chrome flag here, so
-the dark shot renders a temp copy with the media query forced on.
+the dark shot renders a temp copy with the media query forced on and the light shot a copy
+with it forced off (headless Chrome follows the OS appearance otherwise).
 """
 
 import argparse
@@ -38,6 +39,15 @@ def darken(html: str) -> str:
     html, n1 = re.subn(re.escape("(prefers-color-scheme:dark)"), "all", html)
     html, n2 = re.subn(re.escape("color-scheme:light dark"), "color-scheme:dark", html)
     assert n1 and n2, f"dark replacements missed (media={n1}, color-scheme={n2})"
+    return html
+
+
+def lighten(html: str) -> str:
+    """Pin light mode: headless Chrome otherwise follows the OS appearance, so a Mac in Dark Mode
+    would turn the "light" shots dark."""
+    html, n1 = re.subn(re.escape("(prefers-color-scheme:dark)"), "not all", html)
+    html, n2 = re.subn(re.escape("color-scheme:light dark"), "color-scheme:light", html)
+    assert n1 and n2, f"light replacements missed (media={n1}, color-scheme={n2})"
     return html
 
 
@@ -103,10 +113,11 @@ def main() -> int:
         for name, _ in PAGES:
             page = pages / f"{name}.html"
             html = page.read_text()
-            dark = tmp / f"{name}-dark.html"
+            dark, light = tmp / f"{name}-dark.html", tmp / f"{name}-light.html"
             dark.write_text(darken(html))
+            light.write_text(lighten(html))
             for w, h in SIZES.items():
-                for mode, src in (("light", page), ("dark", dark)):
+                for mode, src in (("light", light), ("dark", dark)):
                     png = shots / f"{name}-{w}-{mode}.png"
                     if w == 390:
                         target = tmp / f"{name}-{mode}-wrap.html"

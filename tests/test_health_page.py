@@ -1,3 +1,4 @@
+import tempfile
 import json
 import re
 import shutil
@@ -96,8 +97,8 @@ def test_self_contained_no_external(tmp_path):
     rest = html.replace(FONT_LINK, "")
     assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
-    assert "<title>Team health</title>" in html and html.startswith("<!doctype html>")
-    assert "prefers-color-scheme" in html and "max-width:600px" in html and "<details" not in html and 'class="grid"' in html
+    assert "<title>Example Synthetic Team · Health</title>" in html and html.startswith("<!doctype html>")
+    assert "prefers-color-scheme" in html and "max-width:600px" in html and 'class="grid"' in html
 
 
 def test_escaping(tmp_path):
@@ -111,7 +112,7 @@ def test_ribbon_badges_match_ranking(tmp_path):
     html = render_html(m)
     for i, a, _ in m.address_first:
         badge = "①②③"[i - 1]
-        assert re.search(rf"</span> {re.escape(a.name)} {badge}</h3>", html)  # on the tile
+        assert re.search(rf"</span> {re.escape(a.name)} {badge}(<span class=\"when\">[^<]*</span>)?</h2>", html)  # on the tile
         assert re.search(rf'<li class="(?:red|yellow)"><span class="badge">{badge}</span> '
                          rf'<span class="area">{re.escape(a.name)}</span>', html)  # in Address first
 
@@ -145,7 +146,7 @@ def test_client_side_stale_banner_hidden_until_stale_after(tmp_path):
     m = model(tmp_path)
     assert not m.stale.stale and m.stale_after == datetime(2026, 11, 25, 13, 7, tzinfo=UTC)
     html = render_html(m)
-    assert ('<p class="banner" id="stale-check" role="alert" hidden '
+    assert ('<p class="banner" id="stale-check" role="status" hidden '
             'data-stale-after="2026-11-25T14:07:00+01:00" data-built="2026-11-25 11:00 CET"></p>') in html
     script = html[html.index("<script>"):html.index("</script>")]
     assert "Data may be out of date: the page has not refreshed since " in script
@@ -337,7 +338,7 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
 
 def test_fraction_shown_as_percentage(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id" title="commitment.say_do">Say-do ratio</span><span class="val">90% <span class="period">(W47)</span></span>' in html
+    assert re.search(r'<span class="id">Say-do ratio</span><span class="val">90%( <span class="period">\(W47\)</span>)?</span>', html)
     assert "fraction" not in html.split("</style>")[1]
     assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
 
@@ -409,8 +410,8 @@ def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
 
 def test_names_values_and_health_check_ratings(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id" title="flow.cycle_time">Cycle time</span>' in html
-    assert re.search(r'title="health_check\.\w+">Health check: [a-z ]+</span><span class="val">(Red|Yellow|Green)</span>', html)
+    assert '<span class="id">Cycle time</span>' in html
+    assert re.search(r'<span class="id">Health check: [a-z ]+</span><span class="val">(Red|Yellow|Green)</span>', html)
     assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
     vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
     assert "count" not in vals and "ratio" not in vals
@@ -434,11 +435,11 @@ def test_dora_strip_bands_only_for_monotone_clusters():
     assert dora_strip_bands(BANDS, "flow.cycle_time") is None
 
 
-def test_dashboard_draws_a_dora_strip_when_bands_are_given(tmp_path):
+def test_dashboard_shows_dora_band_steps_when_bands_are_given(tmp_path):
     m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
     html = render_html(m)
-    assert 'aria-label="Deploy frequency: 3' in html and 'against the DORA 2024 bands, low to elite"' in html
-    assert html.count('<svg class="chart strip"') == 1
+    assert html.count('<ol class="steps" aria-label="DORA 2024 band: high">') == 1
+    assert "<li>low</li><li>medium</li>" in html and "<li>elite</li>" in html
     assert "band_strips" not in render_json(m) and render_json(m) == render_json(model(tmp_path))
 
 
@@ -447,8 +448,8 @@ def test_learning_rows_have_range_strips(tmp_path):
     sec = html[html.index('<section class="learning">'):]
     assert sec.count('<svg class="chart strip"') == 2  # one table row, one gap
     assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days; top quarter 3.1 days"' in sec
-    assert 'class="ours red"' in sec and "<th>Teams</th>" in sec
-    assert "Bar = company middle half · tick = top quarter · dot = ours" in sec
+    assert 'class="ours red"' in sec and '<th scope="col" role="columnheader">Teams</th>' in sec
+    assert "Bar = company middle half · dot = ours · tick = top quarter" in sec
 
 
 def test_dora_strip_bands_tolerates_malformed_bands():
@@ -462,16 +463,13 @@ def test_build_model_survives_bad_bands_and_skips_non_monotone(tmp_path):
     for raw in (None, {"deploy_frequency": None},
                 {"deploy_frequency": {"elite": {"min": 1}, "high": {"min": 5}, "medium": {"min": 0.23}}}):
         m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=Bands(raw=raw))
-        assert m.band_strips is None and 'class="chart strip"' not in render_html(m)
+        assert m.band_strips is None and 'class="steps"' not in render_html(m)
         assert render_json(m) == plain
 
 
-def test_dora_strip_ours_colour(tmp_path):
+def test_dora_step_takes_the_metric_colour(tmp_path):
     m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
-    html = render_html(m)
-    strip = html[html.index('<svg class="chart strip"'):]
-    strip = strip[:strip.index("</svg>")]
-    assert '<circle class="ours yellow"' in strip  # this metric is coloured yellow on the page
+    assert '<li class="on yellow" aria-current="true">high</li>' in render_html(m)  # the row is yellow
 
 
 def test_cli_dashboard_build_with_missing_or_empty_bands(tmp_path):
@@ -489,25 +487,19 @@ def test_cli_dashboard_build_with_missing_or_empty_bands(tmp_path):
     assert r2.exit_code == 0 and r2.output == r0.output
 
 
-def test_dora_strip_has_a_visible_caption_in_its_direction(tmp_path):
-    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
-    html = render_html(m)
-    assert html.count("DORA 2024 bands: ") == html.count('<svg class="chart strip"') == 1
-    assert "DORA 2024 bands: low · medium · high · elite (left to right)" in html  # deploy frequency: higher is better
-    assert "DORA 2024 bands" not in render_html(model(tmp_path))
-
-
-def test_dora_caption_for_lower_is_better_reads_elite_first():
-    from em.health.page import dora_caption
-    assert dora_caption(dora_strip_bands(BANDS, "dora.lead_time")) == (
-        "DORA 2024 bands: elite · high · medium · low (left to right)")
+def test_dora_steps_always_read_low_to_elite():
+    from em.health.page import dora_steps
+    out = dora_steps("elite", "green")
+    assert out.index(">low<") < out.index(">medium<") < out.index(">high<") < out.index(">elite</li>")
+    assert '<li class="on here" aria-current="true">elite</li>' in out
+    assert "DORA 2024 band" not in render_html(model(Path(tempfile.mkdtemp())))
 
 
 def test_dashboard_chart_labels_use_metric_names(tmp_path):
     m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
     html = render_html(m)
     assert 'aria-label="dora.' not in html and "Deploy frequency: last" in html
-    assert "Deploy frequency: 3" in html and "against the DORA 2024 bands" in html
+    assert "DORA 2024 band: high" in html
 
 
 def test_learning_better_row_dot_is_green(tmp_path):
@@ -523,3 +515,71 @@ def test_health_check_rating_survives_nan_and_inf():
         m = MetricColour(metric_id="health_check.team", colour="grey", reason="r", value=v, unit="", n=1,
                          period=None, first_seen=None, sparkline=[])
         assert "No rating" in _metric_li(m)
+
+
+def test_dora_key_names_our_band_in_words(tmp_path):
+    m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
+    assert m.band_names == {"dora.deploy_frequency": "high"}
+    assert 'aria-current="true">high</li>' in render_html(m)
+    assert "band_names" not in render_json(m)
+
+
+def test_area_titles_are_h2_so_the_outline_never_skips(tmp_path):
+    html = render_html(model(tmp_path))
+    levels = [int(n) for n in re.findall(r"<h([1-6])[ >]", html)]
+    assert levels[0] == 1 and all(b - a <= 1 for a, b in zip(levels, levels[1:]))
+    assert '<h2 id="area-delivery">' in html and 'role="alert"' not in html
+
+
+def test_learning_table_stacks_on_phones(tmp_path):
+    html = _html(tmp_path, LEARNING)
+    sec = html[html.index('<section class="learning">'):]
+    assert '<table class="stack" role="table">' in sec and 'data-label="Company range"' in sec
+    assert "table.stack,.stack caption" in html  # STACK_CSS ships only with the learning section
+    assert "table.stack" not in render_html(model(tmp_path))
+
+
+def test_address_first_rows_carry_the_value(tmp_path):
+    html = render_html(model(tmp_path))
+    af = html[html.index('<ol class="af">'):html.index("</ol>", html.index('<ol class="af">'))]
+    assert re.search(r'<span class="name">Cycle time</span> <b class="afv">\d+ days</b> · ', af)
+    assert "<b class=\"afv\">" not in af.split("Overdue follow-ups", 1)[-1].split("</li>", 1)[0]
+
+
+def test_all_green_page_says_nothing_needs_addressing(tmp_path):
+    from dataclasses import replace
+    m = model(tmp_path)
+    html = render_html(replace(m, overall=("green", 0, 0), address_first=[]))
+    assert "Nothing to address first: no area is red or yellow." in html
+    assert "Nothing to address first" not in render_html(m)
+
+
+def test_learning_says_its_window_differs_from_the_tiles(tmp_path):
+    sec = _html(tmp_path, LEARNING)
+    sec = sec[sec.index('<section class="learning">'):]
+    assert "Ours (median)" in sec and "the two can differ" in sec
+
+
+def test_green_areas_collapse_and_urgent_areas_come_first(tmp_path):
+    m = model(tmp_path)
+    html = render_html(m)
+    order = re.findall(r'<section class="area (\w+)"', html)
+    rank = {"red": 0, "yellow": 1}
+    assert [rank.get(c, 2) for c in order] == sorted(rank.get(c, 2) for c in order)
+    greens = sum(1 for a in m.areas if a.colour == "green")
+    assert html.count('<details class="calm">') == greens
+
+
+def test_area_heading_names_the_usual_period_once(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<span class="when">W47</span>' in html or '<span class="when">W48</span>' in html
+
+
+def test_stale_banners_say_what_to_check(tmp_path):
+    from em.render import STALE_REMEDY, STALE_SCRIPT
+    assert STALE_REMEDY in STALE_SCRIPT
+
+
+def test_learning_strips_say_which_end_is_better(tmp_path):
+    sec = _html(tmp_path, LEARNING)
+    assert '<span class="better">← lower is better</span>' in sec[sec.index('<section class="learning">'):]

@@ -28,8 +28,8 @@ from em.health.rows import latest_rows
 from em.staleness import Staleness, stale_after, staleness
 from em.charts import range_strip, status_mark, trend_chart
 from em.compute import BANDED
-from em.stats.bands import Bands
-from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STALE_SCRIPT, escape, stamp
+from em.stats.bands import Bands, band
+from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, stamp
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
@@ -45,6 +45,7 @@ EXTRA_LABELS = {
 UNITS_NOT_SHOWN = {"count", "ratio", "fraction", ""}
 BADGES = {1: "①", 2: "②", 3: "③"}
 RATING_WORDS = {2: "green", 1: "yellow", 0: "red"}
+ALL_CLEAR = "Nothing to address first: no area is red or yellow."
 HEALTH_CHECK_NOTE = "team's own rating, not a measured score"
 HEALTH_CHECK_PREFIX = "health_check."
 
@@ -64,6 +65,7 @@ class DashboardModel:
     learning_units: dict[str, str] | None = None  # catalogue units for the learning view; never serialised
     # DORA band strips for the area metrics whose cluster edges are strictly ordered; never serialised
     band_strips: dict[str, tuple[tuple[float | None, float | None, int], ...]] | None = None
+    band_names: dict[str, str] | None = None  # our DORA band per stripped metric, for the strip's key; never serialised
 
 
 _HIGHER = ("min", "min_exclusive")
@@ -98,12 +100,7 @@ def dora_strip_bands(bands: Bands, metric_id: str) -> tuple[tuple[float | None, 
     return None
 
 
-def dora_caption(bands: tuple) -> str:
-    """The visible key for a DORA strip. The bands run in ascending value order, so a lower-is-better
-    metric (first band is elite) reads elite to low from the left."""
-    words = ["low", "medium", "high", "elite"]
-    order = words if bands[0][2] == 1 else words[::-1]
-    return f"DORA 2024 bands: {' · '.join(order)} (left to right)"
+DORA_WORDS = ("low", "medium", "high", "elite")
 
 
 def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogue: Catalogue,
@@ -118,13 +115,15 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
         colours = [metric_colour(ref, rows.get(ref.id, []), today, cfg, units.get(ref.id, ""))
                    for ref in area.metrics]
         areas.append(area_colour(area, colours))
-    strips = {}
+    strips, names = {}, {}
     if bands is not None:
         for a in areas:
             for m in a.metrics:
                 sb = dora_strip_bands(bands, m.metric_id)
                 if sb is not None:
                     strips[m.metric_id] = sb
+                    if m.value is not None and math.isfinite(m.value):
+                        names[m.metric_id] = band(bands, BANDED[m.metric_id], m.value)
     runs = read_runs(store)
     succ = last_success(store)
     data_as_of = min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None
@@ -137,7 +136,7 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
         stale_after=stale_after(now, team.timezone, cfg, holidays),
         learning=learning if learning and learning.get("status") == "ok" else None,
         learning_units=units if learning and learning.get("status") == "ok" else None,
-        band_strips=strips or None)
+        band_strips=strips or None, band_names=names or None)
 
 
 # --------------------------------------------------------------------------- json
@@ -186,13 +185,15 @@ def render_json(model: DashboardModel) -> str:
 LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
                 ".learning table{border-collapse:collapse;width:100%}"
                 ".learning th,.learning td{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}"
-                ".learning th,.learning td{padding:var(--s3) 12px}.learning td.rng span{display:inline-block;vertical-align:middle}"
+                ".learning th,.learning td{padding:var(--s3) 12px;vertical-align:top}.learning tbody th{font-weight:500}.learning td.rng span{display:inline-block;vertical-align:middle}"
                 ".learning td.rng svg.chart{display:inline-block;vertical-align:middle;width:176px;margin-right:12px;flex:none}"
-                ".learning .key{margin-top:0}"
+                ".learning .key{margin-top:0}.learning .reason{max-width:70ch}"
                 ".learning td span.red,.learning td span.green{white-space:nowrap}"
                 ".learning ul.metrics li{display:block}.learning ul.metrics li svg.strip{width:240px;margin:var(--s2) 0 var(--s3)}")
 
-LEARNING_KEY = "Bar = company middle half · tick = top quarter · dot = ours"
+LEARNING_KEY = STRIP_KEY + " · tick = top quarter"
+LEARNING_WINDOW_NOTE = ("Ours here is the median over the window, judged against other teams; the areas above "
+                        "judge the latest period against our own normal range, so the two can differ.")
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
@@ -213,8 +214,8 @@ ol.af svg.chart{flex:0 0 240px;width:240px}
 section.area{color:var(--text);border-top:1px solid var(--line);padding-top:var(--s3);min-width:0}
 section.area.red{border-top:2px solid var(--red)}
 section.area.yellow{border-top:2px solid var(--amber)}
-section.area h3{margin:0 0 var(--s2);display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
-section.area h3 span.red,section.area h3 span.yellow,section.area h3 span.green,section.area h3 span.grey{
+section.area h2{margin:0 0 var(--s2);font-size:1.125rem;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+section.area h2 span.red,section.area h2 span.yellow,section.area h2 span.green,section.area h2 span.grey{
 font:500 .8125rem var(--font-sans);order:2}
 li.metric{color:var(--text);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"id status" "val chart" "band band" "reason reason" "note note";
 column-gap:var(--s3);row-gap:2px;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line)}
@@ -227,9 +228,25 @@ li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var
 li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
 li.metric svg.strip{grid-area:band;width:240px;max-width:100%;justify-self:start;margin-top:var(--s2)}
 li.metric .reason{grid-area:reason}
-li.metric .dora{grid-area:band}.dora-key{display:block;color:var(--muted);font-size:.8125rem;margin-top:var(--s1)}
+li.metric .dora{grid-area:band;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s2)}
+.dora-key{color:var(--muted);font-size:.8125rem}
+ol.steps{display:inline-flex;list-style:none;margin:0;padding:0;border:1px solid var(--range-edge);border-radius:4px;overflow:hidden}
+ol.steps li{padding:1px var(--s2);font-size:.8125rem;color:var(--muted);border-left:1px solid var(--range-edge)}
+ol.steps li:first-child{border-left:0}
+ol.steps li.on{font-weight:600;color:var(--surface);background:var(--text)}
+ol.steps li.on.red{background:var(--red)}ol.steps li.on.yellow{background:var(--amber);color:var(--surface)}
+section.area h2 .when{order:3;margin-left:auto;font:400 .8125rem var(--font-sans);color:var(--muted)}
+details.calm{background:none;border:0;padding:0}
+details.calm>summary{font-weight:400;color:var(--muted);font-size:.875rem;padding:var(--s1) 0;min-height:24px}
+li.metric .id .sub,.learning th .sub{display:block;font-weight:400;font-size:.8125rem;color:var(--muted)}
 li.metric .note{grid-area:note}
 li.metric.green .reason{font-size:.8125rem}
+li.metric.green .val,li.metric.grey .val{font-size:1.125rem;font-weight:500}
+li.metric.grey .val{color:var(--muted)}
+li.metric>span.green,section.area h2 span.green{color:var(--muted)}
+li.metric>span.green svg.mark,section.area h2 span.green svg.mark{color:var(--green)}
+ol.af .afv{font-weight:600;font-variant-numeric:tabular-nums}
+.all-clear{margin:var(--s4) 0 var(--s5);color:var(--muted)}
 @media (max-width:600px){
 ol.af .reason{flex:1 1 100%;margin:var(--s1) 0 var(--s2)}
 ol.af svg.chart{flex:0 0 auto;width:100%;max-width:240px}
@@ -257,7 +274,9 @@ def metric_name(metric_id: str) -> str:
 
 
 def _name(metric_id: str, cls: str = "name") -> str:
-    return f'<span class="{cls}" title="{escape(metric_id)}">{escape(metric_name(metric_id))}</span>'
+    hint = disp.HINTS.get(metric_id)
+    hint = f' <span class="sub">{escape(hint)}</span>' if hint and cls == "id" else ""
+    return f'<span class="{cls}">{escape(metric_name(metric_id))}{hint}</span>'
 
 
 def display_value(value: float, unit: str) -> str:
@@ -285,10 +304,21 @@ def _label(m: MetricColour) -> str:
 def _trend(m: MetricColour) -> str:
     return trend_chart(m.sparkline, label=_label(m), status=m.colour,
                        band=m.limits if any(v is not None for v in m.limits) else None,
-                       threshold=m.threshold, slots=SPARKLINE_LEN)
+                       threshold=m.threshold, slots=SPARKLINE_LEN, bridge=True)
 
 
-def _metric_li(m: MetricColour, strips: dict | None = None) -> str:
+def _af_value(m: MetricColour) -> str:
+    """The latest value for an Address-first row, so the reader need not scroll to the tile for it."""
+    if m.metric_id.startswith(HEALTH_CHECK_PREFIX) or m.value is None or not math.isfinite(m.value):
+        return ""
+    shown = display_value(m.value, m.unit)
+    if m.reason.startswith(html_lib.unescape(shown)):  # threshold reasons already lead with the value
+        return ""
+    return f' <b class="afv">{shown}</b>'
+
+
+def _metric_li(m: MetricColour, strips: dict | None = None, names: dict | None = None,
+               area_period: str | None = None) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     value = period = ""
     if health:
@@ -296,28 +326,50 @@ def _metric_li(m: MetricColour, strips: dict | None = None) -> str:
         value = LABELS[rating] if rating else "No rating"
     elif m.value is not None:
         value = display_value(m.value, m.unit)
-        if m.period:
+        if m.period and m.period != area_period:  # the area heading names the usual period once
             period = f' <span class="period">({escape(m.period)})</span>'
     note = f'<span class="note">{escape(HEALTH_CHECK_NOTE)}</span>' if health else ""
-    strip = ""
-    if strips and m.metric_id in strips and m.value is not None:
-        text = html_lib.unescape(display_value(m.value, m.unit))
-        strip = range_strip(label=f"{metric_name(m.metric_id)}: {text} against the DORA 2024 bands, low to elite",
-                            ours=m.value, bands=strips[m.metric_id],
-                            ours_status=m.colour if m.colour in ("red", "yellow") else None)
-        strip = (f'<div class="dora">{strip}<span class="dora-key">{escape(dora_caption(strips[m.metric_id]))}'
-                 f'</span></div>')
+    steps = ""
+    ours = (names or {}).get(m.metric_id)
+    if strips and m.metric_id in strips and ours:
+        steps = dora_steps(ours, m.colour)
     return (f'<li class="metric {escape(m.colour)}">{_name(m.metric_id, "id")}'
-            f'<span class="val">{value}{period}</span>{_tag(m.colour)}{_trend(m)}{strip}'
+            f'<span class="val">{value}{period}</span>{_tag(m.colour)}{_trend(m)}{steps}'
             f'<span class="reason">{escape(m.reason)}</span>{note}</li>')
 
 
-def _tile(a: AreaColour, rank: int | None, strips: dict | None = None) -> str:
+def dora_steps(ours: str, colour: str) -> str:
+    """Our DORA 2024 band as four labelled steps, low to elite, with ours filled: the band reads in
+    words, never from a scaled position."""
+    cls = colour if colour in ("red", "yellow") else "here"
+    items = "".join(
+        f'<li class="on {cls}" aria-current="true">{w}</li>' if w == ours else f"<li>{w}</li>"
+        for w in DORA_WORDS)
+    return (f'<div class="dora"><span class="dora-key">DORA 2024 band</span>'
+            f'<ol class="steps" aria-label="DORA 2024 band: {escape(ours)}">{items}</ol></div>')
+
+
+def _area_period(a: AreaColour) -> str | None:
+    """The period most of an area's measured metrics report, shown once by its heading."""
+    periods = [m.period for m in a.metrics if m.period and not m.metric_id.startswith(HEALTH_CHECK_PREFIX)]
+    if not periods:
+        return None
+    return max(sorted(set(periods)), key=periods.count)
+
+
+def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: dict | None = None) -> str:
     badge = f" {BADGES[rank]}" if rank else ""
-    items = "".join(_metric_li(m, strips) for m in a.metrics)
+    period = _area_period(a)
+    items = "".join(_metric_li(m, strips, names, period) for m in a.metrics)
+    when = f'<span class="when">{escape(period)}</span>' if period else ""
+    body = f'<ul class="metrics">{items}</ul>'
+    if a.colour == "green":  # nothing to act on: one line, detail on demand (spec §2: detail increases down)
+        n = len(a.metrics)
+        body = (f'<details class="calm"><summary>{n} metric{"" if n == 1 else "s"}, none red or yellow'
+                f'</summary>{body}</details>')
     return (f'<section class="area {escape(a.colour)}" aria-labelledby="area-{escape(a.area_id)}">'
-            f'<h3 id="area-{escape(a.area_id)}">{_tag(a.colour)} {escape(a.name)}{badge}</h3>'
-            f'<ul class="metrics">{items}</ul></section>')
+            f'<h2 id="area-{escape(a.area_id)}">{_tag(a.colour)} {escape(a.name)}{badge}{when}</h2>'
+            f'{body}</section>')
 
 
 def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
@@ -350,9 +402,14 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             word = escape(d.POSITION_WORDS.get(m["position"], ""))
             mark = {"worse": "red", "better": "green"}.get(m["position"])
             position = f'<span class="{mark}">{status_mark(mark)} {word}</span>' if mark else word
-            rows.append(f'<tr><td>{escape(metric_name(mid))}</td><td>{ours}</td>'
-                        f'<td class="rng">{strip}<span>{rng}</span></td><td>{escape(m["n_teams"])}</td>'
-                        f'<td>{position}</td></tr>')
+            hint = d.HINTS.get(mid)
+            hint = f' <span class="sub">{escape(hint)}</span>' if hint else ""
+            rows.append(f'<tr role="row"><th scope="row" role="rowheader">{escape(metric_name(mid))}{hint}</th>'
+                        f'<td role="cell" data-label="Ours (median)">{ours}</td>'
+                        f'<td role="cell" class="rng" data-label="Company range">{strip}<span>{rng}</span>'
+                        f'{better_note(m["direction"])}</td>'
+                        f'<td role="cell" data-label="Teams">{escape(m["n_teams"])}</td>'
+                        f'<td role="cell" data-label="Position">{position}</td></tr>')
     if not rows:
         return ""
     gaps = []
@@ -376,9 +433,12 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
         meta.append(escape(d.excluded_text(learning["excluded_teams"])))
     return ('<section class="learning"><h2>Learning from other teams</h2>\n'
             f'<p class="meta">{" · ".join(meta)}</p>\n'
+            f'<p class="meta">{escape(LEARNING_WINDOW_NOTE)}</p>\n'
             f'<p class="meta key">{escape(LEARNING_KEY)}</p>\n'
-            '<div class="tw"><table><thead><tr><th>Metric</th><th>Ours</th><th>Company range</th><th>Teams</th>'
-            f'<th>Position</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>\n'
+            '<div class="tw"><table class="stack" role="table"><thead role="rowgroup"><tr role="row">'
+            + "".join(f'<th scope="col" role="columnheader">{c}</th>'
+                      for c in ("Metric", "Ours (median)", "Company range", "Teams", "Position"))
+            + f'</tr></thead><tbody role="rowgroup">{"".join(rows)}</tbody></table></div>\n'
             + (f'<h3>Biggest gaps</h3>\n<ul class="metrics">{"".join(gaps)}</ul>\n' if gaps else "")
             + '<h3>Diverging trends</h3>\n'
             + (f'<ul class="metrics">{"".join(div)}</ul>\n' if div else '<p class="meta">None in the window.</p>\n')
@@ -388,34 +448,38 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
 def render_html(model: DashboardModel) -> str:
     learning = (_learning_section(model.learning, model.learning_units or {}, model.timezone)
                 if model.learning else "")
-    css = CSS + "\n" + DASHBOARD_CSS + ("\n" + LEARNING_CSS if learning else "")
+    css = CSS + "\n" + DASHBOARD_CSS + ("\n" + LEARNING_CSS + "\n" + STACK_CSS if learning else "")
     colour, reds, yellows = model.overall
     ranks = {a.area_id: i for i, a, _ in model.address_first}
     asof = (f"Data as of {stamp(model.data_as_of, model.timezone)}" if model.data_as_of
             else "Data as of: no successful sync yet")
     banner = ""
     if model.stale.stale:
-        banner = f'<p class="banner" role="alert">Data may be out of date: {escape(model.stale.reason)}</p>'
+        banner = f'<p class="banner" role="status">Data may be out of date: {escape(model.stale.reason)}. {STALE_REMEDY}</p>'
     elif model.stale_after is not None:
         after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
-        banner = (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
+        banner = (f'<p class="banner" id="stale-check" role="status" hidden data-stale-after="{escape(after)}" '
                   f'data-built="{escape(stamp(model.built_at, model.timezone))}"></p>')
     address = ""
     if model.address_first:
         entries = "".join(
             f'<li class="{escape(a.colour)}"><span class="badge">{BADGES[i]}</span> '
             f'<span class="area">{escape(a.name)}</span> {_tag(a.colour)}: '
-            f'<span class="reason">{_name(m.metric_id)}: {escape(m.reason)}</span>{_trend(m)}</li>'
+            f'<span class="reason">{_name(m.metric_id)}{_af_value(m)} · {escape(m.reason)}</span>{_trend(m)}</li>'
             for i, a, m in model.address_first)
         address = (f'<section class="address" aria-label="Address first"><h2>Address first</h2>'
                    f'<ol class="af">{entries}</ol></section>')
-    tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips) for a in model.areas)
+    elif reds == 0 and yellows == 0:
+        address = f'<p class="all-clear">{escape(ALL_CLEAR)}</p>'
+    urgent = {"red": 0, "yellow": 1}
+    shown = sorted(model.areas, key=lambda a: urgent.get(a.colour, 2))  # stable: config order within a colour
+    tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips, model.band_names) for a in shown)
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         FONT_LINK +
-        "<title>Team health</title>"
+        f"<title>{escape(model.team)} · Health</title>"
         f"<style>{css}</style></head><body><main>\n"
         f"<h1>{escape(model.team)}</h1>\n"
         f'<p class="meta">{escape(asof)} · Built {escape(stamp(model.built_at, model.timezone))}</p>\n'

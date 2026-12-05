@@ -76,7 +76,7 @@ def test_page_snapshot(tmp_path):
 
 def test_page_self_contained(tmp_path):
     _, page = _build(tmp_path)
-    assert page.startswith("<!doctype html>") and "<title>Team planning</title>" in page
+    assert page.startswith("<!doctype html>") and "<title>Example Synthetic Team · Planning</title>" in page
     assert page.count(FONT_LINK) == 1
     rest = page.replace(FONT_LINK, "")
     assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
@@ -185,7 +185,7 @@ def test_page_shows_unit_reason_and_backtest(tmp_path):
     store = JsonlStore(data)
     model = build_planning_model(store, CONFIG, data, team, NOW)
     page = render_planning_html(model)
-    assert page.count("Unit: items (items: not enough backtests)") == 1 + len(model.projects)
+    assert page.count("Unit: items · not enough backtests") == 1 + len(model.projects)
     assert "Planning backtest: no completed projects to check yet." in page
 
     part = "snapshots/metrics/2026-11.jsonl"
@@ -325,3 +325,24 @@ def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
     model.sprint.update(low=2.3456, high=9.8765, unit="weeks")
     card = render_planning_html(model)
     assert "Commit 2.35 to 9.88 weeks" in card
+
+
+def test_whatif_results_are_live_and_the_cut_speaks_its_value(tmp_path):
+    _, page = _build(tmp_path)
+    assert page.count('aria-live="polite"') >= 4 and '<p class="banner" role="alert"' not in page
+    m = re.search(r'<li class="cut"[^>]*aria-valuetext="([^"]+)"', page)
+    assert m and ", chance " in m.group(1) and 'aria-orientation="vertical"' in page
+    assert "min-height:32px" in page
+
+
+def test_project_summary_chance_meaning_and_whatif_inside_project(tmp_path):
+    model, page = _build(tmp_path)
+    assert re.search(r'<p class="overall">2 projects: ', page)
+    assert "Chance the MVP is done by the target" in page and "Chance all scope is done by the target" in page
+    sec = page[page.index('<section class="project'):page.index("</section>", page.index('<section class="project'))]
+    assert 'id="wi-0"' in sec and "data-reset-all" in sec and "<h2>What-if</h2>" not in page
+
+
+def test_custom_growth_has_a_visible_error_tied_to_the_input(tmp_path):
+    _, page = _build(tmp_path)
+    assert 'aria-describedby="growth-err-0"' in page and 'id="growth-err-0" role="alert" hidden' in page

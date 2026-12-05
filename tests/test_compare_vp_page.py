@@ -36,7 +36,7 @@ BUILT = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 KEYS = {"metric", "label", "unit", "ours", "status", "range", "n_teams", "position", "text", "trend",
-        "company_trend"}
+        "company_trend", "better"}
 
 
 def metric(mid, area, ours, **kw):
@@ -191,7 +191,7 @@ def test_vp_self_contained_and_escaped():
 
 def test_vp_stale_banner_when_stale():
     out = render_html(sample_model(stale=True, stale_reason="No successful run yet"))
-    assert 'role="alert">Data may be out of date: No successful run yet' in out and 'id="stale-check"' not in out
+    assert 'role="status">Data may be out of date: No successful run yet' in out and 'id="stale-check"' not in out
 
 
 def test_vp_footer_exact():
@@ -398,7 +398,7 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
     out = render_html(build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump())
     assert "colspan" not in out and "Arrows = our" not in out
-    assert re.search(r"<tr><th scope=\"row\">Cycle time</th><td>4.2 days</td></tr>", out)
+    assert re.search(r'<tr role="row"><th scope="row" role="rowheader">Cycle time</th><td role="cell" data-label="Ours">4.2 days</td></tr>', out)
 
 
 def test_vp_tables_scroll_inside_their_own_box():
@@ -424,19 +424,45 @@ def test_vp_position_marks_carry_words():
 
 def test_vp_marks_sit_inside_status_class():
     out = render_html(sample_model())
-    for m in re.finditer(r'<svg class="mark"', out):
-        before = out[:m.start()]
-        assert re.search(r'<td class="(red|yellow|green|grey)">$', before), before[-60:]
+    table_part = out[out.index('<h2 class="vp-area"'):]
+    for m in re.finditer(r'<svg class="mark"', table_part):
+        before = table_part[:m.start()]
+        assert re.search(r'<td role="cell" class="(red|yellow|green|grey)" data-label="Position">$', before), before[-60:]
 
 
 def test_vp_model_fields_unchanged():
     assert list(vp_page.VpMetric.model_fields) == ["metric", "label", "unit", "ours", "status", "range", "n_teams",
-                                                   "position", "text", "trend", "company_trend"]
+                                                   "position", "text", "trend", "company_trend", "better"]
     assert list(vp_page.VpModel.model_fields) == ["team", "timezone", "built_at", "data_as_of", "stale", "stale_reason",
         "stale_after", "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of", "excluded_teams"]
 
 
 def test_vp_green_mark_and_ours_dot_status():
     out = render_html(sample_model())
-    assert re.search(r'<td class="green"><svg class="mark"[^>]*>.*?</svg> Better than most', out)
+    assert re.search(r'<td role="cell" class="green" data-label="Position"><svg class="mark"[^>]*>.*?</svg> Better than most', out)
     assert 'class="ours green"' in out and 'class="ours red"' in out
+
+
+def test_vp_tables_stack_on_phones_without_a_scroll_floor():
+    out = render_html(sample_model())
+    assert '<table class="vp stack" role="table" aria-labelledby="area-0">' in out and "min-width:44rem" not in out
+    for label in ("Ours", "Company range", "Teams", "Position"):
+        assert f'data-label="{label}"' in out
+    assert "@media (max-width:600px){\ntable.stack,.stack caption" in out
+
+
+def test_vp_opens_with_a_position_summary_and_area_headings():
+    out = render_html(sample_model())
+    s = re.search(r'<p class="summary">(.*?)</p>', out).group(1)
+    assert "Needs attention" in s and "Within range: " in s and "Better than most" in s
+    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Needs attention</span>: [1-9]', s) or "Needs attention: 0" in s
+    assert out.index('class="summary"') < out.index('<h2 class="vp-area"') and "<caption>" not in out
+    assert "<title>" in out and " · Team comparison</title>" in out
+
+
+def test_vp_plain_labels_hints_and_better_end():
+    from em.compare.display import fmt_value
+    assert fmt_value(-0.000641, "estimation.signal_strength", "") == "0.00"
+    assert fmt_value(0.4567, "estimation.signal_strength", "") == "0.46"
+    out = render_html(sample_model())
+    assert "(stdev ÷ mean)</th>" not in out

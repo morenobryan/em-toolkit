@@ -25,7 +25,7 @@ from em.model import Project
 from em.pipeline import data_as_of, load_config
 from em.render import round_display, CSS as CSS_BASE
 from em.render import FONT_LINK
-from em.render import STALE_SCRIPT, escape, stamp
+from em.render import STALE_REMEDY, STALE_SCRIPT, escape, stamp
 from em.plan.config import load_planning
 from em.plan.history import ProjectSeries
 from em.plan.forecasts import BACKTEST_METRIC, ProjectForecast, capacity_weeks, forecast_json, forecast_project
@@ -49,6 +49,10 @@ STATUS_COLOUR = {"on_track": "green", "at_risk": "yellow", "off_track": "red"}
 STATUS_TEXT = {"on_track": "on track", "at_risk": "at risk", "off_track": "off track",
                "mvp_undefined": "MVP not defined", "unknown": "unknown"}
 KIND_TEXT = {"fixed_scope": "fixed scope", "fixed_date": "fixed date"}
+# What the headline chance measures: the bar below a fixed-date project is the all-scope forecast.
+GROWTH_ERROR = "Enter 0 or more; the what-if keeps the last valid value."
+CHANCE_TEXT = {"fixed_scope": "Chance all scope is done by the target",
+               "fixed_date": "Chance the MVP is done by the target"}
 BAND_TEXT = {"will": "will make it", "coin": "coin flip", "wont": "won't make it"}
 SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over-committed",
                "no_candidates": "no candidates yet", "no_history": "no history yet"}
@@ -227,8 +231,16 @@ section.project p.trend-label{margin:var(--s4) 0 0}
 ul.flags{margin:var(--s2) 0 0;padding-left:var(--s5);font-size:.875rem;color:var(--muted)}
 details.whatif{margin:0;background:none;border:0;border-top:1px solid var(--line);padding:var(--s3) 0}
 .controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:8px 0;font-size:.875rem}
-.controls button{min-width:28px}
-.wi{font-size:.75rem;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:4px;
+.controls button,button[data-reset]{min-width:32px;min-height:32px}
+@media (max-width:600px){.controls button,button[data-reset],.controls label,.controls select,
+.controls input[type=date],.controls input[type=number]{min-height:44px}.controls button{min-width:44px}
+section.project svg.fbar .axis-label,section.project svg.burnup .axis-label{font-size:14px}}
+.err{display:block;color:var(--red);font-size:.8125rem}.err[hidden]{display:none}
+section.project>details.whatif{grid-column:1/-1;margin-top:var(--s3);color:var(--text)}
+p.what{margin-top:0}
+.controls label{display:inline-flex;align-items:center;gap:var(--s1);min-height:32px}
+.controls select,.controls input[type=date],.controls input[type=number]{min-height:32px;font:inherit}
+.wi{font-size:.75rem;font-weight:600;color:var(--muted);border:1px dashed var(--muted);border-radius:4px;
 padding:0 4px;margin-left:4px}
 .wi[hidden]{display:none}
 [data-view=scope] .out-date,[data-view=date] .out-scope{display:none}
@@ -270,18 +282,33 @@ def _data_block(model: PlanningModel) -> str:
 
 def _banner(model: PlanningModel) -> str:
     if model.stale.stale:
-        return f'<p class="banner" role="alert">Data may be out of date: {escape(model.stale.reason)}</p>'
+        return (f'<p class="banner" role="status">Data may be out of date: {escape(model.stale.reason)}. '
+                f'{STALE_REMEDY}</p>')
     if model.stale_after is not None:
         after = model.stale_after.astimezone(ZoneInfo(model.timezone)).isoformat()
-        return (f'<p class="banner" id="stale-check" role="alert" hidden data-stale-after="{escape(after)}" '
+        return (f'<p class="banner" id="stale-check" role="status" hidden data-stale-after="{escape(after)}" '
                 f'data-built="{escape(stamp(model.built_at, model.timezone))}"></p>')
     return ""
 
 
 def _out_days(label: str) -> str:
     return (f'<span>{escape(label)} <button type="button" data-out="-1" aria-label="One fewer day out">−</button> '
-            f'<b data-o="out">0</b> <button type="button" data-out="1" aria-label="One more day out">+</button>'
+            f'<b data-o="out" aria-live="polite">0</b> <button type="button" data-out="1" aria-label="One more day out">+</button>'
             f'</span>')
+
+
+def _summary(projects: list[dict]) -> str:
+    """The page's headline: projects by status, worst first, so an off-track project is seen first."""
+    counts = {k: sum(1 for p in projects if p["status"] == k) for k in ("off_track", "at_risk", "on_track")}
+    if not projects:
+        return ""
+    parts = [f'<span class="{STATUS_COLOUR[k]}">{status_mark(STATUS_COLOUR[k])} {STATUS_TEXT[k]}</span>: {n}'
+             for k, n in counts.items() if n]
+    rest = len(projects) - sum(counts.values())
+    if rest:
+        parts.append(f"{rest} without a forecast")
+    noun = "project" if len(projects) == 1 else "projects"
+    return f'<p class="overall">{len(projects)} {noun}: {" · ".join(parts)}</p>\n'
 
 
 def _sprint_card(s: dict) -> str:
@@ -290,8 +317,10 @@ def _sprint_card(s: dict) -> str:
     if cap["no_data"]:
         off = "no time-off data"
     else:
-        srcs = ", ".join(f"{k} {v}" for k, v in cap["sources"].items()) or "none in range"
-        off = f"time off: {srcs} ({cap['people_out']} out)"
+        n_out = cap["people_out"]
+        srcs = ", ".join(f"{v} from {k}" for k, v in cap["sources"].items())
+        off = (f"time off: {n_out} {'person' if n_out == 1 else 'people'} out ({srcs})" if srcs
+               else "time off: none in range")
     if s.get("calendars_not_read"):
         off += f" · {unreadable_text(s['calendars_not_read'])}"
     unit = s["unit"]
@@ -316,7 +345,7 @@ def _sprint_card(s: dict) -> str:
         f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p>'
         '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
         f'<div class="controls">{_out_days("Person-days out")}</div>'
-        f'<p>Commit <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
+        f'<p aria-live="polite" aria-atomic="true">Commit <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
         f'<b data-o="status">{escape(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
         f'<ol class="ranked">{cands}</ol></details>'
         '</section>'
@@ -324,7 +353,9 @@ def _sprint_card(s: dict) -> str:
 
 
 def _unit_line(d: dict) -> str:
-    return f'<p class="meta">Unit: {escape(d["unit"])} ({escape(d["unit_reason"] or "-")})</p>'
+    reason = d["unit_reason"] or ""
+    reason = reason.removeprefix(f'{d["unit"]}: ')  # the reason repeats the unit; say it once
+    return f'<p class="meta">Unit: {escape(d["unit"])}{" · " + escape(reason) if reason else ""}</p>'
 
 
 def _backtest_lines(backtests: list[dict]) -> str:
@@ -357,6 +388,7 @@ def _project_section(i: int, p: dict, b: dict) -> str:
         f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>',
         f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span> '
         f'<span class="{colour}">{status_mark(colour)} {escape(STATUS_TEXT[p["status"]])}</span></p>',
+        f'<p class="meta what">{escape(CHANCE_TEXT[p["kind"]])}</p>' if p["kind"] in CHANCE_TEXT else "",
     ]
     if p["flags"]:
         text.append('<ul class="flags">' + "".join(f'<li>{escape(f["text"])}</li>' for f in p["flags"]) + "</ul>")
@@ -386,7 +418,8 @@ def _project_section(i: int, p: dict, b: dict) -> str:
     charts.append('<p class="meta trend-label">4-week trend</p>')
     charts.append(_trend(p))
     return (f'<section class="project {colour}" aria-labelledby="pj-{i}">'
-            f'<div class="pj-text">{"".join(text)}</div><div class="pj-charts">{"".join(charts)}</div></section>')
+            f'<div class="pj-text">{"".join(text)}</div><div class="pj-charts">{"".join(charts)}</div>'
+            f'{_whatif(i, p)}</section>')
 
 
 def _projects(projects: list[dict], burnups: tuple[dict, ...]) -> str:
@@ -406,6 +439,11 @@ def _default_cut(p: dict) -> tuple[str, int, float | None]:
     return "will", n, (p["ranked"][n - 1]["chance"] if n else (1.0 if p["ranked"] else None))
 
 
+def cut_text(label: str, chance: float | None) -> str:
+    """The cut line's spoken value; whatif.js builds the same text when the cut moves."""
+    return f"{label}, chance {_pct(chance)}"
+
+
 def _ranked(p: dict) -> str:
     ranked = p["ranked"]
     mode, n, chance = _default_cut(p)
@@ -418,16 +456,17 @@ def _ranked(p: dict) -> str:
                    f'<span class="key">{escape(it["key"])}</span> {escape(it["title"])}{mvp}'
                    f'<span class="pc">{_pct(c)}</span><span class="band">{escape(BAND_TEXT.get(b, ""))}</span></li>')
     label = "MVP milestone" if mode == "mvp" else f"will make it (top {n})"
-    cut = (f'<li class="cut" role="slider" tabindex="0" aria-label="Cut line" aria-valuemin="0" '
-           f'aria-valuemax="{len(lis)}" aria-valuenow="{n}" data-mode="{mode}">'
+    cut = (f'<li class="cut" role="slider" tabindex="0" aria-label="Cut line" aria-orientation="vertical" aria-valuemin="0" '
+           f'aria-valuemax="{len(lis)}" aria-valuenow="{n}" aria-valuetext="{escape(cut_text(label, chance))}" '
+           f'data-mode="{mode}">'
            f'⇅ <span class="cut-label">{escape(label)}</span></li>')
     lis.insert(n, cut)
     note = "" if ranked else '<p class="meta">Set a target date to see each issue’s chance.</p>'
-    return (f'<p>Chance for the cut: <b data-o="cut">{_pct(chance)}</b> '
-            f'<span class="wi wi-cut" hidden>what-if</span> '
+    return (f'<p><span aria-live="polite" aria-atomic="true">Chance for the cut: <b data-o="cut">{_pct(chance)}</b> '
+            f'<span class="wi wi-cut" hidden>what-if</span></span> '
             f'<button type="button" data-reset>Reset to {escape(label if mode == "mvp" else "will make it")}</button></p>'
             f'{note}<p class="meta">Will make it ≥85% · coin flip 40–85% · won’t make it &lt;40%. '
-            f'Drag the cut line (or use the arrow keys).</p><ol class="ranked">{"".join(lis)}</ol>')
+            f'Drag the cut line (or focus it and use the arrow, Home and End keys).</p><ol class="ranked">{"".join(lis)}</ol>')
 
 
 def _whatif(i: int, p: dict) -> str:
@@ -446,14 +485,17 @@ def _whatif(i: int, p: dict) -> str:
         f'{_out_days("Person-days out")}'
         '<label>Scope growth <select><option value="learned">learned</option><option value="none">none</option>'
         '<option value="custom">custom ×</option></select></label>'
-        '<input type="number" min="0" step="0.1" value="1" aria-label="Growth multiplier" hidden></div>')
+        '<input type="number" min="0" step="0.1" value="1" aria-label="Growth multiplier" '
+        f'aria-describedby="growth-err-{i}" hidden>'
+        f'<span class="err" id="growth-err-{i}" role="alert" hidden>{escape(GROWTH_ERROR)}</span>'
+        '<button type="button" data-reset-all>Reset what-if</button></div>')
     finish = dict(p["finish"])
     wi = '<span class="wi wi-scope" hidden>what-if</span>'
     scope = (
         '<div class="out-scope">'
-        f'<p>Chance by <span data-o="target">{escape(p["target"] or "no target date")}</span>: '
+        f'<p aria-live="polite" aria-atomic="true">Chance by <span data-o="target">{escape(p["target"] or "no target date")}</span>: '
         f'<b data-o="chance">{_pct(p["chance"])}</b>{wi}</p>'
-        f'<p>Finish: 50% by <span data-o="p50">{escape(finish["p50"] or BEYOND)}</span> · '
+        f'<p aria-live="polite" aria-atomic="true">Finish: 50% by <span data-o="p50">{escape(finish["p50"] or BEYOND)}</span> · '
         f'85% by <span data-o="p85">{escape(finish["p85"] or BEYOND)}</span> · '
         f'95% by <span data-o="p95">{escape(finish["p95"] or BEYOND)}</span>{wi}</p>'
         f'<p class="meta">Trend (4 weeks):</p>{_trend(p)}'
@@ -466,19 +508,19 @@ def _whatif(i: int, p: dict) -> str:
 def render_planning_html(model: PlanningModel) -> str:
     asof = (f"Data as of {stamp(model.data_as_of, model.timezone)}" if model.data_as_of
             else "Data as of: no successful sync yet")
-    whatifs = "".join(_whatif(i, p) for i, p in enumerate(model.projects))
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         FONT_LINK +
-        "<title>Team planning</title>"
+        f"<title>{escape(model.team)} · Planning</title>"
         f"<style>{CSS}</style></head><body><main>\n"
         f"<h1>{escape(model.team)} · Planning</h1>\n"
         f'<p class="meta">{escape(asof)} · Built {escape(stamp(model.built_at, model.timezone))}</p>\n'
         f"{_banner(model)}\n"
+        f"{_summary(model.projects)}"
         f"{_sprint_card(model.sprint)}\n"
         f"<h2>Projects</h2>\n{_projects(model.projects, model.burnups)}\n{_backtest_lines(list(model.backtests))}\n"
-        f"<h2>What-if</h2>\n{whatifs}\n"
+
         f"</main>{_data_block(model)}\n<script>{_STALE_JS}\n{_whatif_js()}</script></body></html>\n"
     )

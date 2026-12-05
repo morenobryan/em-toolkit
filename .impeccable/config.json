@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-05T22:15:43.303Z",
+        "reason": "design spec docs/superpowers/specs/2026-11-30-dashboard-design-design.md picks Inter body + Source Serif 4 headings on purpose"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "tests/fixtures/plan/expected.html"
+        ],
+        "createdAt": "2026-12-05T22:15:43.355Z",
+        "reason": "what-if <details> panels are open rows with only a top rule and no background (spec choice); text is not against a visible box edge"
+      }
+    ]
+  }
+}
