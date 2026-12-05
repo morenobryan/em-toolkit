@@ -260,7 +260,7 @@ function setupProject(box, p) {
   var items = list ? Array.prototype.slice.call(list.querySelectorAll("li.item")) : [];
   var base = { target: p.target || "", mode: cut ? cut.getAttribute("data-mode") : "top",
                n: cut ? Number(cut.getAttribute("aria-valuenow")) : 0 };
-  var st = { mode: base.mode, n: base.n, res: null };
+  var st = { mode: base.mode, n: base.n, res: null, growth: 1.0 };
   targetIn.max = addWeeks(inp.today, inp.week_days.length);
 
   box.querySelectorAll("input[type=radio]").forEach(function (r) {
@@ -269,7 +269,7 @@ function setupProject(box, p) {
 
   function growth() {
     if (growthSel.value === "none") return 0.0;
-    if (growthSel.value === "custom") { var g = Number(customIn.value); return g >= 0 ? g : 1.0; }
+    if (growthSel.value === "custom") return st.growth;
     return 1.0;
   }
   function controlsChanged() {
@@ -283,7 +283,9 @@ function setupProject(box, p) {
   }
   function renderCut() {
     if (!cut) return;
+    var focused = cut.ownerDocument.activeElement === cut;
     list.insertBefore(cut, items[st.n] || null);
+    if (focused && cut.ownerDocument.activeElement !== cut) cut.focus();
     cut.setAttribute("aria-valuenow", String(st.n));
     items.forEach(function (li, i) {
       li.classList.toggle("sel", st.mode === "mvp" ? li.hasAttribute("data-mvp") : i < st.n);
@@ -291,7 +293,9 @@ function setupProject(box, p) {
     var label = st.mode === "mvp" ? "MVP milestone" : st.mode === "will" ? "will make it (top " + st.n + ")"
       : "what-if cut: top " + st.n;
     setText(cut, ".cut-label", label);
-    setText(box, "[data-o=cut]", pct(cutValue()));
+    var chance = pct(cutValue());
+    setText(box, "[data-o=cut]", chance);
+    cut.setAttribute("aria-valuetext", label + ", chance " + chance);
     q(".wi-cut").hidden = !(st.res && controlsChanged()) && st.mode === base.mode && st.n === base.n;
   }
   function recompute() {
@@ -317,8 +321,32 @@ function setupProject(box, p) {
   var out = outDaysControl(box, recompute);
   targetIn.addEventListener("change", recompute);
   growthSel.addEventListener("change", function () { customIn.hidden = growthSel.value !== "custom"; recompute(); });
-  customIn.addEventListener("change", recompute);
+  var growthErr = q(".err");
+  customIn.addEventListener("change", function () {
+    var g = customIn.value === "" ? NaN : Number(customIn.value);
+    var bad = !(g >= 0);
+    customIn.setAttribute("aria-invalid", bad ? "true" : "false");
+    if (growthErr) growthErr.hidden = !bad;
+    if (bad) return;  // keep the last valid multiplier rather than silently using another one
+    st.growth = g;
+    recompute();
+  });
   box.addEventListener("toggle", function () { if (box.open && !st.res) recompute(); });
+  var resetAll = q("button[data-reset-all]");
+  if (resetAll) resetAll.addEventListener("click", function () {
+    targetIn.value = base.target;
+    out.days = 0;
+    setText(box, "[data-o=out]", "0");
+    growthSel.value = "learned";
+    customIn.hidden = true;
+    customIn.value = "1";
+    st.growth = 1.0;
+    customIn.setAttribute("aria-invalid", "false");
+    if (growthErr) growthErr.hidden = true;
+    st.mode = base.mode;
+    st.n = base.n;
+    recompute();
+  });
 
   if (cut) {
     var moveTo = function (n) {
@@ -338,6 +366,8 @@ function setupProject(box, p) {
     cut.addEventListener("keydown", function (e) {
       if (e.key === "ArrowUp") { moveTo(st.n - 1); e.preventDefault(); }
       if (e.key === "ArrowDown") { moveTo(st.n + 1); e.preventDefault(); }
+      if (e.key === "Home") { moveTo(0); e.preventDefault(); }
+      if (e.key === "End") { moveTo(items.length); e.preventDefault(); }
     });
   }
 }

@@ -15,3 +15,5 @@ config/ceremonies.yaml
 
 # em demo generate: fake sandbox (per-person-looking data stays out of the repo)
 /demo/
+
+.impeccable/hook.cache.json

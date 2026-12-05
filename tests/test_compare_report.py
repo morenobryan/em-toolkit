@@ -528,7 +528,7 @@ def test_learning_view_shows_spec_content(tmp_path):
     start = html.index('<section class="learning">')
     sec = html[start:html.index("</section>", start)]
     # table: VP labels, catalogue units, fractions as %, 3 s.f. for ours, n_teams column, the window
-    assert "<th>Teams</th>" in sec and "Last 12 weeks" in sec
+    assert '<th scope="col" role="columnheader">Teams</th>' in sec and "Last 12 weeks" in sec
     assert "Say-do ratio" in sec and "45.7%" in sec and "60–80%" in sec
     assert "Cycle time" in sec and "7.89 days" in sec and "3.1–5.2 days" in sec
     assert "Needs attention" in sec and "Within range" in sec

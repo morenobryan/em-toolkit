@@ -279,4 +279,15 @@ def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], sco
         body += f'<text class="axis-label" x="{width - right:.1f}" y="{by:.1f}" text-anchor="end">{last}</text>'
     body += (f'<text class="axis-label" x="{left - 4:.1f}" y="{_n(y(ymax) + 4, 0, height)}" '
              f'text-anchor="end">{ymax:g}</text>')
+    if ymax > 0:  # the baseline, so the height of the gap reads against zero
+        body += (f'<text class="axis-label" x="{left - 4:.1f}" y="{_n(y(0) + 4, 0, height)}" '
+                 f'text-anchor="end">0</text>')
+    if len(idx) > 1:  # direct labels at the line ends stand in for a legend
+        (sx, sy), (dx, dy) = sc[-1], dn[-1]
+        ly_s = max(sy - 6, top + 4)
+        ly_d = max(dy + 14, ly_s + 12)
+        body += (f'<text class="axis-label end-label" x="{sx - 4:.1f}" y="{_n(ly_s, 0, height)}" '
+                 f'text-anchor="end">scope {float(scope[idx[-1]]):g}</text>'
+                 f'<text class="axis-label end-label" x="{dx - 4:.1f}" y="{_n(min(ly_d, top + ph - 2), 0, height)}" '
+                 f'text-anchor="end">done {float(done[idx[-1]]):g}</text>')
     return _svg("burnup", width, height, label, body)

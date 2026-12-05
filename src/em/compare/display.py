@@ -14,10 +14,17 @@ LABELS = {
     "team.throughput_per_engineer": "Throughput per engineer", "flow.cycle_time": "Cycle time",
     "dora.deploy_frequency": "Deploy frequency", "dora.change_failure_rate": "Change failure rate",
     "dora.recovery_time": "Recovery time", "commitment.say_do": "Say-do ratio",
-    "velocity.cv": "Velocity variability (stdev ÷ mean)",
-    "estimation.signal_strength": "Estimation signal strength (rank correlation, −1 to 1)",
+    "velocity.cv": "Velocity variability",
+    "estimation.signal_strength": "Estimates predict size",
     "pr.time_to_first_review": "PR time to first review", "pr.time_to_merge": "PR time to merge",
 }
+# Plain-language help shown under a label on the pages; the formula sits here, not in the name.
+HINTS = {
+    "velocity.cv": "how much velocity swings cycle to cycle (stdev ÷ mean); lower is steadier",
+    "estimation.signal_strength": "rank correlation of estimate and actual size, −1 to 1; higher is better",
+}
+# Correlations read as two decimals; more digits are noise.
+TWO_DECIMALS = frozenset({"estimation.signal_strength"})
 # Per-metric display units (catalogue units such as "count" or "ratio" are not shown as words).
 METRIC_UNIT_WORDS = {"dora.deploy_frequency": "deploys/week", "team.throughput_per_engineer": "items/engineer/week"}
 SHOWN_UNITS = ("fraction", "days", "hours")
@@ -67,7 +74,10 @@ def fmt_value(x: float | None, metric: str, unit: str, sig: int = OURS_SIGNIFICA
     if x is None:
         return "–"
     u = unit_text(metric, unit)
-    num = _number(x, u, sig)
+    if metric in TWO_DECIMALS:
+        num = f"{x:.2f}".replace("-0.00", "0.00")
+    else:
+        num = _number(x, u, sig)
     return num if u in ("fraction", "") else f"{num} {esc(u)}"
 
 

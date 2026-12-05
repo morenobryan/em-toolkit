@@ -14,6 +14,7 @@ TOKENS_LIGHT = {
     "red": "#b3261e", "red-soft": "#fbe9e7", "amber": "#8a5300", "amber-soft": "#fbf0d9",
     "green": "#2e6b42", "green-soft": "#e3efe6", "grey": "#5c6066",
     "range-1": "#eceef1", "range-2": "#d9dde3", "range-3": "#c2c8d1", "range-4": "#a9b1bd",
+    "range-edge": "#7d848d",
 }
 TOKENS_DARK = {
     "bg": "#121416", "surface": "#1a1d20", "line": "#2c3034", "line-strong": "#41464c",
@@ -21,6 +22,7 @@ TOKENS_DARK = {
     "red": "#ff8a80", "red-soft": "#3a1f1d", "amber": "#e8b04a", "amber-soft": "#3a2f17",
     "green": "#7cc49a", "green-soft": "#1c3326", "grey": "#a3a8ae",
     "range-1": "#23272c", "range-2": "#2f353c", "range-3": "#3d444d", "range-4": "#4d5661",
+    "range-edge": "#767e88",
 }
 
 FONT_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600'
@@ -48,7 +50,9 @@ h2{margin:var(--s7) 0 var(--s3);font:600 1.375rem/1.3 var(--font-serif)}
 h3{margin:var(--s5) 0 var(--s2);font:600 1.125rem/1.3 var(--font-serif)}
 .meta{color:var(--muted);font-size:.875rem;margin:0 0 var(--s3)}
 .val,.big,.chance,td,.num{font-variant-numeric:tabular-nums}
-.banner{background:var(--amber-soft);border-left:3px solid var(--amber);color:var(--text);
+:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+::selection{background:var(--range-2);color:var(--text)}
+.banner{background:var(--amber-soft);border:1px solid var(--amber);border-radius:4px;color:var(--text);
 padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
 .overall{font-size:1.25rem;font-weight:600;margin:0 0 var(--s3)}
 details{background:var(--surface);border:1px solid var(--line);padding:var(--s3)}
@@ -61,6 +65,7 @@ ul.metrics{list-style:none;margin:var(--s2) 0 0;padding:0}
 ul.metrics li{padding:6px 0;border-top:1px solid var(--line)}
 .id{font-weight:600}.reason{display:block;color:var(--muted);font-size:.875rem}
 .note{display:block;color:var(--muted);font-size:.8125rem;font-style:italic}
+.better,table td.rng span.better{display:block;color:var(--muted);font-size:.75rem;margin-top:2px}
 svg.spark{width:120px;height:24px;vertical-align:middle;margin-left:6px}
 svg.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
 svg.spark circle{fill:currentColor}
@@ -73,12 +78,14 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 .chart .last.green{fill:var(--green)}.chart .last.grey{fill:var(--grey)}
 .chart .r1{fill:var(--range-1)}.chart .r2{fill:var(--range-2)}
 .chart .r3{fill:var(--range-3)}.chart .r4{fill:var(--range-4)}
+.chart.strip .r1,.chart.strip .r2,.chart.strip .r3,.chart.strip .r4{stroke:var(--range-edge);stroke-width:1}
 .chart .ours{fill:var(--text)}.chart .ours.red{fill:var(--red)}.chart .ours.yellow{fill:var(--amber)}.chart .ours.green{fill:var(--green)}
 .chart .track{fill:var(--range-1)}
 .chart .link{stroke:var(--muted);stroke-width:1}
 .chart .tick{stroke:var(--muted);stroke-width:2;stroke-dasharray:3 2}
 .chart .finish{fill:var(--range-2)}.chart .finish.beyond{fill:var(--range-1)}
 .chart .finish.late,.chart .finish.marker{fill:var(--range-4)}
+.chart .finish{stroke:var(--range-edge);stroke-width:1}
 .chart .rule{stroke:var(--line);stroke-width:1}.chart .line.bridge{stroke-dasharray:3 3;stroke:var(--line-strong)}
 .chart .target{stroke:var(--text);stroke-width:2}
 .chart .axis{stroke:var(--line-strong)}
@@ -92,13 +99,45 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 ).strip()
 
 
+# Comparison tables (VP page, dashboard "Learning from other teams"): a table on wide screens, one
+# stacked block per metric on phones. Cells carry data-label for the phone layout; the ARIA roles keep
+# the table semantics that display:block drops in some browsers.
+STACK_CSS = """@media (max-width:600px){
+table.stack,.stack caption,.stack thead,.stack tbody,.stack tr,.stack th,.stack td{display:block;width:auto!important}
+table.stack{table-layout:auto;min-width:0}
+.stack thead{position:absolute;width:1px!important;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.stack tr{border-top:1px solid var(--line);padding:var(--s3) 0}
+.stack th,.stack td{border:0!important;padding:2px 0!important}
+.stack th[scope=row]{font-weight:600;padding-bottom:var(--s1)!important}
+.stack td[data-label]{position:relative;padding-left:7.5rem!important}
+.stack td[data-label]::before{content:attr(data-label);position:absolute;left:0;top:4px;color:var(--muted);font-size:.8125rem}
+.stack td.rng svg.chart{width:min(176px,100%)!important;margin:var(--s1) 0!important;display:block!important}}"""
+
+
+# Status words differ by page on purpose (dashboard: Red/Yellow/Green/Grey; plan: off track/at risk/on
+# track; VP: Needs attention/Within range/Better than most). Each set uses the same marks from
+# charts.status_mark: diamond = red/off track/needs attention, triangle = yellow/at risk, dot =
+# green/on track/better than most, dashed ring = grey/not enough data.
+
+STRIP_KEY = "Bar = company middle half · dot = ours"
+STALE_REMEDY = "Check that the scheduled sync and page build are still running."
+
+
+def better_note(direction: str | None) -> str:
+    """The good end of a comparison strip, in words beside it."""
+    text = {"lower_better": "← lower is better", "higher_better": "higher is better →"}.get(direction or "")
+    return f'<span class="better">{text}</span>' if text else ""
+
+
 # Ruling Q7: the page's one inline script (no external scripts, spec §7.6). Constant text: only the
 # banner's data attributes change with the build time.
 STALE_SCRIPT = (
     '<script>(function(){var b=document.getElementById("stale-check");'
     'if(!b)return;var t=Date.parse(b.dataset.staleAfter);'
-    'if(!isNaN(t)&&Date.now()>=t){b.textContent="Data may be out of date: the page has not refreshed since "'
-    '+b.dataset.built;b.hidden=false}})();</script>'
+    'if(!isNaN(t)&&Date.now()>=t){'
+    'b.textContent="Data may be out of date: the page has not refreshed since "+b.dataset.built+". "+'
+    + '"' + STALE_REMEDY + '"' + ';'
+    'b.hidden=false}})();</script>'
 )
 
 

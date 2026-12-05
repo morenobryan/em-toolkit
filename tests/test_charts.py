@@ -204,3 +204,8 @@ def test_trend_bridge_joins_sparse_points():
 def test_burnup_clamps_negative_scope():
     svg = burnup_chart(label="b", weeks=["a", "b", "c"], done=[-1, 2, 3], scope=[-2, 4, 1])
     assert _coords_inside(svg) and "-" not in re.search(r'<polyline class="scope" points="([^"]+)"', svg).group(1)
+
+
+def test_burnup_labels_its_line_ends_and_zero():
+    svg = burnup_chart(label="b", weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1, 3, 3], scope=[4, 5, 7])
+    assert ">scope 7<" in svg and ">done 3<" in svg and ">0<" in svg and _coords_inside(svg)
