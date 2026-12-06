@@ -229,7 +229,7 @@ def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
     model, _ = _build(tmp_path)
     model.sprint.update(low=None, high=None, status="no_history", note="no history yet")
     page = render_planning_html(model)
-    card = page[page.index('aria-label="Next sprint"'):]
+    card = page[page.index('id="sprint"'):]
     card = card[:card.index("</section>")]
     assert "No history yet" in card and "no history yet" in card and "Commit None" not in card
 
@@ -247,7 +247,7 @@ def test_project_sections_have_charts(tmp_path):
     assert page.count('<section class="project') == len(model.projects) == 2
     assert page.count('<svg class="chart fbar"') == 2 and page.count('<svg class="chart burnup"') == 2
     assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page
-    assert '<h3 id="pj-0">Alpha</h3>' in page and "<summary>What-if: Alpha</summary>" in page and "●" not in page
+    assert 'id="pj-0">' in page and "Alpha</h2>" in page and "<summary>What-if: Alpha</summary>" in page and "●" not in page
 
 
 def test_burnups_never_reach_json_or_the_data_block(tmp_path):
@@ -271,7 +271,7 @@ def test_project_without_forecast_has_no_bar(tmp_path):
 
 def test_whatif_hooks_survive(tmp_path):
     _, page = _build(tmp_path)
-    for hook in ('<details class="whatif card" id="wi-0" data-project="0"', 'id="wi-sprint"', 'data-out="-1"',
+    for hook in ('<details class="whatif" id="wi-0" data-project="0"', 'id="wi-sprint"', 'data-out="-1"',
                  'data-o="out"', 'data-o="range"', 'data-o="status"', 'data-o="chance"', 'data-o="target"',
                  'data-o="p50"', 'data-o="p85"', 'data-o="p95"', 'data-o="cut"', 'data-o="hist"',
                  'class="wi" hidden', 'class="wi wi-scope" hidden', 'class="wi wi-cut" hidden', "data-reset",
@@ -285,7 +285,7 @@ def test_every_status_mark_sits_beside_its_word(tmp_path):
     body = page.split("<main>", 1)[1].split("</main>", 1)[0]
     marks = body.count('<svg class="mark"')
     assert marks >= 2
-    found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> (?:\d+ )?[a-zA-Z ]+</span>', body)
+    found = re.findall(r'<span class="st (?:red|yellow|green|grey)"><svg class="mark".*?</svg> [a-zA-Z ]+</span>', body)
     assert len(found) == marks
 
 
@@ -316,14 +316,14 @@ def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
             in html)
 
 
-def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
+def test_sprint_headline_and_whatif_range_round_alike(tmp_path):
     model, _ = _build(tmp_path)
     model.sprint.update(low=23.0233, high=29.3023, unit="items", status="comfortable")
     card = render_planning_html(model)
-    card = card[card.index('aria-label="Next sprint"'):]
+    card = card[card.index('id="sprint"'):]
     assert "Commit 23 to 29 items" in card
     assert "85% likely to finish 23, 50% likely to finish 29" in card
-    assert '<b data-o="range">23.0233 to 29.3023</b>' in card
+    assert '<b data-o="range">23 to 29</b>' in card
     model.sprint.update(low=2.3456, high=9.8765, unit="weeks")
     card = render_planning_html(model)
     assert "Commit 2.35 to 9.88 weeks" in card
@@ -334,12 +334,12 @@ def test_whatif_results_are_live_and_the_cut_speaks_its_value(tmp_path):
     assert page.count('aria-live="polite"') >= 4 and '<p class="banner" role="alert"' not in page
     m = re.search(r'<li class="cut"[^>]*aria-valuetext="([^"]+)"', page)
     assert m and ", chance " in m.group(1) and 'aria-orientation="vertical"' in page
-    assert "min-height:32px" in page
+    assert "min-height:44px" in page and "min-height:36px" in page
 
 
 def test_project_summary_chance_meaning_and_whatif_inside_project(tmp_path):
     model, page = _build(tmp_path)
-    assert re.search(r'<p class="overall">2 projects · <span class="\w+"><svg class="mark"[^>]*>.*?</svg> \d ', page)
+    assert re.search(r'<small>2 projects · \d \w+ \w+', page)
     assert "Chance the MVP is done by the target" in page and "Chance all scope is done by the target" in page
     sec = page[page.index('<section class="project'):page.index("</section>", page.index('<section class="project'))]
     assert 'id="wi-0"' in sec and "data-reset-all" in sec and "<h2>What-if</h2>" not in page
@@ -353,9 +353,9 @@ def test_custom_growth_has_a_visible_error_tied_to_the_input(tmp_path):
 def test_off_track_projects_come_before_the_sprint_and_say_what_they_count(tmp_path):
     model, page = _build(tmp_path)
     if any(p["status"] in ("off_track", "at_risk") for p in model.projects):
-        assert page.index("<h2>Projects</h2>") < page.index('aria-label="Next sprint"')
+        assert page.index('id="pj-0"') < page.index('id="sprint"')
     else:
-        assert page.index('aria-label="Next sprint"') < page.index("<h2>Projects</h2>")
+        assert page.index('id="sprint"') < page.index('id="pj-0"')
     assert "Items with only MVP items above them use the MVP’s own scope growth, like the MVP chance" in page
     assert re.search(r'<span data-o="cut-what">Chance for the (MVP items|items above the cut)</span>', page)
     assert '<p class="meta">—</p>' not in page
@@ -373,7 +373,7 @@ def test_sprint_without_candidates_offers_room_not_a_commitment(tmp_path):
     model, _ = _build(tmp_path)
     model.sprint.update(low=23.0, high=26.0, unit="items", status="no_candidates", candidates=[])
     card = render_planning_html(model)
-    card = card[card.index('aria-label="Next sprint"'):]
+    card = card[card.index('id="sprint"'):]
     assert "Room for 23 to 26 items" in card and "Commit 23 to 26" not in card.split("<details")[0]
     assert "add issues to it to see whether they fit" in card and "Pulled in:" not in card
     assert '<span data-o="verb">Room for</span>' in card
@@ -396,3 +396,31 @@ def test_whatif_panels_say_the_address_keeps_them(tmp_path):
     from em.plan.page import LINK_NOTE
     _, page = _build(tmp_path)
     assert page.count(LINK_NOTE) == page.count('<details class="whatif')
+
+
+def test_rail_has_one_entry_per_project_and_the_sprint(tmp_path):
+    model, page = _build(tmp_path)
+    nav = page[page.index('<nav class="rail"'):page.index("</nav>")]
+    assert "Planning" in nav and 'class="verdict"' in nav and '<svg class="mark"' in nav
+    for i, p in enumerate(model.projects):
+        assert f'href="#pj-{i}"' in nav and f'id="pj-{i}"' in page
+        assert f'{p["tracked_chance"]:.0%}' in nav and p["kind"].replace("_", " ") in nav
+    assert 'href="#sprint"' in nav and 'id="sprint"' in page and "Next sprint" in nav
+    assert nav.count("<li>") == len(model.projects) + 1
+
+
+def test_h1_is_the_verdict_sentence():
+    from em.plan.page import _headline, _worst
+    mk = lambda *st: [{"status": s} for s in st]
+    assert _headline(mk("off_track", "off_track", "on_track")) == "2 projects off track"
+    assert _headline(mk("off_track", "at_risk")) == "1 project off track, 1 at risk"
+    assert _headline(mk("at_risk")) == "1 project at risk"
+    assert _headline(mk("on_track", "on_track")) == "All projects on track"
+    assert _headline(mk("on_track", "unknown")) == "1 on track, 1 without a forecast"
+    assert (_worst(mk("on_track", "at_risk")), _worst(mk("on_track")), _worst([])) == ("yellow", "green", "grey")
+
+
+def test_page_h1_matches_headline(tmp_path):
+    model, page = _build(tmp_path)
+    from em.plan.page import _headline
+    assert f"<h1>{_headline(model.projects)}</h1>" in page

@@ -38,13 +38,13 @@ def test_spacing_scale_and_width():
 
 def test_font_link_and_fallbacks():
     assert FONT_LINK.startswith('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?')
-    assert "Inter:wght@400;500;600" in FONT_LINK and "Source+Serif+4:wght@600;700" in FONT_LINK
-    assert "display=swap" in FONT_LINK
-    assert '"Source Serif 4",Georgia,serif' in CSS and "Inter,system-ui" in CSS and "tabular-nums" in CSS
+    assert "Atkinson+Hyperlegible+Next:wght@400;700;800" in FONT_LINK and "display=swap" in FONT_LINK
+    assert '"Atkinson Hyperlegible Next","Atkinson Hyperlegible",system-ui' in CSS and "tabular-nums" in CSS
+    assert "Source Serif" not in CSS and "Inter," not in CSS
 
 
 def test_css_keeps_charts_and_tables_inside_the_page():
-    assert ".tw{overflow-x:auto}" in CSS and "max-width:600px" in CSS
+    assert ".tw{overflow-x:auto}" in CSS and "max-width:900px" in CSS
 
 
 def test_pages_use_no_legacy_tokens():

@@ -408,5 +408,6 @@ def build_vp(out: Annotated[Optional[Path], typer.Option("--out", help="Write th
         typer.echo(json.dumps(model, sort_keys=True, indent=2, ensure_ascii=False, default=lambda o: o.isoformat()))
         return
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_html(model), encoding="utf-8")
+    from em.plan.published import page_urls
+    out.write_text(render_html(model, page_urls(Path(config), Path(data))), encoding="utf-8")
     typer.echo(f"wrote {out}")

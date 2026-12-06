@@ -21,7 +21,7 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 CORE = {"model", "store", "sources", "config", "periods", "calendar", "stats", "metrics", "compute",
         "team", "query", "runlog", "datarepo", "detect", "yamlio", "render", "public", "publish",
         "approval", "cliutil", "pipeline", "workweek",
-        "dashboard_config", "staleness", "charts"}
+        "dashboard_config", "staleness", "charts", "pagelinks"}
 PRIVATE = {"people", "health", "ceremonies"}
 FEATURES = {"plan", "compare"}
 # Top-level CLI modules (em.<name>_cli): a command group on core helpers. They may import anything

@@ -10,6 +10,7 @@ dropped here even if the report carried it."""
 from __future__ import annotations
 
 import html as html_lib
+import re
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
@@ -27,7 +28,9 @@ from em.config import TeamConfig, load_catalogue
 from em.dashboard_config import load_health
 from em.pipeline import select_team
 from em.public import Number, PublicModel
-from em.render import CSS, FONT_LINK, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, stamp, stamp_html
+from em.pagelinks import page_list
+from em.render import (CSS, FONT_LINK, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, icon, rail,
+                       rail_entry, stamp, stamp_html)
 from em.staleness import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
@@ -42,22 +45,34 @@ FOCUS_TITLE = "What we're working on"
 LEGEND = "Arrows = direction over the window, ours and the company median's"
 KEY = STRIP_KEY
 
-VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 var(--s5)}.vp th:first-child{width:30%}"
-          ".vp th,.vp td{text-align:left;padding:var(--s3) 12px;border-top:1px solid var(--line);vertical-align:top}"
-          "h2.vp-area{font-size:1.125rem;margin:var(--s5) 0 var(--s2)}"
-          ".summary{font-weight:600;margin:var(--s3) 0}.summary>span{white-space:nowrap;margin-right:var(--s4)}"
-          ".legend{margin-bottom:var(--s1)}"
-          ".vp td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}"
-          ".vp td.rng span{display:inline-block;vertical-align:middle}"
-          ".vp td.red,.vp td.green{white-space:nowrap}"
-          ".focus{border-top:1px solid var(--line);padding:var(--s4) 0;margin:0 0 var(--s5)}"
-          ".focus h2{margin:0 0 4px;font-family:var(--font-serif)}"
-          ".key{margin-top:0}"
-          ".vp .sub.worse{color:var(--amber)}.vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
-          ".subtitle{margin:0 0 4px;color:var(--muted)}"
-          ".vp .trend{display:block;white-space:nowrap;font-size:.875rem}"
-          ".vp th .hint{display:block;font-weight:400;font-size:.8125rem;color:var(--muted)}"
-          "")
+VP_CSS = """.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0}.vp th:first-child{width:30%}
+.vp th,.vp td{text-align:left;padding:var(--s4) 16px;border-top:1px solid var(--line);vertical-align:top}
+.vp thead th{border-top:0;background:var(--bg);color:var(--muted);font-size:.75rem;font-weight:700;border-bottom:1px solid var(--line-strong);padding:10px 16px}
+.vp tbody th{font-size:1.0625rem}
+.vp tbody tr:first-child>*{border-top:0}
+.vp tr.worse{background:var(--red-soft)}
+.vp td.val{font-size:1.125rem;font-weight:800;line-height:1.25}
+.vp td.val .trend{font-size:.875rem;font-weight:400;line-height:1.5;margin-top:2px}
+.vp td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}
+.vp td.rng span{display:inline-block;vertical-align:middle}
+.vp td[data-label=Position]{font-weight:700;white-space:nowrap}
+.vp .sub.worse{color:var(--amber)}.vp td.why{color:var(--muted)}
+.vp tr.worse .sub.worse{color:var(--red)}
+.sub{color:var(--muted);font-size:.8125rem;font-weight:400}
+.vp .trend{display:block;white-space:nowrap}
+.vp th .hint{display:block;font-weight:400;font-size:.8125rem;color:var(--muted);margin-top:2px}
+.summary{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);margin:var(--s4) 0 var(--s5);font-size:1.0625rem}
+.summary>span{white-space:nowrap;font-weight:700}.summary>span .n{font-weight:800;font-variant-numeric:tabular-nums}
+.key,.legend{margin:0 0 var(--s1)}
+.key{margin-bottom:var(--s7)}
+section.area{margin:0 0 var(--s8);scroll-margin-top:var(--s5)}
+section.area h2{display:flex;align-items:center;gap:14px;margin:0 0 var(--s4);scroll-margin-top:var(--s5)}
+section.area h2 svg.ic{width:30px;height:30px;color:var(--muted)}
+.sheet{background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;overflow:hidden}
+.focus{margin:0 0 var(--s8)}.focus h2{margin:0 0 var(--s4)}
+.focus ul{margin:0;padding:var(--s4) var(--s5) var(--s4) 40px;font-size:1.0625rem}.focus li+li{margin-top:var(--s2)}
+@media (max-width:600px){.vp td.val{font-size:1.25rem}.vp tr{padding:var(--s3) 16px!important}.vp td[data-label=Position]{white-space:normal}
+section.area h2 svg.ic{width:24px;height:24px}}"""
 
 
 _ours = ours_value  # Ruling C14: 3 significant figures
@@ -204,8 +219,9 @@ def _row(m: dict, show_teams: bool = True) -> str:
     cycle = ' <span class="sub">per cycle</span>' if m["metric"] in PER_CYCLE else ""
     if m["metric"] in HINTS:
         cycle += f'<span class="hint">{escape(HINTS[m["metric"]])}</span>'
-    head = (f'<tr role="row"><th scope="row" role="rowheader">{escape(m["label"])}{cycle}</th>'
-            f'<td role="cell" data-label="Ours">{ours}{arrow}</td>')
+    worse = ' class="worse"' if m.get("position") == "Needs attention" else ""
+    head = (f'<tr role="row"{worse}><th scope="row" role="rowheader">{escape(m["label"])}{cycle}</th>'
+            f'<td role="cell" class="val" data-label="Ours">{ours}{arrow}</td>')
     if m["status"] == "ours_only":
         return head + "</tr>"
     if m["range"] is None:
@@ -213,8 +229,9 @@ def _row(m: dict, show_teams: bool = True) -> str:
         return head + f'<td role="cell" colspan="{span}" class="why" data-label="Company">{escape(m["text"])}</td></tr>'
     cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
     rng = fmt_range(*m["range"], m["metric"], m["unit"])
-    mark = {"Needs attention": "red", "Better than most": "green"}.get(m["position"])
-    mark = status_mark(mark) + " " if mark else ""
+    # Within range is the quiet middle: its word alone, so the green dot means "better than most" only
+    mark = ({"Needs attention": status_mark("red"), "Better than most": status_mark("green")}.get(m["position"], "")
+            + " ").lstrip()
     label = f'{m["label"]}: ours {html_lib.unescape(ours)}; company middle half {html_lib.unescape(rng)}'
     strip = range_strip(label=label, ours=m["ours"], bands=[(m["range"][0], m["range"][1], 3)],
                         ours_status={"Needs attention": "red", "Better than most": "green"}.get(m["position"]))
@@ -224,36 +241,68 @@ def _row(m: dict, show_teams: bool = True) -> str:
             f'<td role="cell"{cls} data-label="Position">{mark}{escape(m["position"])}</td></tr>')
 
 
+def area_id(name: str) -> str:
+    """The icon key for an area name: "Developer experience" is developer_experience; unknown ones get the plain dot."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
 def _table(i: int, a: dict, ours_only: bool, show_teams: bool = True) -> str:
     names = ["Metric", "Ours"] + ([] if ours_only else
                                   ["Company range"] + (["Teams"] if show_teams else []) + ["Position"])
     cols = "".join(f'<th scope="col" role="columnheader">{n}</th>' for n in names)
     rows = "".join(_row(m, show_teams) for m in a["metrics"])
-    return (f'<h2 class="vp-area" id="area-{i}">{escape(a["area"])}</h2>'
-            f'<div class="tw"><table class="vp stack" role="table" aria-labelledby="area-{i}">'
+    return (f'<section class="area"><h2 class="vp-area" id="area-{i}">{icon(area_id(a["area"]))}{escape(a["area"])}</h2>'
+            f'<div class="sheet"><div class="tw"><table class="vp stack" role="table" aria-labelledby="area-{i}">'
             f'<thead role="rowgroup"><tr role="row">{cols}</tr></thead>'
-            f'<tbody role="rowgroup">{rows}</tbody></table></div>')
+            f'<tbody role="rowgroup">{rows}</tbody></table></div></div></section>')
 
 
-def _summary(model: dict) -> str:
-    """The page's headline: how many compared metrics sit in each position, worst first."""
-    counts = {"Needs attention": 0, "Within range": 0, "Better than most": 0}
+POSITIONS = ("Needs attention", "Within range", "Better than most")
+
+
+def _counts(model: dict) -> dict[str, int]:
+    counts = dict.fromkeys(POSITIONS, 0)
     for a in model["areas"]:
         for m in a["metrics"]:
             if m["position"] in counts:
                 counts[m["position"]] += 1
-    if not any(counts.values()):
-        return ""
+    return counts
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _headline(counts: dict[str, int]) -> str:
+    """The page's verdict in a sentence, worst first."""
+    n, better = counts["Needs attention"], counts["Better than most"]
+    if n:
+        return f'{_plural(n, "metric needs", "metrics need")} attention'
+    if better:
+        return f'Nothing needs attention; {_plural(better, "metric is", "metrics are")} better than most'
+    return "Nothing needs attention"
+
+
+def _attention(a: dict) -> int:
+    return sum(1 for m in a["metrics"] if m["position"] == "Needs attention")
+
+
+def _summary(counts: dict[str, int]) -> str:
+    """The status words with their marks and counts, worst first."""
     marks = {"Needs attention": "red", "Better than most": "green"}
     parts = []
     for word, n in counts.items():
         mark = marks.get(word) if n else None  # a zero count needs no alarm colour
         word_html = f'<span class="{mark}">{status_mark(mark)} {escape(word)}</span>' if mark else escape(word)
-        parts.append(f"<span>{word_html}: {n}</span>")
+        parts.append(f'<span>{word_html}: <span class="n">{n}</span></span>')
     return f'<p class="summary">{"".join(parts)}</p>\n'
 
 
-def render_html(model: dict) -> str:
+def _tag(colour: str, word: str) -> str:
+    return f'<span class="st {colour}">{status_mark(colour)} {escape(word)}</span>'
+
+
+def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
     tz = model["timezone"]
     asof = (f"Data as of {stamp_html(model['data_as_of'], tz)}" if model["data_as_of"]
             else "Data as of: no successful sync yet")
@@ -276,24 +325,42 @@ def render_html(model: dict) -> str:
     focus = ""
     if model["focus"]:
         items = "".join(f"<li>{escape(line)}</li>" for line in model["focus"])
-        focus = f'<section class="focus"><h2>{escape(FOCUS_TITLE)}</h2><ul>{items}</ul></section>\n'
+        focus = (f'<section class="focus"><h2>{escape(FOCUS_TITLE)}</h2><div class="sheet"><ul>{items}</ul></div></section>\n')
     sizes = {m["n_teams"] for a in model["areas"] for m in a["metrics"] if m["range"] is not None}
     show_teams = len(sizes) > 1  # one size for every row is said once, in the footer
     tables = "\n".join(_table(i, a, ours_only, show_teams) for i, a in enumerate(model["areas"]))
-    summary = "" if ours_only else _summary(model)
+    counts = _counts(model)
+    if ours_only:
+        title, verdict = "Our values, without a company comparison", _tag("grey", "Not compared")
+        entries = [rail_entry(href=f"#area-{i}", colour="grey", mark=status_mark("grey"), count="–",
+                              icon_name=area_id(a["area"]), label=a["area"]) for i, a in enumerate(model["areas"])]
+        summary_html = ""
+    else:
+        title = _headline(counts)
+        verdict = _tag("red", "Needs attention") if counts["Needs attention"] else _tag("green", "Within range")
+        entries = []
+        for i, a in enumerate(model["areas"]):
+            n = _attention(a)
+            colour = "red" if n else "green"
+            entries.append(rail_entry(href=f"#area-{i}", colour=colour, mark=status_mark(colour), count=str(n),
+                                      icon_name=area_id(a["area"]), label=a["area"]))
+        summary_html = _summary(counts)
     footer = (f'<p class="meta">{escape(FOOTER.format(n=model["footer_n"]))}</p>\n'
               if model["footer_n"] and not ours_only else "")
+    foot = f"{asof}{('<br>' + company.removeprefix(' · ')) if company else ''}<br>Built {stamp_html(model['built_at'], tz)}"
+    nav = rail(team=model["team"], page="Team comparison", verdict=verdict, summary=title, entries=entries,
+               pages=page_list("vp", page_urls),
+               label="Areas", foot=foot)
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         FONT_LINK +
         f"<title>{escape(model['team'])} · Team comparison</title>"
-        f"<style>{CSS}\n{VP_CSS}\n{STACK_CSS}</style></head><body><main>\n"
-        f"<h1>{escape(model['team'])}</h1>\n"
-        '<p class="subtitle">Team comparison</p>\n'
+        f"<style>{CSS}\n{VP_CSS}\n{STACK_CSS}</style></head><body>\n{nav}\n<main>\n"
+        f"{banner}\n<h1>{escape(title)}</h1>\n{summary_html}"
         f'<p class="meta">{asof}{company} · Last {model["window_weeks"]} weeks · '
         f"Built {stamp_html(model['built_at'], tz)}</p>\n"
-        f"{banner}\n{summary}{note}{focus}{tables}\n{footer}"
+        f"{note}{focus}{tables}\n{footer}"
         f"</main>{STALE_SCRIPT}</body></html>\n"
     )

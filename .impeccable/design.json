@@ -1,0 +1,735 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T21:56:23+00:00",
+  "title": "Design System: em-toolkit",
+  "extensions": {
+    "colorMeta": {
+      "shell": {
+        "role": "primary",
+        "displayName": "Aubergine Shell",
+        "canonical": "#3b2340",
+        "tonalRamp": [
+          "#100812",
+          "#2d1f30",
+          "#4d3a51",
+          "#705775",
+          "#927897",
+          "#b29cb7",
+          "#d4c2d7",
+          "#f6e9f9"
+        ]
+      },
+      "shell-ink": {
+        "role": "primary",
+        "displayName": "Shell Ink",
+        "canonical": "#f7f1f6",
+        "tonalRamp": [
+          "#0c0b0c",
+          "#272426",
+          "#444144",
+          "#645f63",
+          "#858185",
+          "#a8a3a7",
+          "#cbc8cb",
+          "#f0edf0"
+        ]
+      },
+      "shell-muted": {
+        "role": "primary",
+        "displayName": "Shell Muted",
+        "canonical": "#d6c6d3",
+        "tonalRamp": [
+          "#0e0a0d",
+          "#292328",
+          "#483e46",
+          "#695d67",
+          "#8b7e89",
+          "#aca1aa",
+          "#cfc6cd",
+          "#f3ecf2"
+        ]
+      },
+      "shell-line": {
+        "role": "primary",
+        "displayName": "Shell Line",
+        "canonical": "#57395d",
+        "tonalRamp": [
+          "#110713",
+          "#2e1e31",
+          "#4f3953",
+          "#725578",
+          "#94769a",
+          "#b59bba",
+          "#d6c1da",
+          "#f8e9fb"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Warm Ground",
+        "canonical": "#f5f2ea",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262522",
+          "#44423d",
+          "#63615b",
+          "#85827c",
+          "#a7a59f",
+          "#cbc9c4",
+          "#f0eeeb"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Chart Paper",
+        "canonical": "#fffefb",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252524",
+          "#424240",
+          "#62615f",
+          "#838280",
+          "#a6a5a3",
+          "#cac9c7",
+          "#efeeed"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#e3ded2",
+        "tonalRamp": [
+          "#0c0b08",
+          "#272520",
+          "#45423a",
+          "#656157",
+          "#868278",
+          "#a8a59c",
+          "#ccc9c2",
+          "#f0eee9"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Rule",
+        "canonical": "#cfc8b8",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251e",
+          "#464238",
+          "#666154",
+          "#888274",
+          "#aaa599",
+          "#cdc9bf",
+          "#f1eee7"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#535b58",
+        "tonalRamp": [
+          "#090c0b",
+          "#222625",
+          "#3e4341",
+          "#5c6360",
+          "#7d8481",
+          "#a0a7a4",
+          "#c5cac8",
+          "#ebefee"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1c2422",
+        "tonalRamp": [
+          "#090c0b",
+          "#222625",
+          "#3d4442",
+          "#5b6361",
+          "#7c8582",
+          "#9fa7a5",
+          "#c5cbc9",
+          "#ebf0ee"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Trigger Red",
+        "canonical": "#a8231b",
+        "tonalRamp": [
+          "#210000",
+          "#4a0604",
+          "#771b15",
+          "#a83228",
+          "#cf5649",
+          "#ea8476",
+          "#ffb1a4",
+          "#ffddd3"
+        ]
+      },
+      "red-soft": {
+        "role": "secondary",
+        "displayName": "Trigger Zone Tint",
+        "canonical": "#f6dbd3",
+        "tonalRamp": [
+          "#100907",
+          "#2d221f",
+          "#4e3e39",
+          "#715c56",
+          "#937d76",
+          "#b3a09b",
+          "#d5c5c1",
+          "#f7ece8"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Watch Amber",
+        "canonical": "#7d4b00",
+        "tonalRamp": [
+          "#160700",
+          "#381e00",
+          "#5d390b",
+          "#84561d",
+          "#a87741",
+          "#c69c71",
+          "#e4c2a0",
+          "#ffead1"
+        ]
+      },
+      "amber-soft": {
+        "role": "secondary",
+        "displayName": "Watch Zone Tint",
+        "canonical": "#f7ebcc",
+        "tonalRamp": [
+          "#0e0b04",
+          "#2a2517",
+          "#49412e",
+          "#6a6048",
+          "#8c8268",
+          "#ada48f",
+          "#cfc9b7",
+          "#f3eee1"
+        ]
+      },
+      "green": {
+        "role": "secondary",
+        "displayName": "Steady Green",
+        "canonical": "#2e6b42",
+        "tonalRamp": [
+          "#001004",
+          "#0d2c18",
+          "#224c2f",
+          "#396f49",
+          "#5a9169",
+          "#85b290",
+          "#b0d4b8",
+          "#dcf6e2"
+        ]
+      },
+      "green-soft": {
+        "role": "secondary",
+        "displayName": "Steady Green Soft",
+        "canonical": "#e3efe6",
+        "tonalRamp": [
+          "#090c0a",
+          "#212723",
+          "#3d443f",
+          "#5b645d",
+          "#7b857e",
+          "#9fa8a1",
+          "#c4cbc6",
+          "#ebf0ec"
+        ]
+      },
+      "grey": {
+        "role": "secondary",
+        "displayName": "Not-enough-data Grey",
+        "canonical": "#535b58",
+        "tonalRamp": [
+          "#090c0b",
+          "#222625",
+          "#3e4341",
+          "#5c6360",
+          "#7d8481",
+          "#a0a7a4",
+          "#c5cac8",
+          "#ebefee"
+        ]
+      },
+      "range-1": {
+        "role": "neutral",
+        "displayName": "Range 1",
+        "canonical": "#eeeae0",
+        "tonalRamp": [
+          "#0c0b08",
+          "#272521",
+          "#44423c",
+          "#646159",
+          "#85827a",
+          "#a8a59e",
+          "#cbc9c3",
+          "#f0eeea"
+        ],
+        "note": "Project-defined neutral scale: range-1 to range-4 plus range-edge."
+      },
+      "range-2": {
+        "role": "neutral",
+        "displayName": "Range 2",
+        "canonical": "#ddd7ca",
+        "tonalRamp": [
+          "#0d0b08",
+          "#27251f",
+          "#45423a",
+          "#666156",
+          "#878277",
+          "#a9a59b",
+          "#ccc9c1",
+          "#f1eee9"
+        ],
+        "note": "Project-defined neutral scale: range-1 to range-4 plus range-edge."
+      },
+      "range-3": {
+        "role": "neutral",
+        "displayName": "Range 3",
+        "canonical": "#c9c1b1",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251d",
+          "#464137",
+          "#676053",
+          "#888274",
+          "#aaa499",
+          "#cdc9bf",
+          "#f1eee7"
+        ],
+        "note": "Project-defined neutral scale: range-1 to range-4 plus range-edge."
+      },
+      "range-4": {
+        "role": "neutral",
+        "displayName": "Range 4",
+        "canonical": "#ada493",
+        "tonalRamp": [
+          "#0d0b06",
+          "#29251d",
+          "#474136",
+          "#686052",
+          "#898172",
+          "#aba498",
+          "#cec8be",
+          "#f2eee6"
+        ],
+        "note": "Project-defined neutral scale: range-1 to range-4 plus range-edge."
+      },
+      "range-edge": {
+        "role": "neutral",
+        "displayName": "Range Edge",
+        "canonical": "#847b6b",
+        "tonalRamp": [
+          "#0d0b06",
+          "#29241d",
+          "#474136",
+          "#686052",
+          "#8a8172",
+          "#aba498",
+          "#cec8be",
+          "#f2eee6"
+        ],
+        "note": "Project-defined neutral scale: range-1 to range-4 plus range-edge."
+      },
+      "score-red-ink": {
+        "role": "secondary",
+        "displayName": "Score Trigger Ink",
+        "canonical": "#8a1c15",
+        "tonalRamp": [
+          "#1f0000",
+          "#460e0a",
+          "#71241d",
+          "#9f3c32",
+          "#c65f52",
+          "#e28a7d",
+          "#fcb4a9",
+          "#ffe0d7"
+        ]
+      },
+      "score-amber-ink": {
+        "role": "secondary",
+        "displayName": "Score Watch Ink",
+        "canonical": "#5e3800",
+        "tonalRamp": [
+          "#140800",
+          "#342007",
+          "#583b1a",
+          "#7e592e",
+          "#a17a4f",
+          "#bf9e7b",
+          "#dfc4a8",
+          "#ffebd6"
+        ]
+      },
+      "shell-dark": {
+        "role": "primary",
+        "displayName": "Aubergine Shell (dark mode)",
+        "canonical": "#2a1830",
+        "tonalRamp": [
+          "#0f0811",
+          "#2b212f",
+          "#4a3c4f",
+          "#6c5973",
+          "#8e7a95",
+          "#af9eb5",
+          "#d1c4d6",
+          "#f4eaf8"
+        ]
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "Warm Ground (dark mode)",
+        "canonical": "#121412",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242524",
+          "#414241",
+          "#606260",
+          "#818381",
+          "#a3a6a3",
+          "#c8cac8",
+          "#edefed"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Chart Paper (dark mode)",
+        "canonical": "#1a1d1b",
+        "tonalRamp": [
+          "#0a0b0b",
+          "#242624",
+          "#404341",
+          "#5f6260",
+          "#808381",
+          "#a3a6a4",
+          "#c7cac8",
+          "#edefee"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Rule (dark mode)",
+        "canonical": "#2b302d",
+        "tonalRamp": [
+          "#0a0c0b",
+          "#232624",
+          "#3f4341",
+          "#5e6360",
+          "#7e8481",
+          "#a2a6a3",
+          "#c6cac8",
+          "#ecefed"
+        ]
+      },
+      "line-strong-dark": {
+        "role": "neutral",
+        "displayName": "Strong Rule (dark mode)",
+        "canonical": "#3c423e",
+        "tonalRamp": [
+          "#0a0c0a",
+          "#232624",
+          "#3f4340",
+          "#5d635f",
+          "#7e8480",
+          "#a1a6a3",
+          "#c6cac7",
+          "#ecefed"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Muted Ink (dark mode)",
+        "canonical": "#a7aeaa",
+        "tonalRamp": [
+          "#0a0c0b",
+          "#232624",
+          "#3f4341",
+          "#5d6360",
+          "#7e8481",
+          "#a1a6a3",
+          "#c6cac8",
+          "#ecefed"
+        ]
+      },
+      "text-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark mode)",
+        "canonical": "#e9ebe7",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#242524",
+          "#414240",
+          "#60625f",
+          "#818380",
+          "#a4a5a3",
+          "#c8c9c7",
+          "#eeefed"
+        ]
+      },
+      "red-dark": {
+        "role": "secondary",
+        "displayName": "Trigger Red (dark mode)",
+        "canonical": "#ff8a80",
+        "tonalRamp": [
+          "#1f0001",
+          "#450f0d",
+          "#702522",
+          "#9e3d37",
+          "#c55f57",
+          "#e18a81",
+          "#fbb5ad",
+          "#ffe0da"
+        ]
+      },
+      "red-soft-dark": {
+        "role": "secondary",
+        "displayName": "Trigger Zone Tint (dark mode)",
+        "canonical": "#43221e",
+        "tonalRamp": [
+          "#130806",
+          "#321f1d",
+          "#553a37",
+          "#7a5752",
+          "#9d7873",
+          "#bc9c98",
+          "#dcc2be",
+          "#fde9e7"
+        ]
+      },
+      "amber-dark": {
+        "role": "secondary",
+        "displayName": "Watch Amber (dark mode)",
+        "canonical": "#e8b04a",
+        "tonalRamp": [
+          "#170700",
+          "#381f00",
+          "#5e3a00",
+          "#855700",
+          "#a9780d",
+          "#c79e58",
+          "#e5c48f",
+          "#ffebc5"
+        ]
+      },
+      "amber-soft-dark": {
+        "role": "secondary",
+        "displayName": "Watch Zone Tint (dark mode)",
+        "canonical": "#3a3018",
+        "tonalRamp": [
+          "#0e0b04",
+          "#2a2418",
+          "#49412f",
+          "#6a6049",
+          "#8c8169",
+          "#ada490",
+          "#d0c9b8",
+          "#f3eee2"
+        ]
+      },
+      "green-dark": {
+        "role": "secondary",
+        "displayName": "Steady Green (dark mode)",
+        "canonical": "#7cc49a",
+        "tonalRamp": [
+          "#001005",
+          "#062d1a",
+          "#1a4d33",
+          "#2f704e",
+          "#52926e",
+          "#7fb394",
+          "#acd5bb",
+          "#daf7e4"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The page verdict (h1)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Area, project and section titles; the rail team name."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sub-sections and Address-first area names."
+      },
+      "figure-hero": {
+        "displayName": "Hero figure",
+        "purpose": "Forecast dates on the planning sheet (chance figures run to 4.5rem)."
+      },
+      "figure-row": {
+        "displayName": "Row figure",
+        "purpose": "Latest values in sheet rows and Address first."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose and ledes (72ch max)."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Timestamps, reasons, sub-lines, zone key."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Sheet and table column headers, sentence case."
+      }
+    },
+    "shadows": [
+      {
+        "name": "hairline-ring",
+        "value": "inset 0 0 0 1px var(--shell-line)",
+        "purpose": "Border on calm (green/grey) score boxes; the only shadow form, used as a border."
+      }
+    ],
+    "motion": [
+      {
+        "name": "disclosure-chevron",
+        "value": "transform .15s ease-out",
+        "purpose": "What-if disclosure chevron rotation; disabled under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "600px"
+      },
+      {
+        "name": "rail-strip",
+        "value": "900px"
+      },
+      {
+        "name": "plan-split",
+        "value": "1100px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Shell Rail",
+      "kind": "nav",
+      "refersTo": "rail",
+      "description": "The aubergine rail on every page: team, verdict, jump list with score boxes. Becomes a sticky top strip at 900px and below.",
+      "html": "<nav class=\"ds-rail\"><p class=\"ds-team\">Atlas</p><p class=\"ds-page\">Team health</p><ol><li><a href=\"#\" aria-current=\"true\"><span class=\"ds-score ds-red\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 .5 11.5 6 6 11.5 .5 6Z\" fill=\"currentColor\"/><path d=\"M6 3.2V6.6M6 8v1\" stroke=\"#fffefb\" stroke-width=\"1.4\" fill=\"none\"/></svg><b>2</b></span><span class=\"ds-lbl\">Delivery<small>Cycle time</small></span></a></li><li><a href=\"#\"><span class=\"ds-score ds-yellow\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 1 11.5 11H.5Z\" fill=\"currentColor\"/></svg><b>1</b></span><span class=\"ds-lbl\">Reliability</span></a></li><li><a href=\"#\"><span class=\"ds-score ds-calm\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"3.5\" fill=\"currentColor\"/></svg><b>0</b></span><span class=\"ds-lbl\">Planning</span></a></li></ol></nav>",
+      "css": ".ds-rail{background:var(--shell,#3b2340);color:var(--shell-ink,#f7f1f6);width:300px;padding:40px 24px 32px;font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif}.ds-team{margin:0;font:800 2.25rem/1 'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;letter-spacing:-.02em}.ds-page{margin:8px 0 24px;color:var(--shell-muted,#d6c6d3);font-size:.9375rem}.ds-rail ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}.ds-rail a{display:flex;align-items:center;gap:12px;padding:8px;min-height:48px;border-radius:6px;color:inherit;text-decoration:none}.ds-rail a:hover{background:rgba(255,255,255,.08)}.ds-rail a[aria-current]{background:rgba(255,255,255,.14)}.ds-rail a:focus-visible{outline:2px solid var(--shell-ink,#f7f1f6);outline-offset:2px}.ds-lbl{font-weight:700;line-height:1.25}.ds-lbl small{display:block;font-weight:400;color:var(--shell-muted,#d6c6d3);font-size:.8125rem}.ds-score{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:52px;height:36px;padding:0 8px;border-radius:4px;font-weight:800;font-size:1.125rem;font-variant-numeric:tabular-nums}.ds-score .ds-mark{width:11px;height:11px}.ds-red{background:#f6dbd3;color:#8a1c15}.ds-red .ds-mark{color:#a8231b}.ds-yellow{background:#f7ebcc;color:#5e3800}.ds-yellow .ds-mark{color:#7d4b00}.ds-calm{background:transparent;color:var(--shell-muted,#d6c6d3);box-shadow:inset 0 0 0 1px var(--shell-line,#57395d)}.ds-mark{width:12px;height:12px;vertical-align:-1px}"
+    },
+    {
+      "name": "Score Box",
+      "kind": "custom",
+      "refersTo": "score-box-red",
+      "description": "The one boxed element: status mark plus count, on the shell. Red and yellow keep light tints in both modes; calm boxes are a hairline ring.",
+      "html": "<div class=\"ds-shell\"><span class=\"ds-score ds-red\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 .5 11.5 6 6 11.5 .5 6Z\" fill=\"currentColor\"/><path d=\"M6 3.2V6.6M6 8v1\" stroke=\"#fffefb\" stroke-width=\"1.4\" fill=\"none\"/></svg><b>3</b></span><span class=\"ds-score ds-yellow\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 1 11.5 11H.5Z\" fill=\"currentColor\"/></svg><b>1</b></span><span class=\"ds-score ds-calm\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"3.5\" fill=\"currentColor\"/></svg><b>0</b></span><span class=\"ds-score ds-calm\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-dasharray=\"2 1.6\"/></svg><b>–</b></span></div>",
+      "css": ".ds-shell{display:flex;gap:12px;padding:16px;background:var(--shell,#3b2340);font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif}.ds-score{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:52px;height:36px;padding:0 8px;border-radius:4px;font-weight:800;font-size:1.125rem;font-variant-numeric:tabular-nums}.ds-score .ds-mark{width:11px;height:11px}.ds-red{background:#f6dbd3;color:#8a1c15}.ds-red .ds-mark{color:#a8231b}.ds-yellow{background:#f7ebcc;color:#5e3800}.ds-yellow .ds-mark{color:#7d4b00}.ds-calm{background:transparent;color:var(--shell-muted,#d6c6d3);box-shadow:inset 0 0 0 1px var(--shell-line,#57395d)}.ds-mark{width:12px;height:12px;vertical-align:-1px}"
+    },
+    {
+      "name": "Status Mark and Word",
+      "kind": "chip",
+      "refersTo": "status",
+      "description": "Shape plus word, never colour alone. Green words stay muted; only the dot is green.",
+      "html": "<span class=\"ds-st ds-red\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 .5 11.5 6 6 11.5 .5 6Z\" fill=\"currentColor\"/><path d=\"M6 3.2V6.6M6 8v1\" stroke=\"#fffefb\" stroke-width=\"1.4\" fill=\"none\"/></svg> Red</span><span class=\"ds-st ds-yellow\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 1 11.5 11H.5Z\" fill=\"currentColor\"/></svg> Yellow</span><span class=\"ds-st ds-green\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"3.5\" fill=\"currentColor\"/></svg> Green</span><span class=\"ds-st ds-grey\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-dasharray=\"2 1.6\"/></svg> Grey</span>",
+      "css": ".ds-st{display:inline-flex;align-items:center;gap:6px;font-weight:700;margin-right:16px;font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif}.ds-red{color:var(--red,#a8231b)}.ds-yellow{color:var(--amber,#7d4b00)}.ds-green{color:var(--muted,#535b58)}.ds-green .ds-mark{color:var(--green,#2e6b42)}.ds-grey{color:var(--grey,#535b58)}.ds-mark{width:12px;height:12px;vertical-align:-1px}"
+    },
+    {
+      "name": "Observation Sheet Row",
+      "kind": "card",
+      "refersTo": "sheet",
+      "description": "A chart-paper sheet with the warm column header and one metric row: name, latest value, twelve week columns over zone tints, status.",
+      "html": "<div class=\"ds-sheet\"><div class=\"ds-colhead\"><span>Metric</span><span>Latest</span><span>W37 … W48</span><span>Status</span></div><div class=\"ds-row\"><div class=\"ds-nm\"><b>Cycle time</b><span>Above its normal range for 3 weeks</span></div><div class=\"ds-vl\">4.2<small> days</small></div><div class=\"ds-ch\"><svg viewBox=\"0 0 400 64\" preserveAspectRatio=\"none\"><rect x=\"0\" y=\"0\" width=\"400\" height=\"22\" fill=\"#f7ebcc\"/><rect x=\"0\" y=\"0\" width=\"400\" height=\"8\" fill=\"#f6dbd3\"/><line x1=\"0\" x2=\"400\" y1=\"8\" y2=\"8\" stroke=\"#a8231b\" stroke-dasharray=\"4 3\"/><polyline fill=\"none\" stroke=\"#1c2422\" stroke-width=\"1.75\" points=\"16.7,44 50,40 83.3,46 116.7,38 150,42 183.3,36 216.7,40 250,30 283.3,24 316.7,20 350,16 383.3,12\"/><circle cx=\"383.3\" cy=\"12\" r=\"5\" fill=\"#a8231b\"/></svg></div><div class=\"ds-sc\"><span class=\"ds-st\"><svg class=\"ds-mark\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M6 .5 11.5 6 6 11.5 .5 6Z\" fill=\"currentColor\"/><path d=\"M6 3.2V6.6M6 8v1\" stroke=\"#fffefb\" stroke-width=\"1.4\" fill=\"none\"/></svg> Red</span></div></div></div>",
+      "css": ".ds-sheet{background:var(--surface,#fffefb);border:1px solid var(--line-strong,#cfc8b8);border-radius:6px;overflow:hidden;font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;color:var(--text,#1c2422)}.ds-colhead,.ds-row{display:grid;grid-template-columns:minmax(0,220px) 110px minmax(0,1fr) 110px;align-items:center}.ds-colhead{font-size:.75rem;font-weight:700;color:var(--muted,#535b58);background:var(--bg,#f5f2ea);border-bottom:1px solid var(--line-strong,#cfc8b8)}.ds-colhead span{padding:10px 16px}.ds-row{min-height:96px}.ds-nm{padding:18px 16px;display:flex;flex-direction:column;gap:4px}.ds-nm span{color:var(--muted,#535b58);font-size:.875rem}.ds-vl{padding:0 16px;font-size:1.75rem;font-weight:800;font-variant-numeric:tabular-nums}.ds-vl small{font-size:.875rem;font-weight:700;color:var(--muted,#535b58)}.ds-ch{align-self:stretch;display:flex;align-items:center;border-left:1px solid var(--line,#e3ded2);border-right:1px solid var(--line,#e3ded2)}.ds-ch svg{width:100%;height:64px}.ds-sc{padding:0 16px}.ds-st{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--red,#a8231b)}.ds-mark{width:12px;height:12px;vertical-align:-1px}"
+    },
+    {
+      "name": "Address First List",
+      "kind": "custom",
+      "refersTo": "address-first",
+      "description": "Ruled escalation list: 2px ink top rule, large muted rank numerals, area, metric, value.",
+      "html": "<ol class=\"ds-af\"><li><span class=\"ds-rk\">1</span><span class=\"ds-ar\">Delivery</span><span class=\"ds-mt\">Cycle time<span class=\"ds-ad\">Past its set limit</span></span><span class=\"ds-av\">4.2<small> days</small></span></li><li><span class=\"ds-rk\">2</span><span class=\"ds-ar\">Wellbeing</span><span class=\"ds-mt\">After-hours share<span class=\"ds-ad\">Outside its normal range</span></span><span class=\"ds-av\">12%</span></li></ol>",
+      "css": ".ds-af{list-style:none;margin:0;padding:0;border-top:2px solid var(--text,#1c2422);font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;color:var(--text,#1c2422)}.ds-af li{display:grid;grid-template-columns:56px 180px minmax(0,1fr) auto;column-gap:24px;padding:24px 0;border-bottom:1px solid var(--line-strong,#cfc8b8);align-items:baseline}.ds-rk{font-size:2.5rem;font-weight:800;line-height:1;color:var(--muted,#535b58)}.ds-ar{font-size:1.375rem;font-weight:700}.ds-mt{font-weight:700;font-size:1.125rem}.ds-ad{display:block;font-weight:400;font-size:1rem;color:var(--muted,#535b58)}.ds-av{font-size:1.75rem;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}.ds-av small{font-size:.875rem;color:var(--muted,#535b58)}"
+    },
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Surface button with strong border; the only button style (Show all metrics, what-if steppers).",
+      "html": "<button class=\"ds-btn\">Show all metrics</button> <button class=\"ds-btn ds-step\" aria-label=\"One more day out\">+</button>",
+      "css": ".ds-btn{font:700 .9375rem 'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;color:var(--text,#1c2422);background:var(--surface,#fffefb);border:1px solid var(--line-strong,#cfc8b8);border-radius:4px;padding:8px 16px;min-height:40px;cursor:pointer}.ds-btn:hover{border-color:var(--text,#1c2422)}.ds-btn:focus-visible{outline:2px solid var(--text,#1c2422);outline-offset:2px}.ds-step{min-height:36px;min-width:36px;padding:0 8px}"
+    },
+    {
+      "name": "Zone Key",
+      "kind": "custom",
+      "refersTo": "zone-key",
+      "description": "The legend for zone tints that precedes the first sheet.",
+      "html": "<p class=\"ds-zkey\"><span><i class=\"ds-zn\"></i>normal range</span><span><i class=\"ds-zw\"></i>outside the normal range</span><span><i class=\"ds-zt\"></i>past a set limit or rated red</span></p>",
+      "css": ".ds-zkey{display:flex;gap:24px;flex-wrap:wrap;color:var(--muted,#535b58);font:.875rem 'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif}.ds-zkey i{display:inline-block;width:22px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}.ds-zn{background:var(--surface,#fffefb);box-shadow:inset 0 0 0 1px var(--line-strong,#cfc8b8)}.ds-zw{background:var(--amber-soft,#f7ebcc)}.ds-zt{background:var(--red-soft,#f6dbd3)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Track and Trigger",
+    "overview": "Every metric is a vital sign on one shared observation sheet. The pages borrow the grammar of a ward observation chart: chart-paper white sheets laid on a warm ground, the same week columns under every row, graded zone tints behind each line, and a trigger score per area. The aubergine shell rail holds the team, the verdict and the jump list, and stays put while the sheet scrolls past it.\n\nThe type is large and plain. Atkinson Hyperlegible Next carries everything, from the 3rem verdict to the 12px column labels, with tabular figures wherever a number appears. Space between groups is generous (64px between areas, 72px side padding on desktop); density lives inside the sheet rows, not between them. Colour is reserved for status and for the shell. Everything else is warm neutral.\n\nThe system refuses the card-grid analytics dashboard and the stacked-tile page. One sheet per area, one rail per page, one boxed element (the score box).",
+    "keyCharacteristics": [
+      "Aubergine shell rail (300px) on every page; a sticky top strip on phones.",
+      "Chart-paper sheets (surface on warm bg, 1px strong line, 6px corners) with fixed week columns.",
+      "Zone tints behind observation lines: clear inside the normal range, amber-soft outside it, red-soft past a set limit.",
+      "Status is always a shape plus a word: diamond, triangle, dot, dashed ring.",
+      "One typeface, three weights (400, 700, 800), tabular figures throughout.",
+      "Flat: no drop shadows; depth is the shell against the ground and the sheet against the ground."
+    ],
+    "rules": [
+      {
+        "name": "The Status-Only Hue Rule",
+        "body": "Red, amber and green appear only to state status: marks, zone tints, status words, threshold lines. Charts, bars and decoration use the neutral range ramp.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shell Exception Rule",
+        "body": "Score boxes sit on the shell in both modes, so their trigger and watch fills keep the light tints (red-soft, amber-soft light values) with dedicated dark inks (score-red-ink, score-amber-ink) even in dark mode. The rail verdict marks likewise use lightened fixed hues (#ff9b8f, #f2c25c, #8fd3a9) for contrast on aubergine.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every number, in cells, values, scores and week headers, uses `font-variant-numeric: tabular-nums` so week columns and values align down the sheet.",
+        "section": "typography"
+      },
+      {
+        "name": "The Three Weights Rule",
+        "body": "The font loads 400, 700 and 800 only. Hierarchy comes from size and those three weights.",
+        "section": "typography"
+      },
+      {
+        "name": "The Shared Columns Rule",
+        "body": "Every observation row on a page uses the same twelve period columns, so a week reads straight down the sheet. Per-retro health checks currently sit one point per retro in the last columns rather than under their exact weeks.",
+        "section": "layout"
+      },
+      {
+        "name": "The Paper-Not-Cards Rule",
+        "body": "A sheet is a bordered page of chart paper, never a floating card. No shadow, no hover lift.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** pair every status colour with its shape and its word; the shape set is diamond, triangle, dot, dashed ring.",
+      "**Do** keep red, amber and green for status; draw ranges, bars and histograms with the range-1 to range-4 ramp.",
+      "**Do** put every metric over time on the shared twelve-column sheet with zone tints behind the line.",
+      "**Do** use tabular figures for every number and 800 weight for headline values.",
+      "**Do** separate groups with the large steps (48px and 64px) and keep density inside the sheet.",
+      "**Do** keep the rail on every page, and keep it sticky (the full-height left rail on desktop, the top strip at 900px and below).",
+      "**Do** keep column labels in sentence case at 0.75rem 700, muted."
+    ],
+    "donts": [
+      "**Don't** build card grids or stacked metric tiles; an area is one sheet.",
+      "**Don't** add drop shadows or hover lifts to sheets.",
+      "**Don't** box anything but the score box; lists are ruled, not carded.",
+      "**Don't** convey status by colour alone, or colour a status word green.",
+      "**Don't** introduce a second typeface or weights beyond 400, 700 and 800.",
+      "**Don't** name or rank individuals anywhere in the visual system; every figure is team-level."
+    ]
+  }
+}

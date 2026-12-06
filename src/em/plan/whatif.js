@@ -201,7 +201,15 @@ function pct(x) {
   if (Math.abs(v - Math.trunc(v)) === 0.5 && r % 2) r -= 1; // Python rounds halves to even
   return r + "%";
 }
-function num(x) { return String(+x.toPrecision(6)); }
+/* em.render.round_display: whole items and points, else 3 significant figures, as the headline shows. */
+function roundDisplay(x, unit) {
+  if (unit === "items" || unit === "points" || Math.abs(x) >= 1000) {
+    var r = Math.round(x);
+    if (Math.abs(x - Math.trunc(x)) === 0.5 && r % 2) r -= 1;  // Python rounds halves to even
+    return String(r);
+  }
+  return String(+x.toPrecision(3));
+}
 
 function histogram(sim, today, target) {
   var counts = {}, max = 0, beyond = 0, hi = 0;
@@ -305,7 +313,7 @@ function setupSprint(box, s) {
   function render() {
     var r = sprintWhatIf(inp, out.days);
     setText(box, "[data-o=verb]", r.status === "no_candidates" ? "Room for" : "Commit");
-    setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : num(r.low) + " to " + num(r.high));
+    setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : roundDisplay(r.low, s.unit) + " to " + roundDisplay(r.high, s.unit));
     setText(box, "[data-o=status]", SPRINT_TEXT[r.status]);
     box.querySelector(".wi").hidden = out.days === 0;
     saveState(box.id, out.days ? { o: out.days } : {});
@@ -503,6 +511,6 @@ if (typeof module !== "undefined") module.exports = {
   chanceWithin: chanceWithin, finishPercentiles: finishPercentiles, itemChances: itemChances,
   cutChance: cutChance, amountPercentiles: amountPercentiles, band: band, weeksUntil: weeksUntil,
   finalFraction: finalFraction,
-  addWeeks: addWeeks, histogram: histogram, parseHash: parseHash, formatHash: formatHash,
+  addWeeks: addWeeks, histogram: histogram, roundDisplay: roundDisplay, parseHash: parseHash, formatHash: formatHash,
   hashDays: hashDays, hashDate: hashDate, hashGrowth: hashGrowth, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
 };

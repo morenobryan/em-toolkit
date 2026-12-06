@@ -27,10 +27,11 @@ from em.health.colour import (
 from em.dashboard_config import HealthConfig
 from em.health.rows import latest_rows
 from em.staleness import Staleness, stale_after, staleness
-from em.charts import range_strip, status_mark, trend_chart
+from em.pagelinks import page_list
+from em.charts import obs_chart, range_strip, status_mark
 from em.compute import BANDED
 from em.stats.bands import Bands, band
-from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, stamp, stamp_html
+from em.render import CSS, FONT_LINK, SPARKLINE_LEN, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, icon, rail, rail_entry, stamp, stamp_html
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
 
@@ -59,7 +60,7 @@ EXPAND_JS = ('(function(){var b=document.getElementById("expand-all");if(!b)retu
              'd.forEach(function(x){x.open=o});b.setAttribute("aria-expanded",String(o));'
              'b.textContent=o?' + json.dumps(EXPAND_WORDS[1]) + ':' + json.dumps(EXPAND_WORDS[0]) + '})})();')
 NORMAL_RANGE_NOTE = ("Each metric is judged against its normal range: the band it usually stays within, worked out "
-                     "from its own recent history and shaded in each chart. Red and yellow mean outside that band, "
+                     "from its own recent history; each sheet shades what lies outside it. Red and yellow mean outside that band, "
                      "past a set limit, or in a low or medium DORA band.")
 
 
@@ -195,14 +196,20 @@ def render_json(model: DashboardModel) -> str:
 # --------------------------------------------------------------------------- html
 
 # Added to the page only when the learning section is shown, so the page without it is unchanged.
-LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
+LEARNING_CSS = (".learning{margin-top:var(--s8)}.learning h2{margin-top:0}"
+                ".learning .tw{overflow-x:auto;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px}"
                 ".learning table{border-collapse:collapse;width:100%;table-layout:fixed}.learning th:first-child{width:30%}"
-                ".learning th,.learning td{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}"
-                ".learning th,.learning td{padding:var(--s3) 12px;vertical-align:top}.learning tbody th{font-weight:500}.learning td.rng span{display:inline-block;vertical-align:middle}"
+                ".learning th,.learning td{text-align:left;padding:var(--s4);border-top:1px solid var(--line);vertical-align:top}"
+                ".learning thead th{border-top:0;background:var(--bg);font-size:.75rem;color:var(--muted)}"
+                ".learning tbody th{font-weight:700}.learning th .sub{display:block;font-weight:400;font-size:.8125rem;color:var(--muted)}"
+                ".learning td:nth-child(2){font-size:1.125rem;font-weight:800;font-variant-numeric:tabular-nums}"
+                ".learning td.rng span{display:inline-block;vertical-align:middle}"
                 ".learning td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}"
-                ".learning .key{margin-top:0}.learning p.foot{margin-top:var(--s4)}.learning .reason{max-width:70ch}.learning ul.metrics li{max-width:70ch}"
-                ".learning td span.red,.learning td span.green{white-space:nowrap}"
-                ".learning ul.metrics li{display:block}.learning ul.metrics li svg.strip{width:240px;margin:var(--s2) 0 var(--s3)}")
+                ".learning .key{margin-top:0}.learning p.foot{margin-top:var(--s4)}.learning .reason{max-width:70ch}"
+                ".learning td .st{white-space:nowrap}"
+                ".learning h3{margin-top:var(--s7)}.learning ul.metrics{list-style:none;margin:0;padding:0;border-top:2px solid var(--text)}"
+                ".learning ul.metrics li{display:block;max-width:72ch;padding:var(--s3) 0;border-bottom:1px solid var(--line-strong)}"
+                ".learning ul.metrics .id{font-weight:700}.learning .reason{display:block;color:var(--muted);font-size:.9375rem}")
 
 LEARNING_KEY = STRIP_KEY
 MAX_GAPS = 3  # "Biggest gaps": the top few, not every row that needs attention
@@ -211,77 +218,82 @@ LEARNING_WINDOW_NOTE = ("Ours here is the median over the window, judged against
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 
 
-DASHBOARD_CSS = """.overall .red,.overall .yellow,.overall .green,.overall .grey{white-space:nowrap}
-.address{margin:var(--s5) 0 var(--s6)}
-.address h2{margin-top:0}
-ol.af{list-style:none;margin:0;padding:0}
-ol.af li{padding-right:max(0px,calc(100% - 960px))!important}
-ol.af li{display:flex;flex-wrap:wrap;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line);color:var(--text)}
-ol.af li:last-child{border-bottom:1px solid var(--line)}
-ol.af .badge{font-size:1.25rem;line-height:1.2;margin-right:var(--s3)}
-ol.af .area{font-weight:600;margin-right:var(--s2)}
-ol.af li>span.red,ol.af li>span.yellow{font-size:.875rem}
-ol.af .name{color:var(--text)}
-ol.af .reason{display:block;flex:1 1 0;min-width:0;margin:0 var(--s4) 0 var(--s2);font-size:.9375rem}
-ol.af svg.chart{flex:0 0 240px;width:240px}
-.grid{margin-top:var(--s6)}
-.grid>section.area{break-inside:avoid;margin:0 0 var(--s6)}
-@media (min-width:900px){.grid{columns:2;column-gap:var(--s6)}}
-section.area{color:var(--text);border-top:1px solid var(--line);padding-top:var(--s3);min-width:0}
-section.area.red{border-top:2px solid var(--red)}
-section.area.yellow{border-top:2px solid var(--amber)}
-section.area h2{margin:0 0 var(--s2);font-size:1.125rem;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
-section.area h2 span.red,section.area h2 span.yellow,section.area h2 span.green,section.area h2 span.grey{
-font:500 .8125rem var(--font-sans)}
-li.metric{color:var(--text);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"id status" "val chart" "band band" "reason reason" "note note";
-column-gap:var(--s3);row-gap:2px;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line)}
-li.metric:first-child{border-top:0}
-li.metric .id{grid-area:id;font-weight:500;overflow-wrap:anywhere}
-li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{grid-area:status;justify-self:end;
-font-size:.875rem;white-space:nowrap}
-li.metric .val{grid-area:val;font-size:1.5rem;font-weight:600;line-height:1.2;min-height:1.2em}
-li.metric .val.rating{font-size:.9375rem;font-weight:400;font-variant-numeric:normal}
-.expand{margin:var(--s5) 0 0}.expand button{font:inherit;font-size:.875rem;color:var(--text);background:var(--surface);
-border:1px solid var(--line-strong);padding:var(--s1) var(--s3);min-height:32px;cursor:pointer}
+DASHBOARD_CSS = """section.area,ol.af li,.row{color:var(--text)}
+.lede{color:var(--muted);max-width:72ch;margin:0 0 var(--s4)}
+.zkey{display:flex;gap:var(--s5);flex-wrap:wrap;align-items:center;color:var(--muted);font-size:.875rem;margin:0 0 var(--s7)}
+.zkey i{display:inline-block;width:22px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
+.zkey .zn{background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.zkey .zw{background:var(--amber-soft)}.zkey .zt{background:var(--red-soft)}
+.address{margin:0 0 var(--s8)}
+.address h2{margin:0}
+ol.af{list-style:none;margin:var(--s5) 0 0;padding:0;border-top:2px solid var(--text)}
+ol.af li{display:grid;grid-template-columns:56px minmax(0,260px) minmax(0,1fr) auto;grid-template-areas:"rk ar mt av" "rk ar ad sn";
+column-gap:var(--s5);row-gap:4px;padding:var(--s5) 0;border-bottom:1px solid var(--line-strong);align-items:baseline}
+ol.af .rk{grid-area:rk;font-size:2.5rem;font-weight:800;line-height:1;color:var(--muted)}
+ol.af a.area{grid-area:ar;display:flex;align-items:center;gap:10px;font-size:1.375rem;font-weight:700;text-decoration:none;color:var(--text)}
+ol.af a.area svg.ic{width:22px;height:22px;color:var(--muted)}
+ol.af .mt{grid-area:mt;font-weight:700;font-size:1.125rem}
+ol.af .afv{grid-area:av;font-size:1.75rem;font-weight:800;text-align:right;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+ol.af .afv small,.vl small{font-size:.875rem;font-weight:700;color:var(--muted)}
+ol.af .ad{grid-area:ad;color:var(--muted)}
+ol.af .sn{grid-area:sn;text-align:right;font-size:.875rem;color:var(--muted)}
+.expand{margin:0 0 var(--s6)}.expand button{font:inherit;font-size:.9375rem;font-weight:700;color:var(--text);background:var(--surface);
+border:1px solid var(--line-strong);border-radius:4px;padding:var(--s2) var(--s4);min-height:40px;cursor:pointer}
+section.area{margin:0 0 var(--s8);scroll-margin-top:var(--s5)}
+section.area>header{display:flex;align-items:center;gap:var(--s4);flex-wrap:wrap;margin:0 0 var(--s4)}
+section.area h2{display:flex;align-items:center;gap:14px;margin:0;scroll-margin-top:var(--s5)}
+section.area h2 svg.ic{width:30px;height:30px;color:var(--muted)}
+section.area>header .st{font-size:1.125rem}
+section.area .cnt{margin-left:auto;color:var(--muted)}
+.sheet{background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;overflow:hidden}
+.colhead,.row{display:grid;grid-template-columns:minmax(0,300px) 150px minmax(0,1fr) 150px;align-items:center}
+.colhead{font-size:.75rem;font-weight:700;color:var(--muted);border-bottom:1px solid var(--line-strong);background:var(--bg)}
+.colhead>span{padding:10px 16px}
+.colhead .wk{display:grid;grid-template-columns:repeat(12,1fr);padding:10px 0;text-align:center;font-variant-numeric:tabular-nums}
+.row{border-bottom:1px solid var(--line);min-height:96px}
+.sheet>.row:last-child{border-bottom:0}
+.nm{padding:18px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.nm b{font-size:1.0625rem}
+.nm .sub,.nm .rs{color:var(--muted);font-size:.875rem;line-height:1.4}
+.nm .sub{font-size:.8125rem}
+.vl{padding:0 16px;font-size:1.75rem;font-weight:800;line-height:1.1;white-space:nowrap;font-variant-numeric:tabular-nums}
+.vl.rating{font-size:1.375rem}
+.row.quiet .vl{font-size:1.25rem;font-weight:700;color:var(--muted)}
+.ch{align-self:stretch;display:flex;align-items:center;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.ch svg.obs{width:100%;height:auto;display:block}
+.obs .z-watch{fill:var(--amber-soft)}.obs .z-trig{fill:var(--red-soft)}
+.obs .col{stroke:var(--line);stroke-width:1}
+.obs .thr{stroke:var(--red);stroke-dasharray:4 3;stroke-width:1}
+.obs .ln{fill:none;stroke:var(--text);stroke-width:1.75}
+.obs .pt{fill:var(--range-edge)}.obs .last.red{fill:var(--red)}.obs .last.yellow{fill:var(--amber)}
+.obs .last.green{fill:var(--green)}.obs .last.grey{fill:var(--grey)}.obs .empty{stroke:var(--line-strong)}
+.sc{padding:0 16px;display:flex;flex-direction:column;gap:2px}
+.sc small{color:var(--muted);font-size:.8125rem}
+details.calm{border-top:1px solid var(--line-strong);background:var(--surface);padding:0}
+.sheet>details.calm:first-child{border-top:0}
+.sheet.calm-only{background:none;border:0;border-top:1px solid var(--line-strong);border-radius:0}
+.sheet.calm-only details.calm{background:none;border:0}.sheet.calm-only details.calm>summary{padding-left:0}
+details.calm>summary{padding:14px 16px;font-weight:400;color:var(--muted);font-size:.9375rem;min-height:44px}
 details.calm .glance{display:block;color:var(--muted);font-size:.8125rem;margin-top:2px}
-li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var(--muted)}
-li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
-li.metric svg.strip{grid-area:band;width:240px;max-width:100%;justify-self:start;margin-top:var(--s2)}
-li.metric .reason{grid-area:reason}
-li.metric .dora{grid-area:band;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s2)}
+details.calm .row{border-bottom:0;border-top:1px solid var(--line)}
+.dora{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 .dora-key{color:var(--muted);font-size:.8125rem}
 ol.steps{display:inline;list-style:none;margin:0;padding:0}
 ol.steps li{display:inline;font-size:.8125rem;color:var(--muted)}
 ol.steps li+li::before{content:"·";margin:0 var(--s1)}
-ol.steps li.on{font-weight:600;color:var(--text)}
+ol.steps li.on{font-weight:700;color:var(--text)}
 ol.steps li.on.red{color:var(--red)}ol.steps li.on.yellow{color:var(--amber)}
-ol.af a.area{color:inherit;text-decoration-color:var(--line-strong)}
-.area-note{margin:var(--s2) 0 0}
-section.area h2 .when{order:3;margin-left:auto;font:400 .8125rem var(--font-sans);color:var(--muted)}
-details.calm{background:none;border:0;padding:0}
-details.calm>summary{font-weight:400;color:var(--muted);font-size:.875rem;padding:var(--s1) 0;min-height:24px}
-li.metric .id .sub,.learning th .sub{display:block;font-weight:400;font-size:.8125rem;color:var(--muted)}
-li.metric .note{grid-area:note}
-li.metric.green .reason{font-size:.8125rem}
-li.metric.green .val,li.metric.grey .val{font-size:1.125rem;font-weight:500}
-li.metric.grey .val{color:var(--muted)}
-li.metric>span.green,section.area h2 span.green{color:var(--muted)}
-li.metric>span.green svg.mark,section.area h2 span.green svg.mark{color:var(--green)}
-ol.af .afv{font-weight:600;font-variant-numeric:tabular-nums}
-@media (max-width:600px){
-ol.af .reason{flex:1 1 100%;margin:var(--s1) 0 var(--s2)}
-ol.af svg.chart{flex:0 0 auto;width:100%;max-width:240px}
-li.metric{grid-template-columns:minmax(0,1fr) auto}
-li.metric svg.chart{width:min(140px,36vw)}
-li.metric{grid-template-areas:"id id" "val chart" "status chart" "band band" "reason reason" "note note"}
-li.metric svg.strip{width:min(240px,100%)}
-li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{justify-self:start}
-li.metric .id{font-size:.9375rem}
-li.metric .val{font-size:1.25rem}}"""
-
+@media (max-width:900px){
+ol.af li{grid-template-columns:36px minmax(0,1fr) auto;grid-template-areas:"rk ar av" "rk mt mt" "rk ad ad" "rk sn sn"}
+ol.af .rk{font-size:1.75rem}ol.af a.area{font-size:1.125rem}ol.af .afv{font-size:1.375rem}ol.af .sn{text-align:left}
+.colhead{display:none}
+.row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm vl" "ch ch" "sc sc";min-height:0}
+.nm{grid-area:nm;padding:14px 16px 4px}.vl{grid-area:vl;font-size:1.375rem;padding:14px 16px 4px;align-self:start}
+.ch{grid-area:ch;border:0;padding:0 16px}.sc{grid-area:sc;flex-direction:row;gap:12px;padding:8px 16px 14px}
+section.area .cnt{margin-left:0;width:100%}}"""
 
 def _tag(colour: str) -> str:
-    return f'<span class="{escape(colour)}">{status_mark(colour)} {LABELS[colour]}</span>'
+    return f'<span class="st {escape(colour)}">{status_mark(colour)} {LABELS[colour]}</span>'
 
 
 def metric_name(metric_id: str) -> str:
@@ -342,17 +354,6 @@ def _label(m: MetricColour) -> str:
     return label + f", last {n} {'period' if n == 1 else 'periods'}"
 
 
-def _trend(m: MetricColour) -> str:
-    health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
-    series = m.sparkline
-    if health:  # retros are rarer than weeks: plot the ratings there are, not 12 mostly empty slots
-        series = [x for x in series if x is not None] or series
-    return trend_chart(series, label=_label(m), status=m.colour,
-                       band=m.limits if any(v is not None for v in m.limits) else None,
-                       threshold=m.threshold, slots=max(len(series), 2) if health else SPARKLINE_LEN,
-                       domain=(0.0, 2.0) if health else None, rules=health, bridge=True)
-
-
 def overall_words(reds: int, yellows: int) -> str:
     """The verdict in words (spec: "5 areas need attention, 2 to watch")."""
     if not reds and not yellows:
@@ -393,29 +394,63 @@ def _af_reason(m: MetricColour) -> str:
     return reason_after_value(m, display_value(m.value, m.unit, m.metric_id))
 
 
-def _metric_li(m: MetricColour, strips: dict | None = None, names: dict | None = None,
-               area_period: str | None = None) -> str:
+def since(m: MetricColour) -> str:
+    """When a flagged metric took its colour: "new this period" or "since week 44"."""
+    if m.colour not in ("red", "yellow") or not m.first_seen:
+        return ""
+    return "new this period" if m.first_seen == m.period else f"since {period_words(m.first_seen)}"
+
+
+def _rating(m: MetricColour) -> str | None:
+    return RATING_WORDS.get(int(m.value)) if m.value is not None and math.isfinite(m.value) else None
+
+
+def value_html(m: MetricColour) -> str:
+    """The latest value: the number large and its unit small, so the column never wraps."""
+    if m.metric_id.startswith(HEALTH_CHECK_PREFIX):
+        r = _rating(m)
+        return f"<small>rated</small> {r}" if r else "<small>no rating</small>"
+    if m.value is None or not math.isfinite(m.value):
+        return "–"
+    num, _, unit = html_lib.unescape(display_value(m.value, m.unit, m.metric_id)).partition(" ")
+    return escape(num) + (f" <small>{escape(unit)}</small>" if unit else "")
+
+
+def _obs(m: MetricColour) -> str:
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
-    value = period = ""
-    reason = m.reason
-    if health:  # the retro rating sentence sits in the value slot, beside its chart
-        rating = RATING_WORDS.get(int(m.value)) if m.value is not None and math.isfinite(m.value) else None
-        value, reason = (nowrap_dates(m.reason), "") if rating else ("No rating", reason)
-    elif m.value is not None:
-        value = display_value(m.value, m.unit, m.metric_id)
-        if m.period and m.period != area_period:  # the area heading names the usual period once
-            period = f' <span class="period">({escape(m.period)})</span>'
-        reason = reason_after_value(m, value)  # "4 items, above the yellow limit of 0" under a big "4 items"
+    series = m.sparkline
+    if health:  # retros are rarer than weeks: one point per rating, in the latest columns
+        series = [x for x in series if x is not None] or series
+    return obs_chart(series, label=_label(m), status=m.colour,
+                     band=m.limits if any(v is not None for v in m.limits) else None,
+                     threshold=m.threshold, rating=health, slots=SPARKLINE_LEN)
+
+
+def _metric_row(m: MetricColour, strips: dict | None = None, names: dict | None = None,
+                area_period: str | None = None, quiet: bool = False) -> str:
+    health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
+    if health:
+        reason = m.reason
+    else:
+        shown = display_value(m.value, m.unit, m.metric_id) if m.value is not None else ""
+        reason = reason_after_value(m, shown)
+    period = ""
+    if not health and m.period and m.period != area_period:  # the column header names the usual period
+        period = f' <span class="sub">({escape(period_words(m.period))})</span>'
+    hint = disp.HINTS.get(m.metric_id) or HEALTH_HINTS.get(m.metric_id)
     steps = ""
     ours = (names or {}).get(m.metric_id)
     if strips and m.metric_id in strips and ours:
         steps = dora_steps(ours, m.colour)
-    val_cls = "val rating" if health else "val"
-    return (f'<li class="metric {escape(m.colour)}">{_name(m.metric_id, "id")}'
-            + (f'<span class="{val_cls}">{value}{period}</span>' if value or period else "") +
-            f'{_tag(m.colour)}{_trend(m)}{steps}'
-            + (f'<span class="reason">{escape(reason)}</span>' if reason else "") + '</li>')
-
+    when = since(m)
+    return (f'<div class="row {escape(m.colour)}{" quiet" if quiet else ""}" role="row">'
+            f'<div class="nm" role="rowheader"><b>{escape(metric_name(m.metric_id))}</b>{period}'
+            + (f'<span class="sub">{escape(hint)}</span>' if hint else "")
+            + f'<span class="rs">{nowrap_dates(reason)}</span>{steps}</div>'
+            f'<div class="vl{" rating" if health else ""}" role="cell">{value_html(m)}</div>'
+            f'<div class="ch" role="cell">{_obs(m)}</div>'
+            f'<div class="sc" role="cell">{_tag(m.colour)}'
+            + (f"<small>{escape(when)}</small>" if when else "") + '</div></div>')
 
 def dora_steps(ours: str, colour: str) -> str:
     """Our DORA 2024 band as four labelled steps, low to elite, with ours filled: the band reads in
@@ -454,36 +489,56 @@ def _glance(m: MetricColour) -> str:
     return f"{escape(name)}: {value}"
 
 
+def columns(period: str | None) -> list[str]:
+    """Column labels for an area's last 12 periods, from its latest one ("W37" … "W48", "C15" … "C26")."""
+    w = re.fullmatch(r"(?:(\d{4})-)?W(\d{1,2})", period or "")
+    if w:
+        n = int(w.group(2))
+        return [f"W{(n - 12 + i) % 52 + 1}" for i in range(12)]
+    c = re.fullmatch(r"cycle-(\d+)", period or "")
+    if c:
+        n = int(c.group(1))
+        return [f"C{n - 11 + i}" if n - 11 + i > 0 else "" for i in range(12)]
+    return [""] * 12
+
+
+def _loud(a: AreaColour) -> list[MetricColour]:
+    return [m for m in a.metrics if m.colour in ("red", "yellow")]
+
+
 def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: dict | None = None) -> str:
-    badge = (f' <span aria-hidden="true">{BADGES[rank]}</span><span class="sr"> (address first, number {rank})</span>'
-             if rank else "")
     period = _area_period(a)
-    when = f'<span class="when">Latest: {escape(period_words(period))}</span>' if period else ""
+    rank_html = f'<span class="sr"> (address first, number {rank})</span>' if rank else ""
+    loud = _loud(a)
+    shown = [m for m in a.metrics if m.colour != "green"]  # red, yellow and grey (not enough data) stay open
+    quiet = [m for m in a.metrics if m.colour == "green"]
 
-    def ul(ms: list[MetricColour]) -> str:
-        return f'<ul class="metrics">{"".join(_metric_li(m, strips, names, period) for m in ms)}</ul>'
+    def rows(ms: list[MetricColour], q: bool = False) -> str:
+        return "".join(_metric_row(m, strips, names, period, q) for m in ms)
 
-    def calm(ms: list[MetricColour], words: str, glance: bool = False) -> str:
-        n = len(ms)
+    calm = ""
+    if quiet:
+        words = "metrics, none red or yellow" if not shown else "more metrics within normal range"
+        n = len(quiet)
         seen = ""
-        if glance:  # a healthy area still shows its first few numbers without a click
-            bits = [_glance(m) for m in ms
-                    if m.value is not None and math.isfinite(m.value)
+        if not shown:  # a healthy area still shows its first few numbers without a click
+            bits = [_glance(m) for m in quiet if m.value is not None and math.isfinite(m.value)
                     and not m.metric_id.startswith(HEALTH_CHECK_PREFIX)][:3]
             seen = f'<span class="glance">{" · ".join(bits)}</span>' if bits else ""
-        return (f'<details class="calm"><summary>{n} {words if n != 1 else words.replace("metrics", "metric")}'
-                f'{seen}</summary>{ul(ms)}</details>')
-
-    if a.colour == "green":  # nothing to act on: one line, detail on demand (spec §2: detail increases down)
-        body = calm(a.metrics, "metrics, none red or yellow", glance=True)
-    else:  # show what needs attention; the area's green rows fold away under it
-        loud = [m for m in a.metrics if m.colour != "green"]
-        quiet = [m for m in a.metrics if m.colour == "green"]
-        body = ul(loud) + (calm(quiet, "more metrics within normal range") if quiet else "")
+        calm = (f'<details class="calm"><summary>{n} {words if n != 1 else words.replace("metrics", "metric")}'
+                f'{seen}</summary>{rows(quiet, True)}</details>')
+    head = "".join(f"<span>{c}</span>" for c in columns(period))
+    colhead = (f'<div class="colhead" role="row"><span role="columnheader">Metric</span>'
+               f'<span role="columnheader">Latest</span><span class="wk" role="columnheader">{head}</span>'
+               f'<span role="columnheader">Status</span></div>')
+    count = (f"{len(loud)} of {len(a.metrics)} flagged" if loud
+             else f"{len(a.metrics)} within normal range" if not shown else f"{len(a.metrics)} metrics")
     return (f'<section class="area {escape(a.colour)}" aria-labelledby="area-{escape(a.area_id)}">'
-            f'<h2 id="area-{escape(a.area_id)}">{escape(a.name)}{badge} {_tag(a.colour)}{when}</h2>'
-            f'{body}</section>')
-
+            f'<header><h2 id="area-{escape(a.area_id)}">{icon(a.area_id)}{escape(a.name)}{rank_html}</h2>'
+            f'{_tag(a.colour)}<span class="cnt">{escape(count)}'
+            + (f' · latest {escape(period_words(period))}' if period else "") + '</span></header>'
+            f'<div class="sheet{"" if shown else " calm-only"}" role="table" aria-label="{escape(a.name)} metrics">'
+            + (colhead if shown else "") + rows(shown) + calm + '</div></section>')
 
 def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
     """Optional section from `em compare report` data (spec §7.4): our values, rounded company ranges,
@@ -514,7 +569,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
                                 ours_status={"worse": "red", "better": "green"}.get(m["position"]))
             word = escape(d.POSITION_WORDS.get(m["position"], ""))
             mark = {"worse": "red", "better": "green"}.get(m["position"])
-            position = f'<span class="{mark}">{status_mark(mark)} {word}</span>' if mark else word
+            position = f'<span class="st {mark}">{status_mark(mark)} {word}</span>' if mark else word
             hint = d.HINTS.get(mid)
             hint = f' <span class="sub">{escape(hint)}</span>' if hint else ""
             if mid in d.PER_CYCLE:
@@ -554,7 +609,18 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             + f'<p class="meta foot">{escape(LEARNING_FOOTER.format(n=n))}</p></section>\n')
 
 
-def render_html(model: DashboardModel) -> str:
+def _af_entry(i: int, a: AreaColour, m: MetricColour) -> str:
+    health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
+    reason = m.reason if health else _af_reason(m)
+    when = since(m)
+    return (f'<li class="{escape(a.colour)}"><span class="rk" aria-hidden="true">{i}</span>'
+            f'<a class="area" href="#area-{escape(a.area_id)}">{icon(a.area_id)}{escape(a.name)}</a>'
+            f'<span class="mt">{_name(m.metric_id)}</span><b class="afv">{value_html(m)}</b>'
+            f'<span class="ad">{nowrap_dates(reason)}</span>'
+            f'<span class="sn">{_tag(m.colour)}{(" " + escape(when)) if when else ""}</span></li>')
+
+
+def render_html(model: DashboardModel, page_urls: dict[str, str] | None = None) -> str:
     learning = (_learning_section(model.learning, model.learning_units or {}, model.timezone)
                 if model.learning else "")
     css = CSS + "\n" + DASHBOARD_CSS + ("\n" + LEARNING_CSS + "\n" + STACK_CSS if learning else "")
@@ -571,12 +637,8 @@ def render_html(model: DashboardModel) -> str:
                   f'data-built="{escape(stamp(model.built_at, model.timezone))}"></p>')
     address = ""
     if model.address_first:
-        entries = "".join(
-            f'<li class="{escape(a.colour)}"><span class="badge" aria-hidden="true">{BADGES[i]}</span> '
-            f'<a class="area" href="#area-{escape(a.area_id)}">{escape(a.name)}</a> {_tag(a.colour)}: '
-            f'<span class="reason">{_name(m.metric_id)}{_af_value(m)} · {nowrap_dates(_af_reason(m))}</span>{_trend(m)}</li>'
-            for i, a, m in model.address_first)
-        address = (f'<section class="address" aria-label="Address first"><h2>Address first</h2>'
+        entries = "".join(_af_entry(i, a, m) for i, a, m in model.address_first)
+        address = (f'<section class="address" aria-labelledby="af-h"><h2 id="af-h">Address first</h2>'
                    f'<ol class="af" role="list">{entries}</ol></section>')
     health_note = (" " + escape(HEALTH_CHECK_AREA_NOTE)
                    if any(m.metric_id.startswith(HEALTH_CHECK_PREFIX) for a in model.areas for m in a.metrics) else "")
@@ -584,22 +646,32 @@ def render_html(model: DashboardModel) -> str:
     # Address-first rank, then colour; stable, so config order within each
     shown = sorted(model.areas, key=lambda a: (ranks.get(a.area_id, len(BADGES) + 1), urgent.get(a.colour, 2)))
     tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips, model.band_names) for a in shown)
+    words = overall_words(reds, yellows)
+    title = words[:1].upper() + words[1:]
+    jump = [rail_entry(href=f"#area-{a.area_id}", colour=a.colour, mark=status_mark(a.colour),
+                       count=str(len(_loud(a))), icon_name=a.area_id, label=a.name,
+                       new=any(m.first_seen and m.first_seen == m.period for m in _loud(a)))
+            for a in shown]
+    nav = rail(team=model.team, page="Team health", verdict=_tag(colour), summary=title, entries=jump,
+               pages=page_list("health", page_urls),
+               label="Areas", foot=f"{asof}<br>Built {stamp_html(model.built_at, model.timezone)}")
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         FONT_LINK +
         f"<title>{escape(model.team)} · Health</title>"
-        f"<style>{css}</style></head><body><main>\n"
-        f"<h1>{escape(model.team)}</h1>\n"
-        f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
+        f"<style>{css}</style></head><body>\n{nav}\n<main>\n"
         f"{banner}\n"
-        f'<p class="overall">Overall: {_tag(colour)} · {escape(overall_words(reds, yellows))}</p>\n'
-        f'<p class="meta">{escape(NORMAL_RANGE_NOTE)}{health_note}</p>\n'
+        f'<h1>{escape(title)}</h1>\n'
+        f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
+        f'<p class="lede">{escape(NORMAL_RANGE_NOTE)}{health_note}</p>\n'
+        f'<p class="zkey" aria-hidden="true"><span><i class="zn"></i>normal range</span>'
+        f'<span><i class="zw"></i>outside the normal range</span><span><i class="zt"></i>past a set limit or rated red</span></p>\n'
         f"{address}\n"
         f'<p class="expand"><button type="button" id="expand-all" hidden aria-expanded="false">'
         f'{EXPAND_WORDS[0]}</button></p>\n'
-        f'<div class="grid">\n{tiles}\n</div>\n'
+        f'{tiles}\n'
         f"{learning}"
         f"</main>{STALE_SCRIPT.replace('</script>', EXPAND_JS + '</script>')}</body></html>\n"
     )
