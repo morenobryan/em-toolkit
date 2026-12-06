@@ -17,6 +17,15 @@
         ],
         "createdAt": "2026-12-05T22:15:43.355Z",
         "reason": "what-if <details> panels are open rows with only a top rule and no background (spec choice); text is not against a visible box edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "tests/fixtures/health/expected.html"
+        ],
+        "createdAt": "2026-12-05T22:53:36.861Z",
+        "reason": "area tiles are open sections with only a top rule and no background (dashboard design spec); text is not against a visible box edge"
       }
     ]
   }
