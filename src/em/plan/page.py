@@ -71,6 +71,7 @@ SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over
 BEYOND = "beyond 2 years"
 SCOPE_NOTE = {False: "Full scope, not just the MVP: when everything is likely done",
               True: "Full scope likely lands after the target; the headline chance is for the MVP only"}
+LINK_NOTE = "The page address keeps these settings: copy it to share this what-if."
 BACKTEST_FEW = 3  # fewer finished projects than this: the backtest says it is a rough check
 
 
@@ -133,6 +134,30 @@ def latest_backtests(store: JsonlStore, team: str) -> list[dict]:
     return out
 
 
+def mvp_prefix(issues) -> int:
+    """How many issues at the top of the ranking are all MVP issues."""
+    n = 0
+    for i in issues:
+        if not i.mvp:
+            break
+        n += 1
+    return n
+
+
+def unified_ranked(fc: ProjectForecast) -> list[dict]:
+    """The ranked chances the page shows: an issue with only MVP issues above it (and itself MVP) takes
+    the MVP's own by-date run (Ruling Q16: MVP scope growth), so the last of them agrees with the MVP
+    chance; below the first non-MVP issue, the whole project's run. Each chance is still "this issue and
+    every issue above it"; whatif.js does the same."""
+    rows = [dict(r) for r in forecast_json(fc)["ranked"]]
+    if fc.mvp is None or not fc.mvp.found or not fc.mvp.ranked:
+        return rows
+    for i in range(min(mvp_prefix(fc.issues), len(fc.mvp.ranked), len(rows))):
+        _, chance, band_ = fc.mvp.ranked[i]
+        rows[i]["chance"], rows[i]["band"] = chance, band_
+    return rows
+
+
 def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, band_high: float,
                  band_low: float, holidays: Iterable[date] = ()) -> dict:
     """The forecast's simulation inputs plus what the page needs to redo the target, days-out and
@@ -144,7 +169,8 @@ def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, ba
     hols = sorted({d.isoformat() for d in holidays if fc.today <= d <= end})
     mvp = None
     if fc.mvp is not None and fc.mvp.found:
-        mvp = {"remaining": fc.mvp.remaining, "add_samples": fc.mvp.add_samples}
+        mvp = {"remaining": fc.mvp.remaining, "add_samples": fc.mvp.add_samples,
+               "sizes": [i.size for i in fc.issues if i.mvp], "prefix": mvp_prefix(fc.issues)}
     return {**fc.inputs, "today": fc.today.isoformat(), "week_days": week_days, "typical": typical,
             "mvp": mvp, "band_high": band_high, "band_low": band_low, "holidays": hols}
 
@@ -180,6 +206,7 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
         burnups.append(burnup(series, fc.remaining))
         projects.append({
             **forecast_json(fc),
+            "ranked": unified_ranked(fc),
             "issues": [{"key": i.key, "title": i.title, "size": i.size, "mvp": i.mvp} for i in fc.issues],
             "tracked_chance": chance,
             "status": status(chance, flags),
@@ -380,7 +407,7 @@ def _sprint_card(s: dict) -> str:
         '<button type="button" data-reset-all>Reset what-if</button></div>'
         f'<p aria-live="polite" aria-atomic="true"><span data-o="verb">{sprint_verb(s["status"])}</span> <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
         f'<b data-o="status">{escape(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
-        f'<ol class="ranked">{cands}</ol></details>'
+        f'<ol class="ranked">{cands}</ol><p class="meta">{LINK_NOTE}</p></details>'
         '</section>'
     )
 
@@ -538,8 +565,9 @@ def _ranked(p: dict) -> str:
             f'<span class="wi wi-cut" hidden>what-if</span></span> '
             f'<button type="button" data-reset>Reset to {escape(label if mode == "mvp" else "will make it")}</button></p>'
             f'{note}<p class="meta">Will make it ≥85% · coin flip 40–85% · won’t make it &lt;40%. '
-            f'Each item’s chance counts it and every item above it, with the whole project’s scope growth; the MVP '
-            f'chance counts MVP items only, with the MVP’s own scope growth, so the two can differ. '
+            f'Each item’s chance counts it and every item above it. Items with only MVP items above them use the '
+            f'MVP’s own scope growth, like the MVP chance; items below the first non-MVP item use the whole '
+            f'project’s. '
             f'Drag the cut line (or focus it and use the arrow, Home and End keys).</p><ol class="ranked">{"".join(lis)}</ol>')
 
 
@@ -575,7 +603,7 @@ def _whatif(i: int, p: dict) -> str:
         '<div data-o="hist"><span class="axis">Drawing the finish weeks…</span></div></div>')
     date_view = f'<div class="out-date">{_ranked(p)}</div>'
     notes = "".join(f'<p class="note">{escape(n)}</p>' for n in p["notes"])
-    return head + controls + scope + date_view + _unit_line(p) + notes + "</details>"
+    return head + controls + scope + date_view + _unit_line(p) + notes + f'<p class="meta">{LINK_NOTE}</p></details>'
 
 
 def _body(model: PlanningModel) -> str:

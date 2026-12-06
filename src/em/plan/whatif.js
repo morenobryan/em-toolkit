@@ -165,6 +165,12 @@ function projectWhatIf(inp, ctl) {
     res.byDate = simulateByDate(inp.remaining, inp.done_samples, inp.add_samples, ratios, n, inp.trials,
                                 inp.seed, ctl.growth);
     res.items = itemChances(res.byDate, inp.sizes);
+    if (inp.mvp && inp.mvp.prefix && !beyond) {  // MVP-only prefix: the MVP's own growth (unified_ranked)
+      var mBy = simulateByDate(inp.mvp.remaining, inp.done_samples, inp.mvp.add_samples, ratios, n, inp.trials,
+                               inp.seed, ctl.growth);
+      var mItems = itemChances(mBy, inp.mvp.sizes);
+      for (var k = 0; k < Math.min(inp.mvp.prefix, mItems.length, res.items.length); k++) res.items[k] = mItems[k];
+    }
   }
   return res;
 }
@@ -245,6 +251,54 @@ function outDaysControl(box, onChange) {
   return state;
 }
 
+/* ---- what-if state in the URL: "#wi-0=t:2027-01-11,o:2,g:1.5,v:date,c:4&wi-sprint=o:3" ----
+   Only values that differ from the page's own are kept, so the plain URL is the plain page. */
+
+function parseHash(hash) {
+  var out = {};
+  String(hash || "").replace(/^#/, "").split("&").forEach(function (part) {
+    var i = part.indexOf("=");
+    if (i <= 0) return;
+    var st = {};
+    decodeURIComponent(part.slice(i + 1)).split(",").forEach(function (kv) {
+      var j = kv.indexOf(":");
+      if (j > 0) st[kv.slice(0, j)] = kv.slice(j + 1);
+    });
+    out[decodeURIComponent(part.slice(0, i))] = st;
+  });
+  return out;
+}
+
+function formatHash(all) {
+  return Object.keys(all).sort().filter(function (id) { return Object.keys(all[id]).length; })
+    .map(function (id) {
+      var st = all[id];
+      return encodeURIComponent(id) + "=" + Object.keys(st).sort().map(function (k) { return k + ":" + st[k]; })
+        .join(",");
+    }).join("&");
+}
+
+/* Safe readers for a hand-edited URL: anything malformed is ignored, never thrown. */
+function hashDays(v) { return /^\d{1,3}$/.test(String(v)) && Number(v) <= 365 ? Number(v) : null; }
+function hashDate(v, max) { return /^\d{4}-\d{2}-\d{2}$/.test(v || "") && (!max || v <= max) ? v : null; }
+function hashGrowth(v) {
+  if (v === "none") return "none";
+  var g = Number(v);
+  return v !== undefined && v !== "" && g >= 0 ? g : null;
+}
+
+function saveState(id, st) {
+  if (typeof location === "undefined" || typeof history === "undefined" || !history.replaceState) return;
+  var all = parseHash(location.hash);
+  all[id] = st;
+  var h = formatHash(all);
+  history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+}
+
+function loadState(id) {
+  return typeof location === "undefined" ? {} : (parseHash(location.hash)[id] || {});
+}
+
 function setupSprint(box, s) {
   var inp = s.inputs;
   if (!inp || !inp.done_samples) return;
@@ -254,6 +308,7 @@ function setupSprint(box, s) {
     setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : num(r.low) + " to " + num(r.high));
     setText(box, "[data-o=status]", SPRINT_TEXT[r.status]);
     box.querySelector(".wi").hidden = out.days === 0;
+    saveState(box.id, out.days ? { o: out.days } : {});
   }
   var out = outDaysControl(box, render);
   var reset = box.querySelector("button[data-reset-all]");
@@ -262,6 +317,13 @@ function setupSprint(box, s) {
     setText(box, "[data-o=out]", "0");
     render();
   });
+  var saved = hashDays(loadState(box.id).o);
+  if (saved) {
+    out.days = saved;
+    setText(box, "[data-o=out]", String(saved));
+    render();
+    box.open = true;
+  }
 }
 
 function setupProject(box, p) {
@@ -276,8 +338,23 @@ function setupProject(box, p) {
   var st = { mode: base.mode, n: base.n, res: null, growth: 1.0 };
   targetIn.max = addWeeks(inp.today, inp.week_days.length);
 
+  var baseView = box.getAttribute("data-view");
+  function setView(v) {
+    box.setAttribute("data-view", v);
+    box.querySelectorAll("input[type=radio]").forEach(function (r) { r.checked = r.value === v; });
+  }
+  function save() {
+    var o = {};
+    if (targetIn.value !== base.target) o.t = targetIn.value;
+    if (out.days) o.o = out.days;
+    if (growthSel.value === "none") o.g = "none";
+    if (growthSel.value === "custom") o.g = st.growth;
+    if (box.getAttribute("data-view") !== baseView) o.v = box.getAttribute("data-view");
+    if (st.mode === "drag") o.c = st.n;
+    saveState(box.id, o);
+  }
   box.querySelectorAll("input[type=radio]").forEach(function (r) {
-    r.addEventListener("change", function () { box.setAttribute("data-view", r.value); });
+    r.addEventListener("change", function () { setView(r.value); save(); });
   });
 
   function growth() {
@@ -290,7 +367,7 @@ function setupProject(box, p) {
   }
   function cutValue() {
     if (st.mode === "mvp") return st.res ? st.res.mvpChance : p.mvp.chance;
-    if (st.res) return st.res.byDate ? cutChance(st.res.byDate, inp.sizes, st.n) : null;
+    if (st.res) return !st.res.byDate ? null : st.n === 0 ? 1.0 : st.res.items[st.n - 1];
     if (!p.ranked.length) return null;
     return st.n === 0 ? 1.0 : p.ranked[st.n - 1].chance;
   }
@@ -310,6 +387,7 @@ function setupProject(box, p) {
     var chance = pct(cutValue());
     setText(box, "[data-o=cut]", chance);
     cut.setAttribute("aria-valuetext", label + ", chance " + chance);
+    if (st.res) save();
     q(".wi-cut").hidden = !(st.res && controlsChanged()) && st.mode === base.mode && st.n === base.n;
   }
   function recompute() {
@@ -331,6 +409,7 @@ function setupProject(box, p) {
     });
     box.querySelectorAll(".wi-scope").forEach(function (e) { e.hidden = !wi; });
     renderCut();
+    save();
   }
   var out = outDaysControl(box, recompute);
   targetIn.addEventListener("change", recompute);
@@ -359,6 +438,7 @@ function setupProject(box, p) {
     if (growthErr) growthErr.hidden = true;
     st.mode = base.mode;
     st.n = base.n;
+    setView(baseView);
     recompute();
   });
 
@@ -384,6 +464,22 @@ function setupProject(box, p) {
       if (e.key === "End") { moveTo(items.length); e.preventDefault(); }
     });
   }
+
+  var saved = loadState(box.id);  // a shared or reloaded what-if: apply it and open the panel
+  if (Object.keys(saved).length) {
+    var t = hashDate(saved.t, targetIn.max);
+    if (t) targetIn.value = t;
+    out.days = hashDays(saved.o) || 0;
+    setText(box, "[data-o=out]", String(out.days));
+    var g = hashGrowth(saved.g);
+    if (g === "none") growthSel.value = "none";
+    else if (g !== null) { growthSel.value = "custom"; st.growth = g; customIn.value = String(g); customIn.hidden = false; }
+    if (saved.v === "scope" || saved.v === "date") setView(saved.v);
+    var c = hashDays(saved.c);
+    if (cut && c !== null) { st.n = Math.min(c, items.length); st.mode = "drag"; }
+    recompute();
+    box.open = true;
+  }
 }
 
 function initPage(doc) {
@@ -407,5 +503,6 @@ if (typeof module !== "undefined") module.exports = {
   chanceWithin: chanceWithin, finishPercentiles: finishPercentiles, itemChances: itemChances,
   cutChance: cutChance, amountPercentiles: amountPercentiles, band: band, weeksUntil: weeksUntil,
   finalFraction: finalFraction,
-  addWeeks: addWeeks, histogram: histogram, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
+  addWeeks: addWeeks, histogram: histogram, parseHash: parseHash, formatHash: formatHash,
+  hashDays: hashDays, hashDate: hashDate, hashGrowth: hashGrowth, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
 };

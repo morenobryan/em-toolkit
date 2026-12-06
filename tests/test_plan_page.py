@@ -356,8 +356,7 @@ def test_off_track_projects_come_before_the_sprint_and_say_what_they_count(tmp_p
         assert page.index("<h2>Projects</h2>") < page.index('aria-label="Next sprint"')
     else:
         assert page.index('aria-label="Next sprint"') < page.index("<h2>Projects</h2>")
-    assert "every item above it, with the whole project’s scope growth" in page
-    assert "the MVP chance counts MVP items only, with the MVP’s own scope growth, so the two can differ" in page
+    assert "Items with only MVP items above them use the MVP’s own scope growth, like the MVP chance" in page
     assert re.search(r'<span data-o="cut-what">Chance for the (MVP items|items above the cut)</span>', page)
     assert '<p class="meta">—</p>' not in page
 
@@ -391,3 +390,9 @@ def test_unit_reason_names_both_numbers():
     from em.plan.page import _unit_line
     line = _unit_line({"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"})
     assert "(points 90%, items 87%)" in line and "85% goal" in line and " vs " not in line
+
+
+def test_whatif_panels_say_the_address_keeps_them(tmp_path):
+    from em.plan.page import LINK_NOTE
+    _, page = _build(tmp_path)
+    assert page.count(LINK_NOTE) == page.count('<details class="whatif')
