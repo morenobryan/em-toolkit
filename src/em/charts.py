@@ -201,9 +201,16 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
         return f'<text class="axis-label" x="{cls_x:.1f}" y="{y:.1f}" text-anchor="{anchor_}">{escape(body)}</text>'
 
     def top_label(body: str, x0: float, x1: float) -> str:
-        w = 7.2 * len(body)  # wide enough for the 14px labels phones get, so a label never runs off the end
-        start = min(max((x0 + x1) / 2 - w / 2, pad), max(right - w, pad))
-        return text(start, 8.0, "start", body)
+        # Centred over its range; pinned to an end with that end's anchor when it would run off, so the
+        # rendered width (17px on phones, smaller on desktop) never matters. 9.2 units a character is wide
+        # enough for the phone size.
+        half = 9.2 * len(body) / 2
+        mid = (x0 + x1) / 2
+        if mid + half > right:
+            return text(right, 8.0, "end", body)
+        if mid - half < pad:
+            return text(pad, 8.0, "start", body)
+        return text(mid, 8.0, "middle", body)
 
     parts = [f'<line class="axis" x1="{pad:.1f}" y1="36.0" x2="{right:.1f}" y2="36.0"/>']
     if beyond:
