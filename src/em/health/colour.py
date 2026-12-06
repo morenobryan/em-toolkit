@@ -19,7 +19,7 @@ MAX_ADDRESS_FIRST = 3
 WITHIN = "Within normal range"
 NO_DATA = "No data"
 STATUS_REASONS = {
-    "insufficient_data": "Not enough data yet",
+    "insufficient_data": "Too few periods yet to set a normal range",
     "not_configured": "Not configured",
     "low_n": "Too few observations",
     # Not named in the spec's grey list; green needs status ok, so a stale source is grey too.

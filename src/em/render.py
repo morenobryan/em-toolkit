@@ -21,7 +21,7 @@ TOKENS_DARK = {
     "muted": "#a3a8ae", "text": "#e8e9ea",
     "red": "#ff8a80", "red-soft": "#3a1f1d", "amber": "#e8b04a", "amber-soft": "#3a2f17",
     "green": "#7cc49a", "green-soft": "#1c3326", "grey": "#a3a8ae",
-    "range-1": "#23272c", "range-2": "#2f353c", "range-3": "#3d444d", "range-4": "#4d5661",
+    "range-1": "#2a2f35", "range-2": "#2f353c", "range-3": "#4a525c", "range-4": "#4d5661",
     "range-edge": "#767e88",
 }
 
@@ -52,12 +52,15 @@ h3{margin:var(--s5) 0 var(--s2);font:600 1.125rem/1.3 var(--font-serif)}
 .val,.big,.chance,td,.num{font-variant-numeric:tabular-nums}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px}
 ::selection{background:var(--range-2);color:var(--text)}
-.banner{background:var(--amber-soft);border:1px solid var(--amber);border-radius:4px;color:var(--text);
-padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+.banner{border-top:2px solid var(--amber);color:var(--text);padding:var(--s2) 0;margin:0 0 var(--s3)}
 .overall{font-size:1.25rem;font-weight:600;margin:0 0 var(--s3)}
 details{background:var(--surface);border:1px solid var(--line);padding:var(--s3)}
 summary{cursor:pointer;font-weight:600}
 .red{color:var(--red)}.yellow{color:var(--amber)}.green{color:var(--green)}.grey{color:var(--grey)}
+span.green,td.green{color:var(--muted)}span.green svg.mark,td.green svg.mark{color:var(--green)}
+p,li,summary{text-wrap:pretty}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.nowrap{white-space:nowrap}
 svg.mark{width:12px;height:12px;vertical-align:-1px}
 .tw{overflow-x:auto}
 a{color:var(--text);text-decoration-color:var(--line-strong)}
@@ -86,6 +89,9 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 .chart .finish{fill:var(--range-2)}.chart .finish.beyond{fill:var(--range-1)}
 .chart .finish.late,.chart .finish.marker{fill:var(--range-4)}
 .chart .finish{stroke:var(--range-edge);stroke-width:1}
+.chart .finish-tick{stroke:var(--text);stroke-width:3}
+.chart .break{fill:none;stroke:var(--range-edge);stroke-width:1.5}
+.chart .end-label{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 .chart .rule{stroke:var(--line);stroke-width:1}.chart .line.bridge{stroke-dasharray:3 3;stroke:var(--line-strong)}
 .chart .target{stroke:var(--text);stroke-width:2}
 .chart .axis{stroke:var(--line-strong)}
@@ -148,6 +154,11 @@ def escape(s: object) -> str:
 
 def stamp(dt: datetime, tz: str) -> str:
     return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def stamp_html(dt: datetime, tz: str) -> str:
+    """A visible timestamp that never breaks at its hyphens."""
+    return f'<span class="nowrap">{escape(stamp(dt, tz))}</span>'
 
 
 def round_display(x: float, unit: str = "") -> str:

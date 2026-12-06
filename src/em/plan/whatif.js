@@ -203,7 +203,8 @@ function histogram(sim, today, target) {
     if (w === null) { beyond++; return; }
     counts[w] = (counts[w] || 0) + 1; if (w > hi) hi = w;
   });
-  var bins = Math.max(hi, 1) + (beyond ? 1 : 0), W = 320, H = 80, bw = W / bins, bars = "";
+  if (!hi) return '<p class="meta">No trial finishes within 2 years, so there are no finish weeks to draw.</p>';
+  var bins = hi + (beyond ? 1 : 0), W = 320, H = 80, bw = W / bins, bars = "";
   for (var w = 1; w <= bins; w++) {
     var c = w > hi ? beyond : (counts[w] || 0);
     if (c > max) max = c;
@@ -221,9 +222,12 @@ function histogram(sim, today, target) {
     if (tw >= 1 && tw <= hi) mark = '<line class="target" x1="' + (tw * bw).toFixed(1) + '" x2="' +
       (tw * bw).toFixed(1) + '" y1="0" y2="' + H + '"/>';
   }
-  return '<svg class="hist" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Finish weeks">' + bars +
-    mark + "</svg>" + '<span class="axis">' + addWeeks(today, 1) + " … " + addWeeks(today, hi) +
-    (beyond ? " · last bar: beyond 2 years" : "") + (target ? " · line: target" : "") + "</span>";
+  var span = addWeeks(today, 1) + " to " + addWeeks(today, hi);
+  var label = "Finish week of each trial, " + span + (beyond ? ", last bar beyond 2 years" : "") +
+    (mark ? ", line at the target" : "");
+  return '<svg class="hist" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + label + '">' + bars +
+    mark + "</svg>" + '<span class="axis">' + span +
+    (beyond ? " · last bar: beyond 2 years" : "") + (mark ? " · line: target" : "") + "</span>";
 }
 
 function setText(box, sel, text) { var e = box.querySelector(sel); if (e) e.textContent = text; }
@@ -243,11 +247,18 @@ function outDaysControl(box, onChange) {
 function setupSprint(box, s) {
   var inp = s.inputs;
   if (!inp || !inp.done_samples) return;
-  var out = outDaysControl(box, function () {
+  function render() {
     var r = sprintWhatIf(inp, out.days);
     setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : num(r.low) + " to " + num(r.high));
     setText(box, "[data-o=status]", SPRINT_TEXT[r.status]);
     box.querySelector(".wi").hidden = out.days === 0;
+  }
+  var out = outDaysControl(box, render);
+  var reset = box.querySelector("button[data-reset-all]");
+  if (reset) reset.addEventListener("click", function () {
+    out.days = 0;
+    setText(box, "[data-o=out]", "0");
+    render();
   });
 }
 
@@ -293,6 +304,7 @@ function setupProject(box, p) {
     var label = st.mode === "mvp" ? "MVP milestone" : st.mode === "will" ? "will make it (top " + st.n + ")"
       : "what-if cut: top " + st.n;
     setText(cut, ".cut-label", label);
+    setText(box, "[data-o=cut-what]", st.mode === "mvp" ? "Chance for the MVP items" : "Chance for the items above the cut");
     var chance = pct(cutValue());
     setText(box, "[data-o=cut]", chance);
     cut.setAttribute("aria-valuetext", label + ", chance " + chance);
@@ -306,7 +318,7 @@ function setupProject(box, p) {
     setText(box, "[data-o=target]", target || "no target date");
     var names = ["p50", "p85", "p95"];
     r.finish.forEach(function (w, i) {
-      setText(box, "[data-o=" + names[i] + "]", w === null ? "beyond 2 years" : addWeeks(inp.today, w));
+      setText(box, "[data-o=" + names[i] + "]", w === null ? "beyond 2 years" : "by " + addWeeks(inp.today, w));
     });
     q("[data-o=hist]").innerHTML = histogram(r.scope, inp.today, target);
     items.forEach(function (li, i) {
@@ -393,5 +405,5 @@ if (typeof module !== "undefined") module.exports = {
   chanceWithin: chanceWithin, finishPercentiles: finishPercentiles, itemChances: itemChances,
   cutChance: cutChance, amountPercentiles: amountPercentiles, band: band, weeksUntil: weeksUntil,
   finalFraction: finalFraction,
-  addWeeks: addWeeks, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
+  addWeeks: addWeeks, histogram: histogram, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
 };

@@ -27,7 +27,7 @@ from em.config import TeamConfig, load_catalogue
 from em.dashboard_config import load_health
 from em.pipeline import select_team
 from em.public import Number, PublicModel
-from em.render import CSS, FONT_LINK, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, stamp
+from em.render import CSS, FONT_LINK, STACK_CSS, STALE_REMEDY, STALE_SCRIPT, STRIP_KEY, better_note, escape, stamp, stamp_html
 from em.staleness import stale_after, staleness
 from em.runlog import last_success, read_runs
 from em.store.jsonl import JsonlStore
@@ -39,7 +39,7 @@ NOT_ENOUGH_TEXT = "fewer than {n} teams to compare"
 FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
 NOT_ENABLED = "Company comparison not enabled"
 FOCUS_TITLE = "What we're working on"
-LEGEND = "Arrows = our trend / company trend"
+LEGEND = "Arrows = direction over the window, ours and the company median's"
 KEY = STRIP_KEY
 
 VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 var(--s5)}.vp th:first-child{width:30%}"
@@ -47,14 +47,15 @@ VP_CSS = (".tw{overflow-x:auto}.vp{width:100%;table-layout:fixed;border-collapse
           "h2.vp-area{font-size:1.125rem;margin:var(--s5) 0 var(--s2)}"
           ".summary{font-weight:600;margin:var(--s3) 0}.summary>span{white-space:nowrap;margin-right:var(--s4)}"
           ".legend{margin-bottom:var(--s1)}"
-          ".vp td.rng svg.chart{display:inline-block;vertical-align:middle;width:176px;max-width:100%;margin-right:12px}"
+          ".vp td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}"
           ".vp td.rng span{display:inline-block;vertical-align:middle}"
           ".vp td.red,.vp td.green{white-space:nowrap}"
           ".focus{border-top:1px solid var(--line);padding:var(--s4) 0;margin:0 0 var(--s5)}"
           ".focus h2{margin:0 0 4px;font-family:var(--font-serif)}"
           ".key{margin-top:0}"
-          ".vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
+          ".vp .sub.worse{color:var(--amber)}.vp td.why{color:var(--muted)}.sub{color:var(--muted);font-size:.8125rem;font-weight:400}"
           ".subtitle{margin:0 0 4px;color:var(--muted)}"
+          ".vp .trend{display:block;white-space:nowrap;font-size:.875rem}"
           ".vp th .hint{display:block;font-weight:400;font-size:.8125rem;color:var(--muted)}"
           "")
 
@@ -181,11 +182,25 @@ def _arrow(symbol: str | None, whose: str) -> str:
     return f'<span class="arrow" role="img" aria-label="{whose} trend: {ARROW_WORDS[symbol]}">{escape(symbol)}</span>'
 
 
-def _row(m: dict) -> str:
+def _verdict(m: dict) -> str:
+    """Whether our direction is good, in a word: a rising cycle time is worse, rising throughput better."""
+    better = m.get("better")
+    if m["trend"] not in ("↑", "↓") or better not in ("lower_better", "higher_better"):
+        return ""
+    good = (m["trend"] == "↑") == (better == "higher_better")
+    return f' <span class="{"sub" if good else "sub worse"}">({"better" if good else "worse"})</span>'
+
+
+def _row(m: dict, show_teams: bool = True) -> str:
     ours = _ours_text(m)
-    arrow = f" {_arrow(m['trend'], 'Our')}" if m["trend"] else ""
+    arrow = (f' <span class="trend"><span class="sub">ours</span> {_arrow(m["trend"], "Our")}{_verdict(m)}'
+             if m["trend"] else "")
     if m.get("company_trend"):  # spec §7.3: the company median's direction next to ours
-        arrow += f' <span class="sub">/</span> {_arrow(m["company_trend"], "Company")}'
+        arrow += f' <span class="sub">· company</span> {_arrow(m["company_trend"], "Company")}'
+    if arrow:
+        arrow += "</span>"
+    elif m["metric"] in PER_CYCLE:
+        arrow = ' <span class="trend sub">no trend: measured per cycle</span>'
     cycle = ' <span class="sub">per cycle</span>' if m["metric"] in PER_CYCLE else ""
     if m["metric"] in HINTS:
         cycle += f'<span class="hint">{escape(HINTS[m["metric"]])}</span>'
@@ -194,7 +209,8 @@ def _row(m: dict) -> str:
     if m["status"] == "ours_only":
         return head + "</tr>"
     if m["range"] is None:
-        return head + f'<td role="cell" colspan="3" class="why" data-label="Company">{escape(m["text"])}</td></tr>'
+        span = 3 if show_teams else 2
+        return head + f'<td role="cell" colspan="{span}" class="why" data-label="Company">{escape(m["text"])}</td></tr>'
     cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
     rng = fmt_range(*m["range"], m["metric"], m["unit"])
     mark = {"Needs attention": "red", "Better than most": "green"}.get(m["position"])
@@ -202,15 +218,17 @@ def _row(m: dict) -> str:
     label = f'{m["label"]}: ours {html_lib.unescape(ours)}; company middle half {html_lib.unescape(rng)}'
     strip = range_strip(label=label, ours=m["ours"], bands=[(m["range"][0], m["range"][1], 3)],
                         ours_status={"Needs attention": "red", "Better than most": "green"}.get(m["position"]))
-    return (head + f'<td role="cell" class="rng" data-label="Company range">{strip}<span>{rng}</span>{better_note(m.get("better"))}</td>'
-            f'<td role="cell" data-label="Teams">{m["n_teams"]}</td>'
+    teams = f'<td role="cell" data-label="Teams">{m["n_teams"]}</td>' if show_teams else ""
+    return (head + f'<td role="cell" class="rng" data-label="Company range">{strip}<span>{rng}</span>'
+            f'{better_note(m.get("better"))}</td>{teams}'
             f'<td role="cell"{cls} data-label="Position">{mark}{escape(m["position"])}</td></tr>')
 
 
-def _table(i: int, a: dict, ours_only: bool) -> str:
-    names = ["Metric", "Ours"] + ([] if ours_only else ["Company range", "Teams", "Position"])
+def _table(i: int, a: dict, ours_only: bool, show_teams: bool = True) -> str:
+    names = ["Metric", "Ours"] + ([] if ours_only else
+                                  ["Company range"] + (["Teams"] if show_teams else []) + ["Position"])
     cols = "".join(f'<th scope="col" role="columnheader">{n}</th>' for n in names)
-    rows = "".join(_row(m) for m in a["metrics"])
+    rows = "".join(_row(m, show_teams) for m in a["metrics"])
     return (f'<h2 class="vp-area" id="area-{i}">{escape(a["area"])}</h2>'
             f'<div class="tw"><table class="vp stack" role="table" aria-labelledby="area-{i}">'
             f'<thead role="rowgroup"><tr role="row">{cols}</tr></thead>'
@@ -237,7 +255,7 @@ def _summary(model: dict) -> str:
 
 def render_html(model: dict) -> str:
     tz = model["timezone"]
-    asof = (f"Data as of {stamp(model['data_as_of'], tz)}" if model["data_as_of"]
+    asof = (f"Data as of {stamp_html(model['data_as_of'], tz)}" if model["data_as_of"]
             else "Data as of: no successful sync yet")
     banner = ""
     if model["stale"]:
@@ -254,12 +272,14 @@ def render_html(model: dict) -> str:
         note += f'<p class="meta">{escape(excluded_text(model["excluded_teams"]))}</p>\n'
     company = ""
     if not ours_only and model.get("company_data_as_of"):
-        company = f" · Company data as of {escape(stamp(model['company_data_as_of'], tz))}"
+        company = f" · Company data as of {stamp_html(model['company_data_as_of'], tz)}"
     focus = ""
     if model["focus"]:
         items = "".join(f"<li>{escape(line)}</li>" for line in model["focus"])
         focus = f'<section class="focus"><h2>{escape(FOCUS_TITLE)}</h2><ul>{items}</ul></section>\n'
-    tables = "\n".join(_table(i, a, ours_only) for i, a in enumerate(model["areas"]))
+    sizes = {m["n_teams"] for a in model["areas"] for m in a["metrics"] if m["range"] is not None}
+    show_teams = len(sizes) > 1  # one size for every row is said once, in the footer
+    tables = "\n".join(_table(i, a, ours_only, show_teams) for i, a in enumerate(model["areas"]))
     summary = "" if ours_only else _summary(model)
     footer = (f'<p class="meta">{escape(FOOTER.format(n=model["footer_n"]))}</p>\n'
               if model["footer_n"] and not ours_only else "")
@@ -272,8 +292,8 @@ def render_html(model: dict) -> str:
         f"<style>{CSS}\n{VP_CSS}\n{STACK_CSS}</style></head><body><main>\n"
         f"<h1>{escape(model['team'])}</h1>\n"
         '<p class="subtitle">Team comparison</p>\n'
-        f'<p class="meta">{escape(asof)}{company} · Last {model["window_weeks"]} weeks · '
-        f"Built {escape(stamp(model['built_at'], tz))}</p>\n"
+        f'<p class="meta">{asof}{company} · Last {model["window_weeks"]} weeks · '
+        f"Built {stamp_html(model['built_at'], tz)}</p>\n"
         f"{banner}\n{summary}{note}{focus}{tables}\n{footer}"
         f"</main>{STALE_SCRIPT}</body></html>\n"
     )

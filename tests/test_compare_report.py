@@ -528,20 +528,19 @@ def test_learning_view_shows_spec_content(tmp_path):
     start = html.index('<section class="learning">')
     sec = html[start:html.index("</section>", start)]
     # table: VP labels, catalogue units, fractions as %, 3 s.f. for ours, n_teams column, the window
-    assert '<th scope="col" role="columnheader">Teams</th>' in sec and "Last 12 weeks" in sec
+    assert "middle half of 6 teams" in sec and "Last 12 weeks" in sec
     assert "Say-do ratio" in sec and "45.7%" in sec and "60–80%" in sec
     assert "Cycle time" in sec and "7.89 days" in sec and "3.1–5.2 days" in sec
     assert "Needs attention" in sec and "Within range" in sec
     assert "commitment.say_do" not in sec and "0.4567" not in sec
-    # gaps: ours, the range, "top-quarter teams: X", why and practice
-    assert sec.count("top-quarter teams: ") == 2
-    assert "top-quarter teams: 80%" in sec and "top-quarter teams: 3.1 days" in sec
+    # gaps: the numbers are in the table above, so a gap adds only why and practice
+    assert "top-quarter teams" not in sec and '<svg class="chart strip"' not in sec.split("Biggest gaps")[1]
     for metric in ("flow.cycle_time", "commitment.say_do"):
         why, practice = PRACTICES[metric]
         assert why in sec and practice in sec
     # diverging trends
     assert "Diverging trends" in sec and "Cycle time: ours rising, company flat" in sec
-    assert "1 team excluded (data error)" in sec and "Company data as of 2026-11-24 06:00 CET" in sec
+    assert "1 team excluded (data error)" in sec and "Company data as of <span class=\"nowrap\">2026-11-24 06:00 CET</span>" in sec
     assert LEARNING_FOOTER_6 in sec
 
 
