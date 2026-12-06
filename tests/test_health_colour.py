@@ -126,7 +126,7 @@ def test_grey_statuses():
         assert mc.colour == "grey"
         return mc.reason
 
-    assert reason(row("W46", None, status="insufficient_data")) == "Not enough data yet"
+    assert reason(row("W46", None, status="insufficient_data")) == "Too few periods yet to set a normal range"
     assert reason(row("W46", None, status="not_configured")) == "Not configured"
     assert reason(row("W46", 4, status="low_n", n=2, centre=2, signals=["beyond_limit"])) == "Too few observations"
     assert reason(row("W46", None)) == "No data"

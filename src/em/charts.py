@@ -201,7 +201,7 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
         return f'<text class="axis-label" x="{cls_x:.1f}" y="{y:.1f}" text-anchor="{anchor_}">{escape(body)}</text>'
 
     def top_label(body: str, x0: float, x1: float) -> str:
-        w = 5.6 * len(body)
+        w = 7.2 * len(body)  # wide enough for the 14px labels phones get, so a label never runs off the end
         start = min(max((x0 + x1) / 2 - w / 2, pad), max(right - w, pad))
         return text(start, 8.0, "start", body)
 
@@ -210,23 +210,28 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
         left = x(p50) if p50 is not None else (x(target) if target is not None and target > today else pad)
         if p50 is None and target is None:
             left = pad + 0.6 * (right - pad)
+        if target is not None and p50 is None:  # clear space after the target line, not butting against it
+            left = min(left + 8, right - 40)
         parts.append(f'<rect class="finish beyond" x="{left:.1f}" y="16.0" width="{right - left:.1f}" '
                      f'height="14.0"/>')
+        if p50 is None:  # a scale break: the zone is not a few weeks after the target but up to 2 years on
+            parts.append(f'<path class="break" d="M{left + 4:.1f} 32 L{left + 10:.1f} 14 M{left + 9:.1f} 32 '
+                         f'L{left + 15:.1f} 14"/>')
         if p50 is None:
-            parts.append(text((left + right) / 2, 26.5, "middle", "finish beyond 2 years"))
+            parts.append(top_label("finish beyond 2 years", left, right))
         else:
-            parts.append(text((left + right) / 2, 26.5, "middle", f"P50 {p50.isoformat()}, P85 beyond"))
+            parts.append(top_label(f"likely {p50.isoformat()}, maybe beyond 2 years", left, right))
     else:
         x0, x1 = x(p50), x(p85)
         late = mark_late and target is not None and p50 > target
         cls = "finish late" if late else "finish"
         if x1 - x0 < 6:
             mid = min(max((x0 + x1) / 2, pad + 3), right - 3)
-            parts.append(f'<rect class="finish marker" x="{mid - 3:.1f}" y="16.0" width="6.0" height="14.0"/>')
-            parts.append(top_label(f"finish {p50.isoformat()}", mid, mid))
+            parts.append(f'<line class="finish-tick" x1="{mid:.1f}" y1="14.0" x2="{mid:.1f}" y2="36.0"/>')
+            parts.append(top_label(f"likely done {p50.isoformat()}", mid, mid))
         else:
             parts.append(f'<rect class="{cls}" x="{x0:.1f}" y="16.0" width="{x1 - x0:.1f}" height="14.0"/>')
-            parts.append(top_label(f"P50 {p50.isoformat()} · P85 {p85.isoformat()}", x0, x1))
+            parts.append(top_label(f"likely {p50.isoformat()} · almost certainly {p85.isoformat()}", x0, x1))
     near = target is not None and (target <= today or x(target) - 40 < pad + 64)
     if target is not None:
         tx = x(target)

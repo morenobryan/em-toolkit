@@ -112,9 +112,10 @@ def test_ribbon_badges_match_ranking(tmp_path):
     html = render_html(m)
     for i, a, _ in m.address_first:
         badge = "①②③"[i - 1]
-        assert re.search(rf"</span> {re.escape(a.name)} {badge}(<span class=\"when\">[^<]*</span>)?</h2>", html)  # on the tile
+        assert re.search(rf'>{re.escape(a.name)} <span aria-hidden="true">{badge}</span>'
+                         rf'<span class="sr"> \(address first, number {i}\)</span> <span class="(?:red|yellow)">', html)  # on the tile
         assert re.search(rf'<li class="(?:red|yellow)"><span class="badge">{badge}</span> '
-                         rf'<span class="area">{re.escape(a.name)}</span>', html)  # in Address first
+                         rf'<a class="area" href="#area-{a.area_id}">{re.escape(a.name)}</a>', html)  # in Address first
 
 
 def test_open_period_ignored_and_colours(tmp_path):
@@ -128,7 +129,7 @@ def test_open_period_ignored_and_colours(tmp_path):
 
 def test_health_check_note_and_no_person_names(tmp_path):
     html = render_html(model(tmp_path))
-    assert "team&#x27;s own rating, not a measured score" in html  # html-escaped apostrophe
+    assert "Health checks are the team&#x27;s own rating at the retro, not a measured score." in html  # html-escaped apostrophe
     for p in synth_config().people:
         assert p.name not in html and p.email not in html
         assert not re.search(rf"\b{p.name.split()[0]}\b", html.split("</style>")[1])
@@ -180,8 +181,8 @@ def test_every_mark_sits_in_a_status_class(tmp_path):
 def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     m = model(tmp_path)
     html = render_html(m)
-    assert 'aria-label="Cycle time: last 12 periods; normal range 2 to 8"' in html
-    assert 'aria-label="Overdue follow-ups: last 1 period; limit 0"' in html
+    assert re.search(r'aria-label="Cycle time, latest [^,"]+ days, normal range 2 days to 8 days, last 12 periods"', html)
+    assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, limit 0 items, last 1 period"', html)
     assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
 
 
@@ -205,7 +206,7 @@ def test_built_only_difference(tmp_path):
     base = render_html(m)
 
     def strip(s):
-        return re.sub(r'Built [^<]*|data-stale-after="[^"]*"|data-built="[^"]*"', "", s)
+        return re.sub(r'Built (?:<span class="nowrap">)?[^<]*|data-stale-after="[^"]*"|data-built="[^"]*"', "", s)
 
     assert strip(base) == strip(later) and base != later
 
@@ -411,7 +412,8 @@ def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
 def test_names_values_and_health_check_ratings(tmp_path):
     html = render_html(model(tmp_path))
     assert '<span class="id">Cycle time</span>' in html
-    assert re.search(r'<span class="id">Health check: [a-z ]+</span><span class="val">(Red|Yellow|Green)</span>', html)
+    assert re.search(r'<span class="id">Health check: [a-z ]+</span><span class="val rating">Team rated (red|yellow|green) '
+                     r'at the [-0-9]+ retro[^<]*</span><span class="(red|yellow|green)">', html)
     assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
     vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
     assert "count" not in vals and "ratio" not in vals
@@ -446,10 +448,10 @@ def test_dashboard_shows_dora_band_steps_when_bands_are_given(tmp_path):
 def test_learning_rows_have_range_strips(tmp_path):
     html = _html(tmp_path, LEARNING)
     sec = html[html.index('<section class="learning">'):]
-    assert sec.count('<svg class="chart strip"') == 2  # one table row, one gap
-    assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days; top quarter 3.1 days"' in sec
-    assert 'class="ours red"' in sec and '<th scope="col" role="columnheader">Teams</th>' in sec
-    assert "Bar = company middle half · dot = ours · tick = top quarter" in sec
+    assert sec.count('<svg class="chart strip"') == 1  # the table row; the gap below adds words, not a second strip
+    assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days"' in sec
+    assert 'class="ours red"' in sec and 'columnheader">Teams<' not in sec  # one team count: said in the footer
+    assert "Bar = company middle half · dot = ours" in sec and "tick" not in sec
 
 
 def test_dora_strip_bands_tolerates_malformed_bands():
@@ -498,7 +500,7 @@ def test_dora_steps_always_read_low_to_elite():
 def test_dashboard_chart_labels_use_metric_names(tmp_path):
     m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=BANDS)
     html = render_html(m)
-    assert 'aria-label="dora.' not in html and "Deploy frequency: last" in html
+    assert 'aria-label="dora.' not in html and 'aria-label="Deploy frequency, latest' in html
     assert "DORA 2024 band: high" in html
 
 
@@ -550,14 +552,14 @@ def test_all_green_page_says_nothing_needs_addressing(tmp_path):
     from dataclasses import replace
     m = model(tmp_path)
     html = render_html(replace(m, overall=("green", 0, 0), address_first=[]))
-    assert "Nothing to address first: no area is red or yellow." in html
-    assert "Nothing to address first" not in render_html(m)
+    assert "Overall: " in html and "no area needs attention" in html and "all-clear" not in html
+    assert "no area needs attention" not in render_html(m)
 
 
 def test_learning_says_its_window_differs_from_the_tiles(tmp_path):
     sec = _html(tmp_path, LEARNING)
     sec = sec[sec.index('<section class="learning">'):]
-    assert "Ours (median)" in sec and "the two can differ" in sec
+    assert 'data-label="Ours"' in sec and "Ours here is the median" in sec and "the two can differ" in sec
 
 
 def test_green_areas_collapse_and_urgent_areas_come_first(tmp_path):
@@ -583,3 +585,54 @@ def test_stale_banners_say_what_to_check(tmp_path):
 def test_learning_strips_say_which_end_is_better(tmp_path):
     sec = _html(tmp_path, LEARNING)
     assert '<span class="better">← lower is better</span>' in sec[sec.index('<section class="learning">'):]
+
+
+def test_overall_reads_as_a_sentence():
+    from em.health.page import overall_words
+    assert overall_words(0, 0) == "no area needs attention"
+    assert overall_words(1, 0) == "1 area needs attention"
+    assert overall_words(3, 4) == "3 areas need attention, 4 to watch"
+
+
+def test_green_rows_in_a_red_area_fold_away():
+    from em.health.colour import AreaColour, MetricColour
+    from em.health.page import _tile
+
+    def mc(mid, colour):
+        return MetricColour(metric_id=mid, colour=colour, reason="r", value=1.0, unit="days", n=8,
+                            period="W47", first_seen=None, sparkline=[1.0, 2.0])
+    area = AreaColour(area_id="delivery", name="Delivery", order=1, colour="red",
+                      metrics=[mc("flow.cycle_time", "red"), mc("flow.lead_time", "green"), mc("flow.throughput", "green")])
+    html = _tile(area, 1)
+    loud, quiet = html.split('<details class="calm">')
+    assert "Cycle time" in loud and "Lead time" not in loud
+    assert "<summary>2 more metrics within normal range</summary>" in quiet and "Lead time" in quiet
+
+
+def test_count_units_are_singular_for_one():
+    from em.health.page import display_value
+    assert display_value(1, "items") == "1 item" and display_value(4, "items") == "4 items"
+    assert display_value(1, "days") == "1 day" and display_value(1.5, "days") == "1.5 days"
+
+
+def test_tiles_follow_address_first_rank(tmp_path):
+    m = model(tmp_path)
+    html = render_html(m)
+    ranked = [a.area_id for _, a, _ in m.address_first]
+    pos = [html.index(f'<h2 id="area-{aid}"') for aid in ranked]
+    assert pos == sorted(pos)
+
+
+def test_tile_reason_drops_the_value_shown_above_it():
+    from em.health.colour import MetricColour
+    from em.health.page import _metric_li
+    m = MetricColour(metric_id="followthrough.overdue", colour="yellow", reason="4 items, above the yellow limit of 0",
+                     value=4.0, unit="items", n=1, period=None, first_seen=None, sparkline=[4.0])
+    li = _metric_li(m)
+    assert '<span class="val">4 items</span>' in li and '<span class="reason">Above the yellow limit of 0</span>' in li
+
+
+def test_page_explains_normal_range(tmp_path):
+    from em.health.page import NORMAL_RANGE_NOTE
+    from em.render import escape
+    assert escape(NORMAL_RANGE_NOTE) in render_html(model(tmp_path))

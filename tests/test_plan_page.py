@@ -198,8 +198,9 @@ def test_page_shows_unit_reason_and_backtest(tmp_path):
                                      "value": value, "n": 8, "extras": {"unit": "items", "projects": 2}}
     store.write_partition(part, rows)
     page = render_planning_html(build_planning_model(store, CONFIG, data, team, NOW))
-    assert ("Planning backtest (items, 2 completed projects, 8 windows): the P85 finish held in 88% "
-            "with scope growth modelled, 25% without.") in page
+    assert ("How well this forecast has done before (items): checked at 8 moments across 2 finished projects, "
+            "the “almost certainly by” date held 88% of the time with scope growth modelled, 25% without. "
+            "Few finished projects so far: treat this as a rough check.") in page
 
 
 def test_page_shows_backtests_for_both_units(tmp_path):
@@ -217,10 +218,10 @@ def test_page_shows_backtests_for_both_units(tmp_path):
                          "value": value, "n": 8, "extras": {"unit": unit, "projects": 2}}
     store.write_partition(part, rows)
     page = render_planning_html(build_planning_model(store, CONFIG, data, team, NOW))
-    assert ("Planning backtest (items, 2 completed projects, 8 windows): the P85 finish held in 88% "
-            "with scope growth modelled, 25% without.") in page
-    assert ("Planning backtest (points, 2 completed projects, 8 windows): the P85 finish held in 75% "
-            "with scope growth modelled, 50% without.") in page
+    assert ("How well this forecast has done before (items): checked at 8 moments across 2 finished projects, "
+            "the “almost certainly by” date held 88% of the time with scope growth modelled, 25% without.") in page
+    assert ("How well this forecast has done before (points): checked at 8 moments across 2 finished projects, "
+            "the “almost certainly by” date held 75% of the time with scope growth modelled, 50% without.") in page
 
 
 def test_page_sprint_with_no_history_reads_no_history_yet(tmp_path):
@@ -246,7 +247,7 @@ def test_project_sections_have_charts(tmp_path):
     assert page.count('<section class="project') == len(model.projects) == 2
     assert page.count('<svg class="chart fbar"') == 2 and page.count('<svg class="chart burnup"') == 2
     assert 'aria-label="Alpha: tracked chance over the last 28 days"' in page
-    assert '<a href="#wi-0" data-open="wi-0">Alpha</a>' in page and "●" not in page
+    assert '<h3 id="pj-0">Alpha</h3>' in page and "<summary>What-if: Alpha</summary>" in page and "●" not in page
 
 
 def test_burnups_never_reach_json_or_the_data_block(tmp_path):
@@ -284,7 +285,7 @@ def test_every_status_mark_sits_beside_its_word(tmp_path):
     body = page.split("<main>", 1)[1].split("</main>", 1)[0]
     marks = body.count('<svg class="mark"')
     assert marks >= 2
-    found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> [a-zA-Z ]+</span>', body)
+    found = re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark".*?</svg> (?:\d+ )?[a-zA-Z ]+</span>', body)
     assert len(found) == marks
 
 
@@ -311,12 +312,12 @@ def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
     svg, html = _late_page(model, "fixed_date")
     assert "finish late" not in svg and 'class="finish"' in svg
     assert "all scope" in svg
-    assert '<p class="meta cap">All scope · the chance above is for the MVP by the target</p>' in html
+    assert '<p class="scope-note">Full scope, not just the MVP: when everything is likely done</p>' in html
 
 
 def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
     model, _ = _build(tmp_path)
-    model.sprint.update(low=23.0233, high=29.3023, unit="items")
+    model.sprint.update(low=23.0233, high=29.3023, unit="items", status="comfortable")
     card = render_planning_html(model)
     card = card[card.index('aria-label="Next sprint"'):]
     assert "Commit 23 to 29 items" in card
@@ -337,7 +338,7 @@ def test_whatif_results_are_live_and_the_cut_speaks_its_value(tmp_path):
 
 def test_project_summary_chance_meaning_and_whatif_inside_project(tmp_path):
     model, page = _build(tmp_path)
-    assert re.search(r'<p class="overall">2 projects: ', page)
+    assert re.search(r'<p class="overall">2 projects · <span class="\w+"><svg class="mark"[^>]*>.*?</svg> \d ', page)
     assert "Chance the MVP is done by the target" in page and "Chance all scope is done by the target" in page
     sec = page[page.index('<section class="project'):page.index("</section>", page.index('<section class="project'))]
     assert 'id="wi-0"' in sec and "data-reset-all" in sec and "<h2>What-if</h2>" not in page
@@ -346,3 +347,44 @@ def test_project_summary_chance_meaning_and_whatif_inside_project(tmp_path):
 def test_custom_growth_has_a_visible_error_tied_to_the_input(tmp_path):
     _, page = _build(tmp_path)
     assert 'aria-describedby="growth-err-0"' in page and 'id="growth-err-0" role="alert" hidden' in page
+
+
+def test_off_track_projects_come_before_the_sprint_and_say_what_they_count(tmp_path):
+    model, page = _build(tmp_path)
+    if any(p["status"] in ("off_track", "at_risk") for p in model.projects):
+        assert page.index("<h2>Projects</h2>") < page.index('aria-label="Next sprint"')
+    else:
+        assert page.index('aria-label="Next sprint"') < page.index("<h2>Projects</h2>")
+    assert "every item above it; the MVP chance counts MVP items only" in page
+    assert re.search(r'<span data-o="cut-what">Chance for the (MVP items|items above the cut)</span>', page)
+    assert '<p class="meta">—</p>' not in page
+
+
+def test_flat_trend_reads_as_a_sentence():
+    from em.plan.page import _trend_block
+    assert _trend_block({"trend": [0.0, 0.0, 0.01, 0.0]}) == (
+        '<p class="meta trend-label">Steady at 0% over the last 4 weeks</p>')
+    moved = _trend_block({"trend": [0.5, 0.6, 0.9, 1.0], "name": "P", "project_id": "p", "status": "on_track"})
+    assert "4 weeks: 50% to 100%" in moved and "<svg" in moved
+
+
+def test_sprint_without_candidates_offers_room_not_a_commitment(tmp_path):
+    model, _ = _build(tmp_path)
+    model.sprint.update(low=23.0, high=26.0, unit="items", status="no_candidates", candidates=[])
+    card = render_planning_html(model)
+    card = card[card.index('aria-label="Next sprint"'):]
+    assert "Room for 23 to 26 items" in card and "Commit 23 to 26" not in card.split("<details")[0]
+    assert "add issues to it to see whether they fit" in card and "Pulled in: 0 issues" in card
+
+
+def test_flags_name_the_bar_not_the_headline():
+    from em.plan.page import flag_text
+    assert flag_text({"kind": "low_chance", "text": "Chance 0% is below 70%"}) == (
+        "Below the 70% chance needed to count as on track")
+    assert flag_text({"kind": "scope_outrunning", "text": "Scope grows"}) == "Scope grows"
+
+
+def test_unit_reason_names_both_numbers():
+    from em.plan.page import _unit_line
+    line = _unit_line({"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"})
+    assert "(points 90%, items 87%)" in line and "85% goal" in line and " vs " not in line

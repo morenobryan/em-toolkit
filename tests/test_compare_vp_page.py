@@ -186,7 +186,7 @@ def test_vp_self_contained_and_escaped():
     rest = ok.replace(FONT_LINK, "")
     assert re.search(r"(?:src|href)\s*=\s*[\"']https?:", rest) is None and "<link" not in rest and "@import" not in rest
     assert ok.startswith("<!doctype html>") and 'id="stale-check"' in ok and "data-stale-after=" in ok
-    assert "Data as of 2026-11-25" in ok
+    assert 'Data as of <span class="nowrap">2026-11-25' in ok
 
 
 def test_vp_stale_banner_when_stale():
@@ -341,7 +341,7 @@ def test_vp_company_trend_arrow_next_to_ours(cdata, monkeypatch):
     assert ms["flow.cycle_time"]["company_trend"] == "→" and ms["pr.time_to_merge"]["company_trend"] is None
     assert ms["dora.change_failure_rate"]["company_trend"] is None
     out = render_html(model)
-    assert 'aria-label="Company trend: flat"' in out and "Arrows = our trend / company trend" in out
+    assert 'aria-label="Company trend: flat"' in out and "Arrows = direction over the window" in out
     assert out.count('aria-label="Company trend') == 1
 
 
@@ -351,7 +351,7 @@ def test_vp_company_data_as_of_and_excluded_count(cdata, monkeypatch):
     model = model_for(cdata, monkeypatch, rep)
     assert model["excluded_teams"] == 2 and model["company_data_as_of"] == datetime(2026, 11, 24, 5, tzinfo=UTC)
     out = render_html(model)
-    assert "Company data as of 2026-11-24 06:00 CET" in out and "2 teams excluded (data error)" in out
+    assert "Company data as of <span class=\"nowrap\">2026-11-24 06:00 CET</span>" in out and "2 teams excluded (data error)" in out
     rep.update(company_data_as_of=None, excluded_teams=1)
     out = render_html(model_for(cdata, monkeypatch, rep))
     assert "Company data as of" not in out and "1 team excluded (data error)" in out
@@ -382,7 +382,7 @@ def test_vp_units_labels_and_readability():
     assert "1.5 items/engineer/week" in out and "1–2 items/engineer/week" in out
     assert "Velocity variability (stdev ÷ mean)" in out
     assert out.count('<span class="sub">per cycle</span>') == 2  # say-do and velocity
-    assert '<p class="subtitle">Team comparison</p>' in out and "Arrows = our trend / company trend" in out
+    assert '<p class="subtitle">Team comparison</p>' in out and "Arrows = direction over the window" in out
 
 
 def test_vp_reason_cells_are_not_display_block():
@@ -466,3 +466,23 @@ def test_vp_plain_labels_hints_and_better_end():
     assert fmt_value(0.4567, "estimation.signal_strength", "") == "0.46"
     out = render_html(sample_model())
     assert "(stdev ÷ mean)</th>" not in out
+
+
+def test_vp_names_each_arrow_and_drops_a_constant_teams_column():
+    out = render_html(sample_model())
+    assert '<span class="sub">ours</span>' in out and '<span class="sub">· company</span>' in out
+    sizes = {m["n_teams"] for a in sample_model()["areas"] for m in a["metrics"] if m["range"] is not None}
+    assert ('columnheader">Teams<' in out) == (len(sizes) > 1)
+
+
+def test_ranges_use_true_minus_two_decimals_and_say_when_flat():
+    from em.compare.display import fmt_range
+    assert fmt_range(-0.038, 0.12, "estimation.signal_strength", "") == "−0.04 to 0.12"
+    assert fmt_range(0.0, 0.0, "dora.change_failure_rate", "fraction") == "all at 0%"
+
+
+def test_trend_arrow_says_better_or_worse():
+    from em.compare.vp_page import _verdict
+    assert "(worse)" in _verdict({"trend": "↑", "better": "lower_better"})
+    assert "(better)" in _verdict({"trend": "↑", "better": "higher_better"})
+    assert _verdict({"trend": "→", "better": "lower_better"}) == "" and _verdict({"trend": "↓", "better": None}) == ""

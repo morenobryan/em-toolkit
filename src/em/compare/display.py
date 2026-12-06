@@ -84,10 +84,20 @@ def fmt_value(x: float | None, metric: str, unit: str, sig: int = OURS_SIGNIFICA
 def fmt_range(lo: float, hi: float, metric: str, unit: str) -> str:
     """A company range at 2 significant figures, the unit once ("60–80%", "3.1–5.2 days")."""
     u = unit_text(metric, unit)
+
+    def n(x: float) -> str:
+        out = f"{x:.2f}".replace("-0.00", "0.00") if metric in TWO_DECIMALS else _sig(x, COMPANY_SIGNIFICANT)
+        return out.replace("-", "\u2212")  # a true minus beside the dash
+
     if u == "fraction":
-        return f"{_sig(lo * 100, COMPANY_SIGNIFICANT)}–{_number(hi, u, COMPANY_SIGNIFICANT)}"
-    text = f"{_sig(lo, COMPANY_SIGNIFICANT)}–{_sig(hi, COMPANY_SIGNIFICANT)}"
-    return f"{text} {esc(u)}" if u else text
+        lo_t, hi_t = n(lo * 100), n(hi * 100) + "%"
+    else:
+        lo_t, hi_t = n(lo), n(hi)
+    if lo_t.rstrip("%") == hi_t.rstrip("%"):  # every middle-half team at one value: not a range
+        text = f"all at {hi_t}"
+    else:
+        text = f"{lo_t} to {hi_t}" if lo < 0 else f"{lo_t}–{hi_t}"
+    return f"{text} {esc(u)}" if u and u != "fraction" else text
 
 
 def excluded_text(n: int) -> str:

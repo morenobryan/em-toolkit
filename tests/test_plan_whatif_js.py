@@ -245,3 +245,22 @@ def test_sprint_whatif_with_no_history_matches_python(tmp_path):
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"low": plan.low, "high": plan.high, "status": plan.status}
+
+
+def _hist(finish_weeks, target):
+    script = (f"const w = require({json.dumps(str(WHATIF))});"
+              f"process.stdout.write(w.histogram({{finishWeeks: {json.dumps(finish_weeks)}}}, '2026-11-30', "
+              f"{json.dumps(target)}));")
+    return subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True).stdout
+
+
+def test_histogram_when_no_trial_finishes_says_so():
+    out = _hist([None, None, None], "2026-12-28")
+    assert "<svg" not in out and "No trial finishes within 2 years" in out
+
+
+def test_histogram_bins_and_caption_are_honest():
+    out = _hist([1, 2, 2, None], "2027-06-01")  # the target lies past the last finish week: no line
+    assert out.count('class="bar"') == 2 and out.count('class="beyond"') == 1
+    assert "line: target" not in out and "2026-12-07 to 2026-12-14" in out
+    assert "line: target" in _hist([1, 2, 3, None], "2026-12-14")
