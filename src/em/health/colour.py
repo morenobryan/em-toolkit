@@ -86,7 +86,7 @@ def _signal(ref: MetricRef, closed: list[MetricRow], i: int) -> tuple[Colour, st
         k = max(_run_length(ref, closed, i), 8)  # the signal itself guarantees at least 8
         return "yellow", f"{k} {kind} on the wrong side of normal ({r.period})"
     if "3_of_4_near_limit" in r.signals:
-        return "yellow", f"Close to the limit 3 of the last 4 {kind} ({r.period})"
+        return "yellow", f"Close to the limit in 3 of the last 4 {kind} ({r.period})"
     return "green", WITHIN
 
 

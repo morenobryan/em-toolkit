@@ -69,6 +69,8 @@ BAND_TEXT = {"will": "will make it", "coin": "coin flip", "wont": "won't make it
 SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over-committed",
                "no_candidates": "no candidates yet", "no_history": "no history yet"}
 BEYOND = "beyond 2 years"
+SCOPE_NOTE = {False: "Full scope, not just the MVP: when everything is likely done",
+              True: "Full scope likely lands after the target; the headline chance is for the MVP only"}
 BACKTEST_FEW = 3  # fewer finished projects than this: the backtest says it is a rough check
 
 
@@ -247,7 +249,7 @@ details.whatif{margin:0;background:none;border:0;border-top:1px solid var(--line
 .controls button,button[data-reset]{min-width:32px;min-height:32px}
 @media (max-width:600px){.controls button,button[data-reset],.controls label,.controls select,
 .controls input[type=date],.controls input[type=number]{min-height:44px}.controls button{min-width:44px}
-section.project svg.fbar .axis-label,section.project svg.burnup .axis-label{font-size:14px}}
+section.project svg.fbar .axis-label,section.project svg.burnup .axis-label{font-size:17px}}
 .err{display:block;color:var(--red);font-size:.8125rem}.err[hidden]{display:none}
 section.project>details.whatif{grid-column:1/-1;margin-top:var(--s3)}
 section.project{color:var(--text)}
@@ -370,17 +372,21 @@ def _sprint_card(s: dict) -> str:
         f'<span class="nowrap">{escape(s["end"])}</span> ({escape(label)})</h2>'
         f'{big}{meta}'
         f'{_unit_line(s)}'
-        f'<p>Pulled in: {pulled} · '
-        f'<b>{escape(SPRINT_TEXT[s["status"]])}</b></p>'
+        + ("" if s["status"] == "no_candidates" and s["low"] is not None else  # said in the line above
+           f'<p>Pulled in: {pulled} · <b>{escape(SPRINT_TEXT[s["status"]])}</b></p>') +
         f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p>'
         '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
         f'<div class="controls">{_out_days("Person-days out")}'
         '<button type="button" data-reset-all>Reset what-if</button></div>'
-        f'<p aria-live="polite" aria-atomic="true">Commit <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
+        f'<p aria-live="polite" aria-atomic="true"><span data-o="verb">{sprint_verb(s["status"])}</span> <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
         f'<b data-o="status">{escape(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
         f'<ol class="ranked">{cands}</ol></details>'
         '</section>'
     )
+
+
+def sprint_verb(status: str) -> str:
+    return "Room for" if status == "no_candidates" else "Commit"
 
 
 def _unit_line(d: dict) -> str:
@@ -420,9 +426,10 @@ def _day(iso: str | None) -> date | None:
 
 
 def _trend(p: dict) -> str:
-    return trend_chart(p["trend"], label=f"{p['name'] or p['project_id']}: tracked chance over the last 28 days",
-                       status=STATUS_COLOUR.get(p["status"], "grey"), domain=(0.0, 1.0), slots=TREND_DAYS,
-                       bridge=True, rules=True, height=40)
+    points = [v for v in p["trend"] if v is not None]  # the chance is judged weekly: one point per judgement
+    return trend_chart(points, label=f"{p['name'] or p['project_id']}: tracked chance over the last 28 days",
+                       status=STATUS_COLOUR.get(p["status"], "grey"), domain=(0.0, 1.0), slots=max(len(points), 2),
+                       rules=True, height=56)
 
 
 def _trend_block(p: dict) -> str:
@@ -466,7 +473,8 @@ def _project_section(i: int, p: dict, b: dict) -> str:
         # project; so its bar is the all-scope forecast, said so and never drawn "late".
         all_scope = p["kind"] == "fixed_date"
         if all_scope:
-            charts.append('<p class="scope-note">Full scope, not just the MVP: when everything is likely done</p>')
+            late = fin["p50"] is None or (p["target"] is not None and fin["p50"] > p["target"])
+            charts.append(f'<p class="scope-note">{escape(SCOPE_NOTE[late])}</p>')
         charts.append(forecast_bar(
             label=f"{label_name}{': all scope' if all_scope else ''}: finish 50% by {fin['p50'] or BEYOND}, "
                   f"85% by {fin['p85'] or BEYOND}; target {p['target'] or 'none'}",
@@ -530,7 +538,8 @@ def _ranked(p: dict) -> str:
             f'<span class="wi wi-cut" hidden>what-if</span></span> '
             f'<button type="button" data-reset>Reset to {escape(label if mode == "mvp" else "will make it")}</button></p>'
             f'{note}<p class="meta">Will make it ≥85% · coin flip 40–85% · won’t make it &lt;40%. '
-            f'Each item’s chance counts it and every item above it; the MVP chance counts MVP items only. '
+            f'Each item’s chance counts it and every item above it, with the whole project’s scope growth; the MVP '
+            f'chance counts MVP items only, with the MVP’s own scope growth, so the two can differ. '
             f'Drag the cut line (or focus it and use the arrow, Home and End keys).</p><ol class="ranked">{"".join(lis)}</ol>')
 
 
@@ -572,8 +581,8 @@ def _whatif(i: int, p: dict) -> str:
 def _body(model: PlanningModel) -> str:
     """Sprint and projects, the projects first when any of them is off track or at risk."""
     sprint = f"{_sprint_card(model.sprint)}\n"
-    projects = (f"<h2>Projects</h2>\n{_projects(model.projects, model.burnups)}\n"
-                f"{_backtest_lines(list(model.backtests))}\n")
+    projects = (f"<h2>Projects</h2>\n{_backtest_lines(list(model.backtests))}\n"
+                f"{_projects(model.projects, model.burnups)}\n")
     urgent = any(p["status"] in ("off_track", "at_risk") for p in model.projects)
     return projects + sprint if urgent else sprint + projects
 

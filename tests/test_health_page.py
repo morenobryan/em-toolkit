@@ -114,7 +114,7 @@ def test_ribbon_badges_match_ranking(tmp_path):
         badge = "①②③"[i - 1]
         assert re.search(rf'>{re.escape(a.name)} <span aria-hidden="true">{badge}</span>'
                          rf'<span class="sr"> \(address first, number {i}\)</span> <span class="(?:red|yellow)">', html)  # on the tile
-        assert re.search(rf'<li class="(?:red|yellow)"><span class="badge">{badge}</span> '
+        assert re.search(rf'<li class="(?:red|yellow)"><span class="badge" aria-hidden="true">{badge}</span> '
                          rf'<a class="area" href="#area-{a.area_id}">{re.escape(a.name)}</a>', html)  # in Address first
 
 
@@ -413,7 +413,7 @@ def test_names_values_and_health_check_ratings(tmp_path):
     html = render_html(model(tmp_path))
     assert '<span class="id">Cycle time</span>' in html
     assert re.search(r'<span class="id">Health check: [a-z ]+</span><span class="val rating">Team rated (red|yellow|green) '
-                     r'at the [-0-9]+ retro[^<]*</span><span class="(red|yellow|green)">', html)
+                     r'at the <span class="nowrap">[-0-9]+</span> retro[^<]*</span><span class="(red|yellow|green)">', html)
     assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
     vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
     assert "count" not in vals and "ratio" not in vals
@@ -543,9 +543,10 @@ def test_learning_table_stacks_on_phones(tmp_path):
 
 def test_address_first_rows_carry_the_value(tmp_path):
     html = render_html(model(tmp_path))
-    af = html[html.index('<ol class="af">'):html.index("</ol>", html.index('<ol class="af">'))]
+    af = html[html.index('<ol class="af"'):html.index("</ol>", html.index('<ol class="af"'))]
     assert re.search(r'<span class="name">Cycle time</span> <b class="afv">\d+ days</b> · ', af)
-    assert "<b class=\"afv\">" not in af.split("Overdue follow-ups", 1)[-1].split("</li>", 1)[0]
+    row = af.split("Overdue follow-ups", 1)[-1].split("</li>", 1)[0]
+    assert re.search(r'^</span> <b class="afv">\d+ items?</b> · Above the ', row)  # value bold once, not again in the reason
 
 
 def test_all_green_page_says_nothing_needs_addressing(tmp_path):
@@ -574,7 +575,7 @@ def test_green_areas_collapse_and_urgent_areas_come_first(tmp_path):
 
 def test_area_heading_names_the_usual_period_once(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="when">W47</span>' in html or '<span class="when">W48</span>' in html
+    assert '<span class="when">Latest: week 47</span>' in html or '<span class="when">Latest: week 48</span>' in html
 
 
 def test_stale_banners_say_what_to_check(tmp_path):
@@ -636,3 +637,34 @@ def test_page_explains_normal_range(tmp_path):
     from em.health.page import NORMAL_RANGE_NOTE
     from em.render import escape
     assert escape(NORMAL_RANGE_NOTE) in render_html(model(tmp_path))
+
+
+def test_period_words_and_glance():
+    from em.health.colour import MetricColour
+    from em.health.page import _glance, period_words
+    assert period_words("2026-W48") == "week 48" and period_words("cycle-26") == "cycle 26"
+    assert period_words("W07") == "week 7" and period_words("2026-11") == "2026-11"
+    m = MetricColour(metric_id="plan.projects_at_risk", colour="green", reason="ok", value=0.0, unit="projects",
+                     n=1, period=None, first_seen=None, sparkline=[0.0])
+    assert _glance(m) == "Projects at risk: 0"
+
+
+def test_count_metrics_say_their_unit():
+    from em.health.page import display_value
+    assert display_value(23, "count", "flow.throughput") == "23 items"
+    assert display_value(5, "count", "dora.deploy_frequency") == "5 deploys/week"
+    assert display_value(5, "count") == "5"
+
+
+def test_expand_all_is_one_script_and_starts_hidden(tmp_path):
+    html = render_html(model(tmp_path))
+    assert '<button type="button" id="expand-all" hidden aria-expanded="false">Show all metrics</button>' in html
+    assert html.count("<script>") == 1 and 'getElementById("expand-all")' in html
+
+
+def test_health_check_charts_use_the_rating_scale(tmp_path):
+    html = render_html(model(tmp_path))
+    i = html.find('<span class="id">Health check')
+    if i >= 0:
+        row = html[i:html.index("</li>", i)]
+        assert 'class="rule"' in row  # fixed 0-2 scale with its end rules, so height means the rating

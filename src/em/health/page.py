@@ -8,6 +8,7 @@ from __future__ import annotations
 import html as html_lib
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -43,13 +44,23 @@ EXTRA_LABELS = {
     "wellbeing.after_hours_share": "After-hours work share",
 }
 UNITS_NOT_SHOWN = {"count", "ratio", "fraction", ""}
+# Bare counts that need their unit in words: "23" alone does not say 23 of what.
+METRIC_UNITS = {"flow.throughput": "items", "dora.deploy_frequency": "deploys/week"}
+HEALTH_HINTS = {"forecast.backtest_calibration": "how often the 85% forecast held on past weeks; near 0.85 is right"}
 BADGES = {1: "①", 2: "②", 3: "③"}
 RATING_WORDS = {2: "green", 1: "yellow", 0: "red"}
 HEALTH_CHECK_AREA_NOTE = "Health checks are the team's own rating at the retro, not a measured score."
 HEALTH_CHECK_PREFIX = "health_check."
+EXPAND_WORDS = ("Show all metrics", "Fold healthy metrics")
+# Shown only when scripts run (the button starts hidden): open or close every folded area at once.
+EXPAND_JS = ('(function(){var b=document.getElementById("expand-all");if(!b)return;'
+             'var d=document.querySelectorAll("details.calm");if(!d.length)return;b.hidden=false;'
+             'b.addEventListener("click",function(){var o=b.getAttribute("aria-expanded")!=="true";'
+             'd.forEach(function(x){x.open=o});b.setAttribute("aria-expanded",String(o));'
+             'b.textContent=o?' + json.dumps(EXPAND_WORDS[1]) + ':' + json.dumps(EXPAND_WORDS[0]) + '})})();')
 NORMAL_RANGE_NOTE = ("Each metric is judged against its normal range: the band it usually stays within, worked out "
-                     "from its own recent history and shaded in each chart. Red and yellow mean outside that band "
-                     "or past a set limit.")
+                     "from its own recent history and shaded in each chart. Red and yellow mean outside that band, "
+                     "past a set limit, or in a low or medium DORA band.")
 
 
 @dataclass(frozen=True)
@@ -189,11 +200,12 @@ LEARNING_CSS = (".learning{margin-top:16px}.learning .tw{overflow-x:auto}"
                 ".learning th,.learning td{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}"
                 ".learning th,.learning td{padding:var(--s3) 12px;vertical-align:top}.learning tbody th{font-weight:500}.learning td.rng span{display:inline-block;vertical-align:middle}"
                 ".learning td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}"
-                ".learning .key{margin-top:0}.learning .reason{max-width:70ch}.learning ul.metrics li{max-width:70ch}"
+                ".learning .key{margin-top:0}.learning p.foot{margin-top:var(--s4)}.learning .reason{max-width:70ch}.learning ul.metrics li{max-width:70ch}"
                 ".learning td span.red,.learning td span.green{white-space:nowrap}"
                 ".learning ul.metrics li{display:block}.learning ul.metrics li svg.strip{width:240px;margin:var(--s2) 0 var(--s3)}")
 
 LEARNING_KEY = STRIP_KEY
+MAX_GAPS = 3  # "Biggest gaps": the top few, not every row that needs attention
 LEARNING_WINDOW_NOTE = ("Ours here is the median over the window, judged against other teams; the areas above "
                         "judge the latest period against our own normal range, so the two can differ.")
 LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same way. Teams are not named."
@@ -202,7 +214,8 @@ LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same wa
 DASHBOARD_CSS = """.overall .red,.overall .yellow,.overall .green,.overall .grey{white-space:nowrap}
 .address{margin:var(--s5) 0 var(--s6)}
 .address h2{margin-top:0}
-ol.af{list-style:none;margin:0;padding:0;max-width:960px}
+ol.af{list-style:none;margin:0;padding:0}
+ol.af li{padding-right:max(0px,calc(100% - 960px))!important}
 ol.af li{display:flex;flex-wrap:wrap;align-items:center;padding:var(--s3) 0;border-top:1px solid var(--line);color:var(--text)}
 ol.af li:last-child{border-bottom:1px solid var(--line)}
 ol.af .badge{font-size:1.25rem;line-height:1.2;margin-right:var(--s3)}
@@ -227,7 +240,9 @@ li.metric .id{grid-area:id;font-weight:500;overflow-wrap:anywhere}
 li.metric>span.red,li.metric>span.yellow,li.metric>span.green,li.metric>span.grey{grid-area:status;justify-self:end;
 font-size:.875rem;white-space:nowrap}
 li.metric .val{grid-area:val;font-size:1.5rem;font-weight:600;line-height:1.2;min-height:1.2em}
-li.metric .val.rating{font-size:.9375rem;font-weight:400}
+li.metric .val.rating{font-size:.9375rem;font-weight:400;font-variant-numeric:normal}
+.expand{margin:var(--s5) 0 0}.expand button{font:inherit;font-size:.875rem;color:var(--text);background:var(--surface);
+border:1px solid var(--line-strong);padding:var(--s1) var(--s3);min-height:32px;cursor:pointer}
 details.calm .glance{display:block;color:var(--muted);font-size:.8125rem;margin-top:2px}
 li.metric .period{white-space:nowrap;font-size:.875rem;font-weight:400;color:var(--muted)}
 li.metric svg.chart{grid-area:chart;width:240px;max-width:100%;justify-self:end}
@@ -280,7 +295,7 @@ def metric_name(metric_id: str) -> str:
 
 
 def _name(metric_id: str, cls: str = "name") -> str:
-    hint = disp.HINTS.get(metric_id)
+    hint = disp.HINTS.get(metric_id) or HEALTH_HINTS.get(metric_id)
     hint = f' <span class="sub">{escape(hint)}</span>' if hint and cls == "id" else ""
     return f'<span class="{cls}">{escape(metric_name(metric_id))}{hint}</span>'
 
@@ -293,8 +308,10 @@ def unit_words(value: float, unit: str) -> str:
     return unit[:-1] if value == 1 and unit in COUNT_UNITS else unit
 
 
-def display_value(value: float, unit: str) -> str:
+def display_value(value: float, unit: str, metric_id: str | None = None) -> str:
     """Ruling D6: 3 significant figures, integers kept whole, no "count" or "ratio" words."""
+    if metric_id in METRIC_UNITS and unit in ("count", ""):
+        unit = METRIC_UNITS[metric_id]
     unit = unit_words(value, unit)
     if unit == "fraction":
         return disp.fmt_value(value, "", "fraction")
@@ -308,7 +325,7 @@ def display_value(value: float, unit: str) -> str:
 def _label(m: MetricColour) -> str:
     """The chart's spoken text: latest value, normal range and limit in the page's own units."""
     def v(x: float) -> str:
-        return html_lib.unescape(display_value(x, m.unit))
+        return html_lib.unescape(display_value(x, m.unit, m.metric_id))
     n = len(m.sparkline)
     label = metric_name(m.metric_id)
     if m.metric_id.startswith(HEALTH_CHECK_PREFIX):
@@ -333,7 +350,7 @@ def _trend(m: MetricColour) -> str:
     return trend_chart(series, label=_label(m), status=m.colour,
                        band=m.limits if any(v is not None for v in m.limits) else None,
                        threshold=m.threshold, slots=max(len(series), 2) if health else SPARKLINE_LEN,
-                       bridge=True)
+                       domain=(0.0, 2.0) if health else None, rules=health, bridge=True)
 
 
 def overall_words(reds: int, yellows: int) -> str:
@@ -352,10 +369,28 @@ def _af_value(m: MetricColour) -> str:
     """The latest value for an Address-first row, so the reader need not scroll to the tile for it."""
     if m.metric_id.startswith(HEALTH_CHECK_PREFIX) or m.value is None or not math.isfinite(m.value):
         return ""
-    shown = display_value(m.value, m.unit)
-    if m.reason.startswith(html_lib.unescape(shown)):  # threshold reasons already lead with the value
-        return ""
-    return f' <b class="afv">{shown}</b>'
+    return f' <b class="afv">{display_value(m.value, m.unit, m.metric_id)}</b>'
+
+
+def reason_after_value(m: MetricColour, value: str) -> str:
+    """The reason without a leading copy of the value shown beside it ("6 items, above …" → "Above …")."""
+    lead = html_lib.unescape(value) + ", "
+    if value and m.reason.startswith(lead):
+        rest = m.reason[len(lead):]
+        return rest[:1].upper() + rest[1:]
+    return m.reason
+
+
+def nowrap_dates(text: str) -> str:
+    """Escaped text whose ISO dates never break at their hyphens."""
+    return re.sub(r"\d{4}-\d{2}-\d{2}", lambda d: f'<span class="nowrap">{d.group(0)}</span>', escape(text))
+
+
+def _af_reason(m: MetricColour) -> str:
+    shown = _af_value(m)
+    if not shown:
+        return m.reason
+    return reason_after_value(m, display_value(m.value, m.unit, m.metric_id))
 
 
 def _metric_li(m: MetricColour, strips: dict | None = None, names: dict | None = None,
@@ -365,14 +400,12 @@ def _metric_li(m: MetricColour, strips: dict | None = None, names: dict | None =
     reason = m.reason
     if health:  # the retro rating sentence sits in the value slot, beside its chart
         rating = RATING_WORDS.get(int(m.value)) if m.value is not None and math.isfinite(m.value) else None
-        value, reason = (escape(m.reason), "") if rating else ("No rating", reason)
+        value, reason = (nowrap_dates(m.reason), "") if rating else ("No rating", reason)
     elif m.value is not None:
-        value = display_value(m.value, m.unit)
+        value = display_value(m.value, m.unit, m.metric_id)
         if m.period and m.period != area_period:  # the area heading names the usual period once
             period = f' <span class="period">({escape(m.period)})</span>'
-        lead = html_lib.unescape(value) + ", "
-        if reason.startswith(lead):  # "4 items, above the yellow limit of 0" under a big "4 items"
-            reason = reason[len(lead)].upper() + reason[len(lead) + 1:]
+        reason = reason_after_value(m, value)  # "4 items, above the yellow limit of 0" under a big "4 items"
     steps = ""
     ours = (names or {}).get(m.metric_id)
     if strips and m.metric_id in strips and ours:
@@ -403,37 +436,50 @@ def _area_period(a: AreaColour) -> str | None:
     return max(sorted(set(periods)), key=periods.count)
 
 
+def period_words(period: str) -> str:
+    """"2026-W48" → "week 48", "cycle-26" → "cycle 26"; anything else as it is."""
+    m = re.fullmatch(r"(?:\d{4}-)?W(\d{1,2})", period)
+    if m:
+        return f"week {int(m.group(1))}"
+    m = re.fullmatch(r"cycle-(\d+)", period)
+    return f"cycle {m.group(1)}" if m else period
+
+
+def _glance(m: MetricColour) -> str:
+    name = metric_name(m.metric_id)
+    value = display_value(m.value, m.unit, m.metric_id)
+    words = html_lib.unescape(value).split(" ", 1)
+    if len(words) == 2 and words[1].lower() in name.lower():  # "Projects at risk: 0", not "… 0 projects"
+        value = escape(words[0])
+    return f"{escape(name)}: {value}"
+
+
 def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: dict | None = None) -> str:
     badge = (f' <span aria-hidden="true">{BADGES[rank]}</span><span class="sr"> (address first, number {rank})</span>'
              if rank else "")
     period = _area_period(a)
-    when = f'<span class="when">{escape(period)}</span>' if period else ""
+    when = f'<span class="when">Latest: {escape(period_words(period))}</span>' if period else ""
 
     def ul(ms: list[MetricColour]) -> str:
         return f'<ul class="metrics">{"".join(_metric_li(m, strips, names, period) for m in ms)}</ul>'
-
-    def note(ms: list[MetricColour]) -> str:
-        if not any(m.metric_id.startswith(HEALTH_CHECK_PREFIX) for m in ms):
-            return ""
-        return f'<p class="note area-note">{escape(HEALTH_CHECK_AREA_NOTE)}</p>'
 
     def calm(ms: list[MetricColour], words: str, glance: bool = False) -> str:
         n = len(ms)
         seen = ""
         if glance:  # a healthy area still shows its first few numbers without a click
-            bits = [f"{escape(metric_name(m.metric_id))} {display_value(m.value, m.unit)}" for m in ms
+            bits = [_glance(m) for m in ms
                     if m.value is not None and math.isfinite(m.value)
                     and not m.metric_id.startswith(HEALTH_CHECK_PREFIX)][:3]
             seen = f'<span class="glance">{" · ".join(bits)}</span>' if bits else ""
         return (f'<details class="calm"><summary>{n} {words if n != 1 else words.replace("metrics", "metric")}'
-                f'{seen}</summary>{ul(ms)}{note(ms)}</details>')
+                f'{seen}</summary>{ul(ms)}</details>')
 
     if a.colour == "green":  # nothing to act on: one line, detail on demand (spec §2: detail increases down)
         body = calm(a.metrics, "metrics, none red or yellow", glance=True)
     else:  # show what needs attention; the area's green rows fold away under it
         loud = [m for m in a.metrics if m.colour != "green"]
         quiet = [m for m in a.metrics if m.colour == "green"]
-        body = ul(loud) + note(loud) + (calm(quiet, "more metrics within normal range") if quiet else "")
+        body = ul(loud) + (calm(quiet, "more metrics within normal range") if quiet else "")
     return (f'<section class="area {escape(a.colour)}" aria-labelledby="area-{escape(a.area_id)}">'
             f'<h2 id="area-{escape(a.area_id)}">{escape(a.name)}{badge} {_tag(a.colour)}{when}</h2>'
             f'{body}</section>')
@@ -482,7 +528,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
     if not rows:
         return ""
     gaps = []
-    for g in learning.get("gaps", []):
+    for g in learning.get("gaps", [])[:MAX_GAPS]:
         # the numbers are in the table above; the gap adds why it matters and what others do
         gaps.append(f'<li><span class="id">{escape(metric_name(g["metric"]))}</span>'
                     f'<span class="reason">{escape(g["why"])}</span><span class="reason">{escape(g["practice"])}</span></li>')
@@ -505,7 +551,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
             + (f'<h3>Biggest gaps</h3>\n<ul class="metrics">{"".join(gaps)}</ul>\n' if gaps else "")
             + '<h3>Diverging trends</h3>\n'
             + (f'<ul class="metrics">{"".join(div)}</ul>\n' if div else '<p class="meta">None in the window.</p>\n')
-            + f'<p class="meta">{escape(LEARNING_FOOTER.format(n=n))}</p></section>\n')
+            + f'<p class="meta foot">{escape(LEARNING_FOOTER.format(n=n))}</p></section>\n')
 
 
 def render_html(model: DashboardModel) -> str:
@@ -526,12 +572,14 @@ def render_html(model: DashboardModel) -> str:
     address = ""
     if model.address_first:
         entries = "".join(
-            f'<li class="{escape(a.colour)}"><span class="badge">{BADGES[i]}</span> '
+            f'<li class="{escape(a.colour)}"><span class="badge" aria-hidden="true">{BADGES[i]}</span> '
             f'<a class="area" href="#area-{escape(a.area_id)}">{escape(a.name)}</a> {_tag(a.colour)}: '
-            f'<span class="reason">{_name(m.metric_id)}{_af_value(m)} · {escape(m.reason)}</span>{_trend(m)}</li>'
+            f'<span class="reason">{_name(m.metric_id)}{_af_value(m)} · {nowrap_dates(_af_reason(m))}</span>{_trend(m)}</li>'
             for i, a, m in model.address_first)
         address = (f'<section class="address" aria-label="Address first"><h2>Address first</h2>'
-                   f'<ol class="af">{entries}</ol></section>')
+                   f'<ol class="af" role="list">{entries}</ol></section>')
+    health_note = (" " + escape(HEALTH_CHECK_AREA_NOTE)
+                   if any(m.metric_id.startswith(HEALTH_CHECK_PREFIX) for a in model.areas for m in a.metrics) else "")
     urgent = {"red": 0, "yellow": 1}
     # Address-first rank, then colour; stable, so config order within each
     shown = sorted(model.areas, key=lambda a: (ranks.get(a.area_id, len(BADGES) + 1), urgent.get(a.colour, 2)))
@@ -547,9 +595,11 @@ def render_html(model: DashboardModel) -> str:
         f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
         f"{banner}\n"
         f'<p class="overall">Overall: {_tag(colour)} · {escape(overall_words(reds, yellows))}</p>\n'
-        f'<p class="meta">{escape(NORMAL_RANGE_NOTE)}</p>\n'
+        f'<p class="meta">{escape(NORMAL_RANGE_NOTE)}{health_note}</p>\n'
         f"{address}\n"
+        f'<p class="expand"><button type="button" id="expand-all" hidden aria-expanded="false">'
+        f'{EXPAND_WORDS[0]}</button></p>\n'
         f'<div class="grid">\n{tiles}\n</div>\n'
         f"{learning}"
-        f"</main>{STALE_SCRIPT}</body></html>\n"
+        f"</main>{STALE_SCRIPT.replace('</script>', EXPAND_JS + '</script>')}</body></html>\n"
     )

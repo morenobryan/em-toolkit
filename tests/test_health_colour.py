@@ -100,7 +100,7 @@ def test_run_of_8_yellow_with_reason():
 def test_near_limit_yellow_and_right_side_green():
     mc = metric_colour(ref_lower("flow.cycle_time"),
                        [row("W46", 3.8, centre=2, upper=4, signals=["3_of_4_near_limit"])], TODAY, cfg(), "days")
-    assert mc.colour == "yellow" and mc.reason == "Close to the limit 3 of the last 4 weeks (W46)"
+    assert mc.colour == "yellow" and mc.reason == "Close to the limit in 3 of the last 4 weeks (W46)"
     good = metric_colour(ref_lower("flow.cycle_time"),
                          [row("W46", 0.2, centre=2, lower=0.1, signals=["3_of_4_near_limit", "run_of_8"])],
                          TODAY, cfg(), "days")
@@ -386,7 +386,7 @@ def test_signal_reasons_use_the_period_kind():
     assert mc.reason == "9 cycles on the wrong side of normal (cycle-9)"
     near = cyc([row("W1", 6, centre=5, upper=7, signals=["3_of_4_near_limit"])])
     assert metric_colour(ref_lower("velocity.cv"), near, TODAY, cfg(), "ratio").reason == \
-        "Close to the limit 3 of the last 4 cycles (cycle-1)"
+        "Close to the limit in 3 of the last 4 cycles (cycle-1)"
     weeks = [row(f"W{i}", 6, centre=5, signals=["run_of_8"]) for i in range(1, 9)]
     assert metric_colour(ref_lower("flow.cycle_time"), weeks, TODAY, cfg(), "days").reason == \
         "8 weeks on the wrong side of normal (W8)"

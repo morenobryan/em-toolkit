@@ -312,7 +312,8 @@ def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
     svg, html = _late_page(model, "fixed_date")
     assert "finish late" not in svg and 'class="finish"' in svg
     assert "all scope" in svg
-    assert '<p class="scope-note">Full scope, not just the MVP: when everything is likely done</p>' in html
+    assert ('<p class="scope-note">Full scope likely lands after the target; the headline chance is for the MVP only</p>'
+            in html)
 
 
 def test_sprint_headline_rounds_but_whatif_range_does_not(tmp_path):
@@ -355,7 +356,8 @@ def test_off_track_projects_come_before_the_sprint_and_say_what_they_count(tmp_p
         assert page.index("<h2>Projects</h2>") < page.index('aria-label="Next sprint"')
     else:
         assert page.index('aria-label="Next sprint"') < page.index("<h2>Projects</h2>")
-    assert "every item above it; the MVP chance counts MVP items only" in page
+    assert "every item above it, with the whole project’s scope growth" in page
+    assert "the MVP chance counts MVP items only, with the MVP’s own scope growth, so the two can differ" in page
     assert re.search(r'<span data-o="cut-what">Chance for the (MVP items|items above the cut)</span>', page)
     assert '<p class="meta">—</p>' not in page
 
@@ -374,7 +376,8 @@ def test_sprint_without_candidates_offers_room_not_a_commitment(tmp_path):
     card = render_planning_html(model)
     card = card[card.index('aria-label="Next sprint"'):]
     assert "Room for 23 to 26 items" in card and "Commit 23 to 26" not in card.split("<details")[0]
-    assert "add issues to it to see whether they fit" in card and "Pulled in: 0 issues" in card
+    assert "add issues to it to see whether they fit" in card and "Pulled in:" not in card
+    assert '<span data-o="verb">Room for</span>' in card
 
 
 def test_flags_name_the_bar_not_the_headline():

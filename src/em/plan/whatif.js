@@ -203,7 +203,8 @@ function histogram(sim, today, target) {
     if (w === null) { beyond++; return; }
     counts[w] = (counts[w] || 0) + 1; if (w > hi) hi = w;
   });
-  if (!hi) return '<p class="meta">No trial finishes within 2 years, so there are no finish weeks to draw.</p>';
+  if (!hi) return '<p class="meta">No trial finishes within 2 years, so there are no finish weeks to draw. ' +
+    'Try the Fixed date view to see which items fit, or set scope growth to none.</p>';
   var bins = hi + (beyond ? 1 : 0), W = 320, H = 80, bw = W / bins, bars = "";
   for (var w = 1; w <= bins; w++) {
     var c = w > hi ? beyond : (counts[w] || 0);
@@ -249,6 +250,7 @@ function setupSprint(box, s) {
   if (!inp || !inp.done_samples) return;
   function render() {
     var r = sprintWhatIf(inp, out.days);
+    setText(box, "[data-o=verb]", r.status === "no_candidates" ? "Room for" : "Commit");
     setText(box, "[data-o=range]", r.low === null ? SPRINT_TEXT.no_history : num(r.low) + " to " + num(r.high));
     setText(box, "[data-o=status]", SPRINT_TEXT[r.status]);
     box.querySelector(".wi").hidden = out.days === 0;
