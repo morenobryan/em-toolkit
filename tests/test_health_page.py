@@ -98,7 +98,8 @@ def test_self_contained_no_external(tmp_path):
     assert "<script src" not in rest and "http://" not in rest and "https://" not in rest and "<link" not in rest
     assert html.count("<script") == 1 and "<script>" in html  # Q7: the one inline stale check
     assert "<title>Example Synthetic Team · Health</title>" in html and html.startswith("<!doctype html>")
-    assert "prefers-color-scheme" in html and "max-width:600px" in html and 'class="grid"' in html
+    assert "prefers-color-scheme" in html and "max-width:900px" in html and 'class="sheet"' in html
+    assert '<nav class="rail" aria-label="Areas">' in html
 
 
 def test_escaping(tmp_path):
@@ -112,10 +113,9 @@ def test_ribbon_badges_match_ranking(tmp_path):
     html = render_html(m)
     for i, a, _ in m.address_first:
         badge = "①②③"[i - 1]
-        assert re.search(rf'>{re.escape(a.name)} <span aria-hidden="true">{badge}</span>'
-                         rf'<span class="sr"> \(address first, number {i}\)</span> <span class="(?:red|yellow)">', html)  # on the tile
-        assert re.search(rf'<li class="(?:red|yellow)"><span class="badge" aria-hidden="true">{badge}</span> '
-                         rf'<a class="area" href="#area-{a.area_id}">{re.escape(a.name)}</a>', html)  # in Address first
+        assert re.search(rf'>{re.escape(a.name)}<span class="sr"> \(address first, number {i}\)</span></h2>', html)  # on the tile
+        assert re.search(rf'<li class="(?:red|yellow)"><span class="rk" aria-hidden="true">{i}</span>'
+                         rf'<a class="area" href="#area-{a.area_id}"><svg class="ic"[^>]*>.*?</svg>{re.escape(a.name)}</a>', html)  # in Address first
 
 
 def test_open_period_ignored_and_colours(tmp_path):
@@ -175,7 +175,9 @@ def test_every_mark_sits_in_a_status_class(tmp_path):
     html = render_html(model(tmp_path))
     marks = html.count('<svg class="mark"')
     assert marks > 0
-    assert len(re.findall(r'<span class="(?:red|yellow|green|grey)"><svg class="mark"', html)) == marks
+    in_status = len(re.findall(r'<span class="st (?:red|yellow|green|grey)"><svg class="mark"', html))
+    in_scores = len(re.findall(r'<span class="score (?:red|yellow|green|grey)"><svg class="mark"', html))
+    assert in_status + in_scores == marks  # every mark sits beside its word, or in a rail score with its count
 
 
 def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
@@ -183,7 +185,7 @@ def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     html = render_html(m)
     assert re.search(r'aria-label="Cycle time, latest [^,"]+ days, normal range 2 days to 8 days, last 12 periods"', html)
     assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, limit 0 items, last 1 period"', html)
-    assert html.count('<svg class="chart trend"') == sum(len(a.metrics) for a in m.areas) + len(m.address_first)
+    assert html.count('<svg class="chart obs"') == sum(len(a.metrics) for a in m.areas)
 
 
 def test_json_has_no_chart_fields(tmp_path):
@@ -339,7 +341,7 @@ def test_recency_new_problem_behind_an_older_one_in_the_same_area(tmp_path):
 
 def test_fraction_shown_as_percentage(tmp_path):
     html = render_html(model(tmp_path))
-    assert re.search(r'<span class="id">Say-do ratio</span><span class="val">90%( <span class="period">\(W47\)</span>)?</span>', html)
+    assert re.search(r'<b>Say-do ratio</b>.*?<div class="vl" role="cell">90%</div>', html)
     assert "fraction" not in html.split("</style>")[1]
     assert json.loads(render_json(model(tmp_path / "j")))["areas"][2]["metrics"][0]["value"] == 0.9
 
@@ -353,7 +355,8 @@ def test_q4_empty_store_is_all_grey(tmp_path):
     m = build_model(JsonlStore(tmp_path), team(), cfg(), cat(), FIXED_NOW, [])
     assert {a.colour for a in m.areas} == {"grey"} and m.overall == ("grey", 0, 0)
     assert m.address_first == []
-    assert "Overall: <span class=\"grey\">" in render_html(m)
+    page = render_html(m)
+    assert '<p class="verdict"><b><span class="st grey">' in page and "<h1>No area needs attention</h1>" in page
 
 
 def _no_team_setup(tmp_path):
@@ -411,11 +414,12 @@ def test_dashboard_snapshot_unchanged_without_compare(tmp_path):
 
 def test_names_values_and_health_check_ratings(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="id">Cycle time</span>' in html
-    assert re.search(r'<span class="id">Health check: [a-z ]+</span><span class="val rating">Team rated (red|yellow|green) '
-                     r'at the <span class="nowrap">[-0-9]+</span> retro[^<]*</span><span class="(red|yellow|green)">', html)
-    assert not re.search(r'<span class="val">[^<]*\d{4,}', html)  # no long decimals
-    vals = " ".join(re.findall(r'<span class="val">(.*?)</span>', html))
+    assert '<b>Cycle time</b>' in html
+    assert re.search(r'<b>Health check: [a-z ]+</b><span class="rs">Team rated (red|yellow|green) '
+                     r'at the <span class="nowrap">[-0-9]+</span> retro[^<]*</span></div>'
+                     r'<div class="vl rating" role="cell"><small>rated</small> (red|yellow|green)</div>', html)
+    assert not re.search(r'<div class="vl" role="cell">[^<]*\d{4,}', html)  # no long decimals
+    vals = " ".join(re.findall(r'<div class="vl[^"]*" role="cell">(.*?)</div>', html))
     assert "count" not in vals and "ratio" not in vals
 
 
@@ -512,11 +516,11 @@ def test_learning_better_row_dot_is_green(tmp_path):
 
 def test_health_check_rating_survives_nan_and_inf():
     from em.health.colour import MetricColour
-    from em.health.page import _metric_li
+    from em.health.page import _metric_row
     for v in (float("nan"), float("inf")):
         m = MetricColour(metric_id="health_check.team", colour="grey", reason="r", value=v, unit="", n=1,
                          period=None, first_seen=None, sparkline=[])
-        assert "No rating" in _metric_li(m)
+        assert "<small>no rating</small>" in _metric_row(m)
 
 
 def test_dora_key_names_our_band_in_words(tmp_path):
@@ -544,17 +548,17 @@ def test_learning_table_stacks_on_phones(tmp_path):
 def test_address_first_rows_carry_the_value(tmp_path):
     html = render_html(model(tmp_path))
     af = html[html.index('<ol class="af"'):html.index("</ol>", html.index('<ol class="af"'))]
-    assert re.search(r'<span class="name">Cycle time</span> <b class="afv">\d+ days</b> · ', af)
+    assert re.search(r'<span class="name">Cycle time</span></span><b class="afv">\d+ <small>days</small></b>', af)
     row = af.split("Overdue follow-ups", 1)[-1].split("</li>", 1)[0]
-    assert re.search(r'^</span> <b class="afv">\d+ items?</b> · Above the ', row)  # value bold once, not again in the reason
+    assert re.search(r'^</span></span><b class="afv">\d+ <small>items?</small></b><span class="ad">Above the ', row)  # value once
 
 
 def test_all_green_page_says_nothing_needs_addressing(tmp_path):
     from dataclasses import replace
     m = model(tmp_path)
     html = render_html(replace(m, overall=("green", 0, 0), address_first=[]))
-    assert "Overall: " in html and "no area needs attention" in html and "all-clear" not in html
-    assert "no area needs attention" not in render_html(m)
+    assert "<h1>No area needs attention</h1>" in html and "all-clear" not in html
+    assert "No area needs attention" not in render_html(m)
 
 
 def test_learning_says_its_window_differs_from_the_tiles(tmp_path):
@@ -575,7 +579,8 @@ def test_green_areas_collapse_and_urgent_areas_come_first(tmp_path):
 
 def test_area_heading_names_the_usual_period_once(tmp_path):
     html = render_html(model(tmp_path))
-    assert '<span class="when">Latest: week 47</span>' in html or '<span class="when">Latest: week 48</span>' in html
+    assert re.search(r'<span class="cnt">[^<]* · latest week 4[78]</span>', html)
+    assert '<span class="wk" role="columnheader"><span>W36</span>' in html or '<span>W37</span>' in html
 
 
 def test_stale_banners_say_what_to_check(tmp_path):
@@ -626,11 +631,12 @@ def test_tiles_follow_address_first_rank(tmp_path):
 
 def test_tile_reason_drops_the_value_shown_above_it():
     from em.health.colour import MetricColour
-    from em.health.page import _metric_li
+    from em.health.page import _metric_row
     m = MetricColour(metric_id="followthrough.overdue", colour="yellow", reason="4 items, above the yellow limit of 0",
                      value=4.0, unit="items", n=1, period=None, first_seen=None, sparkline=[4.0])
-    li = _metric_li(m)
-    assert '<span class="val">4 items</span>' in li and '<span class="reason">Above the yellow limit of 0</span>' in li
+    li = _metric_row(m)
+    assert '<div class="vl" role="cell">4 <small>items</small></div>' in li
+    assert '<span class="rs">Above the yellow limit of 0</span>' in li
 
 
 def test_page_explains_normal_range(tmp_path):
@@ -668,3 +674,38 @@ def test_health_check_charts_use_the_rating_scale(tmp_path):
     if i >= 0:
         row = html[i:html.index("</li>", i)]
         assert 'class="rule"' in row  # fixed 0-2 scale with its end rules, so height means the rating
+
+
+def test_rail_lists_every_area_with_its_flagged_count(tmp_path):
+    m = model(tmp_path)
+    html = render_html(m)
+    nav = html[html.index('<nav class="rail"'):html.index("</nav>")]
+    for a in m.areas:
+        n = sum(1 for x in a.metrics if x.colour in ("red", "yellow"))
+        assert re.search(rf'<a href="#area-{a.area_id}"><span class="score {a.colour}"><svg class="mark"[^>]*>.*?</svg>'
+                         rf'<b>{n}</b></span>', nav)
+    assert '<p class="page">Team health</p>' in nav
+
+
+def test_since_and_columns():
+    from em.health.colour import MetricColour
+    from em.health.page import columns, since
+
+    def mc(colour, first, period):
+        return MetricColour(metric_id="flow.cycle_time", colour=colour, reason="r", value=1.0, unit="days", n=1,
+                            period=period, first_seen=first, sparkline=[1.0])
+    assert since(mc("red", "2026-W48", "2026-W48")) == "new this period"
+    assert since(mc("yellow", "2026-W44", "2026-W48")) == "since week 44"
+    assert since(mc("green", "2026-W44", "2026-W48")) == ""
+    assert columns("2026-W48")[0] == "W37" and columns("2026-W48")[-1] == "W48"
+    assert columns("2026-W05")[0] == "W46" and columns("cycle-26")[-1] == "C26" and columns("cycle-3")[0] == ""
+
+
+def test_obs_chart_shades_outside_the_normal_range_and_past_the_limit():
+    from em.charts import obs_chart
+    svg = obs_chart([1, 2, 3, 9], label="x", status="red", band=(1.0, 5.0), threshold=8.0)
+    assert svg.count('class="z-watch"') == 2 and svg.count('class="z-trig"') == 1 and 'class="thr"' in svg
+    assert svg.count("<circle") == 4 and 'class="pt last red"' in svg
+    rating = obs_chart([2, 1, 0], label="y", status="red", rating=True)
+    assert 'class="z-trig"' in rating and 'class="z-watch"' in rating and 'class="thr"' not in rating
+    assert 'aria-label="z: no data"' in obs_chart([None], label="z")

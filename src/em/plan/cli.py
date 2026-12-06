@@ -438,5 +438,6 @@ def plan_build_cmd(
         typer.echo(render_planning_json(model), nl=False)
         return
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_planning_html(model), encoding="utf-8")
+    from em.plan.published import page_urls
+    out.write_text(render_planning_html(model, page_urls(Path(config), Path(data))), encoding="utf-8")
     typer.echo(f"wrote {out}")

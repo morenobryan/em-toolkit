@@ -25,8 +25,9 @@ from em.dashboard_config import load_health
 from em.staleness import Staleness, stale_after, staleness
 from em.model import Project
 from em.pipeline import data_as_of, load_config
+from em.pagelinks import page_list
 from em.render import round_display, CSS as CSS_BASE
-from em.render import FONT_LINK
+from em.render import FONT_LINK, icon, rail, rail_entry
 from em.render import STALE_REMEDY, STALE_SCRIPT, escape, stamp, stamp_html
 from em.plan.config import load_planning
 from em.plan.history import ProjectSeries
@@ -249,48 +250,53 @@ def render_planning_json(model: PlanningModel) -> str:
 # --------------------------------------------------------------------------- html
 
 CSS = CSS_BASE + """
-.card{border-top:1px solid var(--line);padding:var(--s3) 0 0;margin:0 0 var(--s5)}
-.card h2{margin-top:0}
-.card p{margin:4px 0}
-.big{font-size:2.5rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
-section.project{border-top:1px solid var(--line);padding-top:var(--s3);margin-top:var(--s7);min-width:0;
-display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4) var(--s7)}
-@media (min-width:900px){section.project{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
-h2+section.project{margin-top:var(--s4)}
-section.project.red{border-top:2px solid var(--red)}
-section.project.yellow{border-top:2px solid var(--amber)}
-section.project h3{margin:0 0 var(--s1)}
-section.project p{margin:var(--s1) 0}
+.lede{color:var(--muted);max-width:72ch;margin:0 0 var(--s3)}
+.lede:last-of-type{margin-bottom:var(--s7)}
+section.project,section.sprint{margin:0 0 var(--s8);scroll-margin-top:var(--s5);min-width:0;color:var(--text)}
+section.project>header,section.sprint>header{display:flex;align-items:center;gap:var(--s4);flex-wrap:wrap;margin:0 0 var(--s2)}
+section.project h2,section.sprint h2{display:flex;align-items:center;gap:14px;margin:0;scroll-margin-top:var(--s5)}
+section.project h2 svg.ic,section.sprint h2 svg.ic{width:30px;height:30px;color:var(--muted)}
+section.project>header .st,section.sprint>header .st{font-size:1.125rem}
+section.project>.meta,section.sprint>.meta{margin:0 0 var(--s4)}
+.sheet{background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;padding:var(--s6);
+display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s6) var(--s7);min-width:0}
+@media (min-width:1100px){section.project .sheet{grid-template-columns:minmax(0,4fr) minmax(0,7fr)}}
 .pj-text,.pj-charts{min-width:0}
-.chance{display:flex;align-items:baseline;gap:var(--s3);flex-wrap:wrap}
-.chance .big{font-size:2.5rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
-.chance .red,.chance .yellow,.chance .green,.chance .grey{font-size:.9375rem}
-section.project svg.chart{margin:var(--s2) 0 var(--s2)}
-section.project svg.fbar,section.project svg.burnup{width:100%;max-width:560px}
-section.project svg.trend{width:100%;max-width:280px;margin-top:var(--s1)}
-section.project p.cap{font-size:.8125rem;margin:0 0 var(--s5)}
-section.project p.trend-label{margin:var(--s4) 0 0}
-ul.flags{margin:var(--s2) 0 0;padding-left:var(--s5);font-size:.875rem;color:var(--muted)}
-details.whatif{margin:0;background:none;border:0;border-top:1px solid var(--line);padding:var(--s3) 0}
-.controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:8px 0;font-size:.875rem}
-.controls button,button[data-reset]{min-width:32px;min-height:32px}
-@media (max-width:600px){.controls button,button[data-reset],.controls label,.controls select,
-.controls input[type=date],.controls input[type=number]{min-height:44px}.controls button{min-width:44px}
-section.project svg.fbar .axis-label,section.project svg.burnup .axis-label{font-size:17px}}
-.err{display:block;color:var(--red);font-size:.8125rem}.err[hidden]{display:none}
-section.project>details.whatif{grid-column:1/-1;margin-top:var(--s3)}
-section.project{color:var(--text)}
-section.project.red .chance .big{color:var(--red)}section.project.yellow .chance .big{color:var(--amber)}
-.card .big{font-size:1.75rem}
-.scope-note{font-weight:500;margin:0 0 var(--s1)}
+.pj-text p,.sheet p{margin:var(--s1) 0}
+.sheet p.meta{margin:var(--s1) 0 var(--s2)}
+.big{font-size:3.5rem;font-weight:800;line-height:1;letter-spacing:-.02em;margin:0}
+.sheet p.big{margin:0 0 var(--s2)}
+.sprint .big{font-size:2.25rem;line-height:1.1}
+.chance{margin:0 0 var(--s2)}
+.chance .big{font-size:4.5rem}
+.sheet svg.chart{margin:var(--s2) 0}
+.sheet svg.fbar,.sheet svg.burnup{width:100%;max-width:640px}
+.sheet svg.trend{width:100%;max-width:280px;margin-top:var(--s1)}
+.sheet p.cap{font-size:.8125rem;margin:0 0 var(--s5)}
+.sheet p.trend-label{margin:var(--s4) 0 0}
+.scope-note{font-weight:700;margin:0 0 var(--s1)}
+ul.flags{margin:var(--s3) 0 0;padding-left:var(--s5);color:var(--muted)}
+details.whatif{grid-column:1/-1;margin:0;background:none;border:0;border-top:1px solid var(--line-strong);padding:var(--s4) 0 0;min-width:0}
+details.whatif>summary{font-size:1.0625rem;min-height:44px;display:flex;align-items:center;gap:10px}
+details.whatif>summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;
+transform:rotate(-45deg);transition:transform .15s ease-out;flex:none}
+details.whatif[open]>summary::before{transform:rotate(45deg)}
+details.whatif{accent-color:var(--shell)}
+@media (prefers-reduced-motion:reduce){details.whatif>summary::before{transition:none}}
+.controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:var(--s2) 0;font-size:.9375rem}
 .controls button,button[data-reset],.controls select,.controls input[type=date],.controls input[type=number]{
 font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line-strong);border-radius:4px;
-padding:0 var(--s2)}
+padding:0 var(--s2);min-height:36px}
+.controls button,button[data-reset]{min-width:36px;font-weight:700;cursor:pointer}
 .controls button:hover,button[data-reset]:hover{border-color:var(--text)}
+.controls label{display:inline-flex;align-items:center;gap:var(--s1);min-height:36px}
+@media (max-width:600px){.sheet{padding:var(--s4)}.chance .big{font-size:3.5rem}
+.controls button,button[data-reset],.controls label,.controls select,.controls input[type=date],
+.controls input[type=number]{min-height:44px}.controls button,button[data-reset]{min-width:44px}
+.sheet svg.fbar .axis-label,.sheet svg.burnup .axis-label{font-size:17px}}
+.err{display:block;color:var(--red);font-size:.8125rem}.err[hidden]{display:none}
 p.what{margin-top:0}
-.controls label{display:inline-flex;align-items:center;gap:var(--s1);min-height:32px}
-.controls select,.controls input[type=date],.controls input[type=number]{min-height:32px;font:inherit}
-.wi{font-size:.75rem;font-weight:600;color:var(--muted);border:1px dashed var(--muted);border-radius:4px;
+.wi{font-size:.75rem;font-weight:700;color:var(--muted);border:1px dashed var(--muted);border-radius:4px;
 padding:0 4px;margin-left:4px}
 .wi[hidden]{display:none}
 [data-view=scope] .out-date,[data-view=date] .out-scope{display:none}
@@ -299,9 +305,10 @@ svg.hist .bar{fill:var(--range-3)}svg.hist .beyond{fill:var(--range-2);stroke:va
 svg.hist .target{stroke:var(--text);stroke-width:2}
 .axis{display:block;color:var(--muted);font-size:.75rem}
 ol.ranked{list-style:none;margin:8px 0 0;padding:0}
-ol.ranked li{padding:4px 8px;border-top:1px solid var(--line);border-left:4px solid var(--grey)}
-ol.ranked li.will{border-left-color:var(--green)}ol.ranked li.coin{border-left-color:var(--amber)}
-ol.ranked li.wont{border-left-color:var(--red)}ol.ranked li.sel{font-weight:600}
+ol.ranked li{padding:6px 8px;border-top:1px solid var(--line)}ol.ranked li.sel{font-weight:700}
+ol.ranked .mk svg{display:none;width:11px;height:11px;margin-right:8px;vertical-align:-1px}
+ol.ranked li.will .mk .green,ol.ranked li.coin .mk .yellow,ol.ranked li.wont .mk .red{display:inline}
+ol.ranked .mk .green{color:var(--green)}ol.ranked .mk .yellow{color:var(--amber)}ol.ranked .mk .red{color:var(--red)}
 ol.ranked .key{font-family:ui-monospace,monospace;font-size:.8125rem}
 ol.ranked .pc,ol.ranked .band{color:var(--muted);font-size:.8125rem;margin-left:6px}
 .mvp{font-size:.75rem;border:1px solid var(--muted);border-radius:4px;padding:0 4px;margin-left:4px}
@@ -347,18 +354,59 @@ def _out_days(label: str) -> str:
             f'</span>')
 
 
+def _counts(projects: list[dict]) -> dict[str, int]:
+    return {k: sum(1 for p in projects if p["status"] == k) for k in ("off_track", "at_risk", "on_track")}
+
+
 def _summary(projects: list[dict]) -> str:
-    """The page's headline: projects by status, worst first, so an off-track project is seen first."""
-    counts = {k: sum(1 for p in projects if p["status"] == k) for k in ("off_track", "at_risk", "on_track")}
+    """The rail's summary sentence: projects by status, worst first."""
     if not projects:
-        return ""
-    parts = [f'<span class="{STATUS_COLOUR[k]}">{status_mark(STATUS_COLOUR[k])} {n} {STATUS_TEXT[k]}</span>'
-             for k, n in counts.items() if n]
+        return "No tracked projects"
+    counts = _counts(projects)
+    parts = [f"{n} {STATUS_TEXT[k]}" for k, n in counts.items() if n]
     rest = len(projects) - sum(counts.values())
     if rest:
         parts.append(f"{rest} without a forecast")
     noun = "project" if len(projects) == 1 else "projects"
-    return f'<p class="overall">{len(projects)} {noun} · {" · ".join(parts)}</p>\n'
+    return f'{len(projects)} {noun} · {" · ".join(parts)}'
+
+
+def _headline(projects: list[dict]) -> str:
+    """The page's verdict sentence, the worst news first."""
+    if not projects:
+        return "No tracked projects"
+    c = _counts(projects)
+    noun = lambda n: "project" if n == 1 else "projects"
+    if c["off_track"] or c["at_risk"]:
+        out = []
+        if c["off_track"]:
+            out.append(f'{c["off_track"]} {noun(c["off_track"])} off track')
+        if c["at_risk"]:
+            out.append(f'{c["at_risk"]} at risk' if out else f'{c["at_risk"]} {noun(c["at_risk"])} at risk')
+        return ", ".join(out)
+    rest = len(projects) - c["on_track"]
+    if not rest:
+        return "All projects on track" if len(projects) > 1 else "1 project on track"
+    return f'{c["on_track"]} on track, {rest} without a forecast' if c["on_track"] else f"{rest} without a forecast"
+
+
+def _worst(projects: list[dict]) -> str:
+    """The worst project status as a colour: red, yellow, grey (no forecast), green."""
+    c = _counts(projects)
+    if not projects:
+        return "grey"
+    if c["off_track"]:
+        return "red"
+    if c["at_risk"]:
+        return "yellow"
+    return "green" if c["on_track"] == len(projects) else "grey"
+
+
+def _tag(colour: str, word: str) -> str:
+    return f'<span class="st {colour}">{status_mark(colour)} {escape(word)}</span>'
+
+
+SPRINT_COLOUR = {"comfortable": "green", "stretch": "yellow", "over": "red"}
 
 
 def _sprint_card(s: dict) -> str:
@@ -380,7 +428,7 @@ def _sprint_card(s: dict) -> str:
         meta = '<p class="meta">Nothing done yet to forecast from; the range appears after the first done week.</p>'
     else:
         lo, hi = round_display(s["low"], unit), round_display(s["high"], unit)
-        rng = f'{_num(s["low"])} to {_num(s["high"])}'
+        rng = f'{round_display(s["low"], unit)} to {round_display(s["high"], unit)}'
         meta = f'<p class="meta">85% likely to finish {lo}, 50% likely to finish {hi}</p>'
         if s["status"] == "no_candidates":  # nothing to commit to yet: say what fits and what to do
             big = f'<p class="big">Room for {lo} to {hi} {escape(unit)}</p>'
@@ -394,21 +442,24 @@ def _sprint_card(s: dict) -> str:
     cands = "".join(f'<li><span class="key">{escape(c["key"])}</span> {escape(c["title"])} ({_num(c["size"])})</li>'
                     for c in s["candidates"])
     return (
-        '<section class="card" aria-label="Next sprint">'
-        f'<h2>Next sprint · <span class="nowrap">{escape(s["start"])}</span> to '
-        f'<span class="nowrap">{escape(s["end"])}</span> ({escape(label)})</h2>'
-        f'{big}{meta}'
+        '<section class="sprint" id="sprint" aria-labelledby="sprint-h">'
+        f'<header><h2 id="sprint-h">{icon("sprint")}Next sprint</h2>'
+        f'{_tag(SPRINT_COLOUR.get(s["status"], "grey"), SPRINT_TEXT[s["status"]])}</header>'
+        f'<p class="meta"><span class="nowrap">{escape(s["start"])}</span> to '
+        f'<span class="nowrap">{escape(s["end"])}</span> ({escape(label)})</p>'
+        '<div class="sheet">'
+        f'<div>{big}{meta}'
         f'{_unit_line(s)}'
         + ("" if s["status"] == "no_candidates" and s["low"] is not None else  # said in the line above
            f'<p>Pulled in: {pulled} · <b>{escape(SPRINT_TEXT[s["status"]])}</b></p>') +
-        f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p>'
+        f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p></div>'
         '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
         f'<div class="controls">{_out_days("Person-days out")}'
         '<button type="button" data-reset-all>Reset what-if</button></div>'
         f'<p aria-live="polite" aria-atomic="true"><span data-o="verb">{sprint_verb(s["status"])}</span> <b data-o="range">{escape(rng)}</b> {escape(unit)} · '
         f'<b data-o="status">{escape(SPRINT_TEXT[s["status"]])}</b> <span class="wi" hidden>what-if</span></p>'
         f'<ol class="ranked">{cands}</ol><p class="meta">{LINK_NOTE}</p></details>'
-        '</section>'
+        '</div></section>'
     )
 
 
@@ -433,7 +484,7 @@ def _backtest_lines(backtests: list[dict]) -> str:
     """The planning backtest: how often the P85 finish held on completed projects, per unit."""
     shown = [b for b in backtests if b["n"] > 0]
     if not shown:
-        return '<p class="meta">Planning backtest: no completed projects to check yet.</p>'
+        return '<p class="lede">Planning backtest: no completed projects to check yet.</p>'
     def held(b: dict) -> str:
         if b["growth"] == b["no_growth"]:
             return f'{"every time" if b["growth"] == 1 else _pct(b["growth"]) + " of the time"}, with or without modelled scope growth'
@@ -443,7 +494,7 @@ def _backtest_lines(backtests: list[dict]) -> str:
         return " Few finished projects so far: treat this as a rough check." if b["projects"] < BACKTEST_FEW else ""
 
     return "".join(
-        f'<p class="meta">How well this forecast has done before ({escape(b["unit"])}): checked at '
+        f'<p class="lede">How well this forecast has done before ({escape(b["unit"])}): checked at '
         f'{b["n"]} moments across {b["projects"]} finished project{"" if b["projects"] == 1 else "s"}, the '
         f'“almost certainly by” date held {held(b)}.{caution(b)}</p>' for b in shown)
 
@@ -485,10 +536,7 @@ def _project_section(i: int, p: dict, b: dict) -> str:
     label_name = p["name"] or p["project_id"]
     colour = STATUS_COLOUR.get(p["status"], "grey")
     text = [
-        f'<h3 id="pj-{i}">{name}</h3>',
-        f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>',
-        f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span> '
-        f'<span class="{colour}">{status_mark(colour)} {escape(STATUS_TEXT[p["status"]])}</span></p>',
+        f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span></p>',
         f'<p class="meta what">{escape(CHANCE_TEXT[p["kind"]])}</p>' if p["kind"] in CHANCE_TEXT else "",
     ]
     if p["flags"]:
@@ -517,13 +565,15 @@ def _project_section(i: int, p: dict, b: dict) -> str:
                       f'week · last {n} closed weeks</p>')
     charts.append(_trend_block(p))
     return (f'<section class="project {colour}" aria-labelledby="pj-{i}">'
-            f'<div class="pj-text">{"".join(text)}</div><div class="pj-charts">{"".join(charts)}</div>'
-            f'{_whatif(i, p)}</section>')
+            f'<header><h2 id="pj-{i}">{icon("project")}{name}</h2>{_tag(colour, STATUS_TEXT[p["status"]])}</header>'
+            f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>'
+            f'<div class="sheet"><div class="pj-text">{"".join(text)}</div>'
+            f'<div class="pj-charts">{"".join(charts)}</div>{_whatif(i, p)}</div></section>')
 
 
 def _projects(projects: list[dict], burnups: tuple[dict, ...]) -> str:
     if not projects:
-        return '<p class="card">No tracked projects. Track one with <code>em plan track</code>.</p>'
+        return '<p class="lede">No tracked projects. Track one with <code>em plan track</code>.</p>'
     return "".join(_project_section(i, p, b) for i, (p, b) in enumerate(zip(projects, burnups)))
 
 
@@ -543,6 +593,12 @@ def cut_text(label: str, chance: float | None) -> str:
     return f"{label}, chance {_pct(chance)}"
 
 
+# One drawn mark per band; CSS shows the one matching the row's band class, so whatif.js only swaps the class.
+BAND_MARKS = ('<span class="mk" aria-hidden="true">' + status_mark("green").replace('class="mark"', 'class="mark green"')
+              + status_mark("yellow").replace('class="mark"', 'class="mark yellow"')
+              + status_mark("red").replace('class="mark"', 'class="mark red"') + "</span>")
+
+
 def _ranked(p: dict) -> str:
     ranked = p["ranked"]
     mode, n, chance = _default_cut(p)
@@ -552,7 +608,7 @@ def _ranked(p: dict) -> str:
         sel = it["mvp"] if mode == "mvp" else i < n
         mvp = '<span class="mvp">MVP</span>' if it["mvp"] else ""
         lis.append(f'<li class="item {b}{" sel" if sel else ""}"{" data-mvp" if it["mvp"] else ""}>'
-                   f'<span class="key">{escape(it["key"])}</span> {escape(it["title"])}{mvp}'
+                   f'{BAND_MARKS}<span class="key">{escape(it["key"])}</span> {escape(it["title"])}{mvp}'
                    f'<span class="pc">{_pct(c)}</span><span class="band">{escape(BAND_TEXT.get(b, ""))}</span></li>')
     label = "MVP milestone" if mode == "mvp" else f"will make it (top {n})"
     cut = (f'<li class="cut" role="slider" tabindex="0" aria-label="Cut line" aria-orientation="vertical" aria-valuemin="0" '
@@ -573,7 +629,7 @@ def _ranked(p: dict) -> str:
 
 def _whatif(i: int, p: dict) -> str:
     view = "date" if p["kind"] == "fixed_date" else "scope"
-    head = (f'<details class="whatif card" id="wi-{i}" data-project="{i}" data-view="{view}">'
+    head = (f'<details class="whatif" id="wi-{i}" data-project="{i}" data-view="{view}">'
             f'<summary>What-if: {escape(p["name"] or p["project_id"])}</summary>')
     if not p["inputs"]:
         notes = "; ".join(p["notes"]) or "No forecast"
@@ -609,13 +665,36 @@ def _whatif(i: int, p: dict) -> str:
 def _body(model: PlanningModel) -> str:
     """Sprint and projects, the projects first when any of them is off track or at risk."""
     sprint = f"{_sprint_card(model.sprint)}\n"
-    projects = (f"<h2>Projects</h2>\n{_backtest_lines(list(model.backtests))}\n"
-                f"{_projects(model.projects, model.burnups)}\n")
+    projects = f"{_projects(model.projects, model.burnups)}\n"
     urgent = any(p["status"] in ("off_track", "at_risk") for p in model.projects)
     return projects + sprint if urgent else sprint + projects
 
 
-def render_planning_html(model: PlanningModel) -> str:
+def _rail(model: PlanningModel, asof: str, page_urls: dict[str, str] | None = None) -> str:
+    entries = []
+    for i, p in enumerate(model.projects):
+        colour = STATUS_COLOUR.get(p["status"], "grey")
+        entries.append(rail_entry(
+            href=f"#pj-{i}", colour=colour, mark=status_mark(colour), count=_pct(p["tracked_chance"]),
+            icon_name="project", label=p["name"] or p["project_id"],
+            sub=f'{KIND_TEXT.get(p["kind"], p["kind"])} · target {p["target"] or "none"}'))
+    s = model.sprint
+    sc = SPRINT_COLOUR.get(s["status"], "grey")
+    sprint = rail_entry(href="#sprint", colour=sc, mark=status_mark(sc), count=f'#{s["cycle_number"]}',
+                        icon_name="sprint", label="Next sprint", sub=SPRINT_TEXT[s["status"]])
+    entries = entries + [sprint] if any(p["status"] in ("off_track", "at_risk") for p in model.projects) \
+        else [sprint] + entries
+    worst = _worst(model.projects)
+    word = {"red": "off track", "yellow": "at risk", "green": "on track", "grey": "no forecast"}[worst]
+    if not model.projects:
+        word = "no projects"
+    return rail(team=model.team, page="Planning", verdict=_tag(worst, word), summary=_summary(model.projects),
+                pages=page_list("plan", page_urls),
+                entries=entries, label="Projects and sprint",
+                foot=f"{asof}<br>Built {stamp_html(model.built_at, model.timezone)}")
+
+
+def render_planning_html(model: PlanningModel, page_urls: dict[str, str] | None = None) -> str:
     asof = (f"Data as of {stamp_html(model.data_as_of, model.timezone)}" if model.data_as_of
             else "Data as of: no successful sync yet")
     return (
@@ -624,12 +703,11 @@ def render_planning_html(model: PlanningModel) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         FONT_LINK +
         f"<title>{escape(model.team)} · Planning</title>"
-        f"<style>{CSS}</style></head><body><main>\n"
-        f"<h1>{escape(model.team)} · Planning</h1>\n"
-        f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
+        f"<style>{CSS}</style></head><body>\n{_rail(model, asof, page_urls)}\n<main>\n"
         f"{_banner(model)}\n"
-        f"{_summary(model.projects)}"
+        f"<h1>{escape(_headline(model.projects))}</h1>\n"
+        f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
+        f"{_backtest_lines(list(model.backtests))}\n"
         f"{_body(model)}"
-
         f"</main>{_data_block(model)}\n<script>{_STALE_JS}\n{_whatif_js()}</script></body></html>\n"
     )

@@ -300,3 +300,10 @@ def test_hand_edited_url_values_are_ignored_not_thrown():
     assert _node('[w.hashGrowth("none"), w.hashGrowth("0"), w.hashGrowth("1.5"), w.hashGrowth("-4"), w.hashGrowth("x")]') == [
         "none", 0, 1.5, None, None]
     assert _node('w.parseHash("#garbage&=x&wi-0")') == {}
+
+
+def test_round_display_matches_python():
+    from em.render import round_display
+    cases = [(23.0233, "items"), (29.3023, "points"), (2.3456, "weeks"), (9.8765, "weeks"), (1234.5, "days"), (2.3, "weeks")]
+    got = _node("[" + ",".join(f"w.roundDisplay({x}, {json.dumps(u)})" for x, u in cases) + "]")
+    assert got == [round_display(x, u) for x, u in cases]

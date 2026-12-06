@@ -20,7 +20,7 @@ from em.compare.vp_page import POSITION_WORDS, build_vp, render_html
 from em.compute import write_snapshots
 from em.config import save_team
 from em.metrics.rows import MetricRow
-from em.render import FONT_LINK
+from em.render import FONT_LINK, icon
 from em.people.evidence import EvidenceEntry
 from em.store.jsonl import JsonlStore
 from fixtures.comparefix import compare_world, write_compare
@@ -382,7 +382,7 @@ def test_vp_units_labels_and_readability():
     assert "1.5 items/engineer/week" in out and "1–2 items/engineer/week" in out
     assert "Velocity variability (stdev ÷ mean)" in out
     assert out.count('<span class="sub">per cycle</span>') == 2  # say-do and velocity
-    assert '<p class="subtitle">Team comparison</p>' in out and "Arrows = direction over the window" in out
+    assert '<p class="page">Team comparison</p>' in out and "Arrows = direction over the window" in out
 
 
 def test_vp_reason_cells_are_not_display_block():
@@ -398,7 +398,7 @@ def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
     monkeypatch.setattr(vp_page, "build_report", lambda *a, **k: disabled)
     out = render_html(build_vp(JsonlStore(cdata), cdata, CONFIG, synth_config(), BUILT, []).model_dump())
     assert "colspan" not in out and "Arrows = our" not in out
-    assert re.search(r'<tr role="row"><th scope="row" role="rowheader">Cycle time</th><td role="cell" data-label="Ours">4.2 days</td></tr>', out)
+    assert re.search(r'<tr role="row"><th scope="row" role="rowheader">Cycle time</th><td role="cell" class="val" data-label="Ours">4.2 days</td></tr>', out)
 
 
 def test_vp_tables_scroll_inside_their_own_box():
@@ -424,7 +424,8 @@ def test_vp_position_marks_carry_words():
 
 def test_vp_marks_sit_inside_status_class():
     out = render_html(sample_model())
-    table_part = out[out.index('<h2 class="vp-area"'):]
+    table_part = out[out.index('<main>'):]
+    table_part = table_part[table_part.index('<h2 class="vp-area"'):]
     for m in re.finditer(r'<svg class="mark"', table_part):
         before = table_part[:m.start()]
         assert re.search(r'<td role="cell" class="(red|yellow|green|grey)" data-label="Position">$', before), before[-60:]
@@ -454,10 +455,60 @@ def test_vp_tables_stack_on_phones_without_a_scroll_floor():
 def test_vp_opens_with_a_position_summary_and_area_headings():
     out = render_html(sample_model())
     s = re.search(r'<p class="summary">(.*?)</p>', out).group(1)
-    assert "Needs attention" in s and "Within range: " in s and "Better than most" in s
-    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Needs attention</span>: [1-9]', s) or "Needs attention: 0" in s
+    assert "Needs attention" in s and "Within range" in s and "Better than most" in s
+    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Needs attention</span>: <span class="n">[1-9]', s)
     assert out.index('class="summary"') < out.index('<h2 class="vp-area"') and "<caption>" not in out
     assert "<title>" in out and " · Team comparison</title>" in out
+    assert "font-serif" not in out
+
+
+def _counts_of(model):
+    c = {"Needs attention": 0, "Within range": 0, "Better than most": 0}
+    for a in model["areas"]:
+        for m in a["metrics"]:
+            if m["position"] in c:
+                c[m["position"]] += 1
+    return c
+
+
+def test_vp_h1_is_the_verdict_sentence():
+    model = sample_model()
+    c = _counts_of(model)
+    out = render_html(model)
+    h1 = re.search(r"<h1>(.*?)</h1>", out).group(1)
+    assert h1 == vp_page._headline(c)  # the breakdown by status sits in the summary line under it
+    assert vp_page._headline({"Needs attention": 2, "Within range": 9, "Better than most": 3}) == "2 metrics need attention"
+    assert vp_page._headline({"Needs attention": 1, "Within range": 0, "Better than most": 0}) == "1 metric needs attention"
+    assert vp_page._headline({"Needs attention": 0, "Within range": 3, "Better than most": 6}) == \
+        "Nothing needs attention; 6 metrics are better than most"
+    assert vp_page._headline({"Needs attention": 0, "Within range": 3, "Better than most": 0}) == "Nothing needs attention"
+    assert f"<small>{h1}</small>" in out  # the rail repeats it under the verdict
+
+
+def test_vp_rail_has_an_entry_per_area_with_attention_counts():
+    model = sample_model()
+    out = render_html(model)
+    rail_html = re.search(r'<nav class="rail".*?</nav>', out, re.S).group(0)
+    assert "Example Synthetic Team" in rail_html and '<p class="page">Team comparison</p>' in rail_html
+    assert re.search(r'<span class="st red"><svg[^>]*>.*?</svg> Needs attention</span>', rail_html)
+    assert "Data as of" in rail_html and "Company data as of" in rail_html and "Built" in rail_html
+    entries = re.findall(r'<li><a href="#(area-\d+)"><span class="score (\w+)">(<svg.*?</svg>)<b>(\d+)</b></span>'
+                         r'(<svg class="ic".*?</svg>)<span class="lbl">(.*?)</span>', rail_html)
+    assert [e[5] for e in entries] == [a["area"] for a in model["areas"]]
+    for (href, colour, mark, count, ic, _), a in zip(entries, model["areas"]):
+        n = sum(1 for m in a["metrics"] if m["position"] == "Needs attention")
+        assert int(count) == n and colour == ("red" if n else "green") and f'id="{href}"' in out
+        assert ic == icon(vp_page.area_id(a["area"]))
+    assert any(int(e[3]) > 0 and e[1] == "red" for e in entries)
+    assert vp_page.area_id("Developer experience") == "developer_experience"
+    assert 'svg class="ic"' in rail_html and icon("nope") == icon("Estimation")
+
+
+def test_vp_areas_are_sheets_with_big_headings():
+    out = render_html(sample_model())
+    assert re.search(r'<section class="area"><h2 class="vp-area" id="area-0"><svg class="ic".*?</svg>Delivery</h2>'
+                     r'<div class="sheet"><div class="tw"><table', out)
+    assert 'class="worse"' in out and "font-serif" not in out
 
 
 def test_vp_plain_labels_hints_and_better_end():

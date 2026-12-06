@@ -76,7 +76,7 @@ Comparison data goes in the data repo under `<data>/compare/<key>/`, separate fr
 
 ## The VP page
 
-`em compare build-vp --out <file>` writes one self-contained HTML page: header with "data as of", "company data as of" and the window, a row per metric (our value, the company range, `n_teams`, the position word, and our trend arrow next to the company median's arrow: "Arrows = our trend / company trend"), the count of teams excluded for a data error if there are any, an optional "What we're working on" box from `em compare set-focus`, and the footer above. It follows the dashboard's conventions: escaped text, no external resources, the staleness banner.
+`em compare build-vp --out <file>` writes one self-contained HTML page: header with "data as of", "company data as of" and the window, a row per metric (our value, the company range, `n_teams`, the position word, and our trend arrow next to the company median's arrow: "Arrows = our trend / company trend"), the count of teams excluded for a data error if there are any, an optional "What we're working on" box from `em compare set-focus`, and the footer above. It follows the dashboard's conventions: escaped text, no external resources except the one Google Fonts stylesheet (the page reads the same with the system-font fallback), the staleness banner.
 
 It leaves out per-person data, Project 5 signals, evidence and packets, health-check ratings, `wellbeing.after_hours_share`, follow-through item text and any other team's identity.
 

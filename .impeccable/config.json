@@ -26,6 +26,26 @@
         ],
         "createdAt": "2026-12-05T22:53:36.861Z",
         "reason": "area tiles are open sections with only a top rule and no background (dashboard design spec); text is not against a visible box edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "tests/fixtures/compare/expected_vp.html"
+        ],
+        "createdAt": "2026-12-06T21:22:24.902Z",
+        "reason": "agent: .sheet wraps a table whose cells carry 16px padding; the detector reads the wrapper's direct children"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "tests/fixtures/compare/expected_vp.html",
+          "tests/fixtures/health/expected.html",
+          "tests/fixtures/plan/expected.html"
+        ],
+        "createdAt": "2026-12-06T21:22:31.521Z",
+        "reason": "user confirmed: approved the Track and Trigger aubergine prototype on this chart-paper ground (#f5f2ea)"
       }
     ]
   }

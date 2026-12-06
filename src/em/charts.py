@@ -303,3 +303,57 @@ def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], sco
                  f'<text class="axis-label end-label" x="{dx - 4:.1f}" y="{_n(min(ly_d, top + ph - 2), 0, height)}" '
                  f'text-anchor="end">done {float(done[idx[-1]]):g}</text>')
     return _svg("burnup", width, height, label, body)
+
+
+def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey",
+              band: tuple[float | None, float | None] | None = None, threshold: float | None = None,
+              rating: bool = False, slots: int = 12, width: int = 400, height: int = 64) -> str:
+    """One observation-sheet row: the last `slots` periods in fixed columns, over zone tints. Inside the
+    normal range (`band`) the sheet stays clear; outside it is tinted amber-soft; past `threshold` red-soft.
+    `rating` draws a 0-2 health-check scale (0 red zone, 1 amber zone, 2 clear)."""
+    vals = [_fin(v) for v in values][-slots:]
+    vals = [None] * (slots - len(vals)) + vals
+    pts = [(i, v) for i, v in enumerate(vals) if v is not None]
+    status = status if status in _STATUSES else "grey"
+    lo, hi = (_fin(band[0]), _fin(band[1])) if band else (None, None)
+    thr = _fin(threshold)
+    if rating:
+        d0, d1 = -0.3, 2.3
+    else:
+        nums = [v for _, v in pts] + [x for x in (lo, hi, thr) if x is not None]
+        if not nums:
+            return _svg("obs", width, height, label, "", empty=True)
+        a, b = min(nums), max(nums)
+        span = (b - a) or max(abs(b), 1.0)
+        d0, d1 = a - span * 0.15, b + span * 0.15
+        if a >= 0:
+            d0 = max(d0, -span * 0.05)
+
+    def y(v: float) -> float:
+        return height - 6 - (v - d0) / (d1 - d0) * (height - 12)
+
+    def x(i: int) -> float:
+        return (i + 0.5) * width / slots
+
+    body = []
+    if rating:
+        body.append(f'<rect class="z-trig" x="0" y="{y(0.5):.1f}" width="{width}" height="{height - y(0.5):.1f}"/>')
+        body.append(f'<rect class="z-watch" x="0" y="{y(1.5):.1f}" width="{width}" height="{y(0.5) - y(1.5):.1f}"/>')
+    else:
+        if hi is not None and y(hi) > 0:
+            body.append(f'<rect class="z-watch" x="0" y="0" width="{width}" height="{y(hi):.1f}"/>')
+        if lo is not None and y(lo) < height:
+            body.append(f'<rect class="z-watch" x="0" y="{y(lo):.1f}" width="{width}" height="{height - y(lo):.1f}"/>')
+        if thr is not None:
+            ty = min(max(y(thr), 0.0), float(height))
+            body.append(f'<rect class="z-trig" x="0" y="0" width="{width}" height="{ty:.1f}"/>')
+            body.append(f'<line class="thr" x1="0" x2="{width}" y1="{ty:.1f}" y2="{ty:.1f}"/>')
+    for i in range(1, slots):
+        body.append(f'<line class="col" x1="{i * width / slots:.1f}" x2="{i * width / slots:.1f}" y1="0" y2="{height}"/>')
+    if len(pts) > 1:
+        body.append('<polyline class="ln" points="' + " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in pts) + '"/>')
+    for k, (i, v) in enumerate(pts):
+        last = k == len(pts) - 1
+        body.append(f'<circle class="{"pt last " + status if last else "pt"}" cx="{x(i):.1f}" cy="{y(v):.1f}" '
+                    f'r="{5 if last else 3}"/>')
+    return _svg("obs", width, height, label, "".join(body))
