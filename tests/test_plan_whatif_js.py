@@ -11,7 +11,7 @@ import pytest
 
 from em.plan.config import PlanningConfig, TrackedProject
 from em.plan.forecasts import capacity_weeks, forecast_project
-from em.plan.page import _page_inputs
+from em.plan.page import _page_inputs, mvp_prefix, unified_ranked
 from em.plan.sim import (
     amount_percentiles,
     chance_within,
@@ -103,8 +103,9 @@ def _check_project(p, want):
     _close(p["chance"], want.chance)
     _close(p["mvp"], want.mvp.chance)
     assert p["finish"] == [d.isoformat() if d else None for d in want.finish]
-    for got, (_, c, _) in zip(p["items"], want.ranked, strict=True):
-        _close(got, c)
+    # The page's ranked chances: MVP-only prefix from the MVP run, the rest from the project run.
+    for got, row in zip(p["items"], unified_ranked(want), strict=True):
+        _close(got, row["chance"])
 
 
 def _close(a, b):
@@ -264,3 +265,38 @@ def test_histogram_bins_and_caption_are_honest():
     assert out.count('class="bar"') == 2 and out.count('class="beyond"') == 1
     assert "line: target" not in out and "2026-12-07 to 2026-12-14" in out
     assert "line: target" in _hist([1, 2, 3, None], "2026-12-14")
+
+
+def test_mvp_prefix_takes_the_mvp_run():
+    ctx, store = plan_ctx([_project()], NOW)
+    tp = TrackedProject(linear_project_id="p1", kind="fixed_date")
+    fc = forecast_project(ctx, store, PlanningConfig(projects=[tp]), tp, [], [])
+    k = mvp_prefix(fc.issues)
+    assert k >= 1 and fc.mvp.ranked
+    rows = unified_ranked(fc)
+    for i in range(k):  # the MVP-only prefix: the MVP's own run (Ruling Q16)
+        assert rows[i]["chance"] == fc.mvp.ranked[i][1] and rows[i]["band"] == fc.mvp.ranked[i][2]
+    for i in range(k, len(rows)):  # below the first non-MVP issue: the project's run
+        assert rows[i]["chance"] == fc.ranked[i][1]
+
+
+def _node(expr):
+    script = f"const w = require({json.dumps(str(WHATIF))}); process.stdout.write(JSON.stringify({expr}));"
+    return json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True).stdout)
+
+
+def test_whatif_state_round_trips_through_the_url():
+    h = _node('w.formatHash({"wi-0": {t: "2027-01-11", o: 2, g: 1.5, v: "date", c: 4}, "wi-sprint": {o: 3}, "wi-1": {}})')
+    assert h == "wi-0=c:4,g:1.5,o:2,t:2027-01-11,v:date&wi-sprint=o:3"  # empty panels leave no trace
+    assert _node(f"w.parseHash({json.dumps('#' + h)})") == {
+        "wi-0": {"c": "4", "g": "1.5", "o": "2", "t": "2027-01-11", "v": "date"}, "wi-sprint": {"o": "3"}}
+
+
+def test_hand_edited_url_values_are_ignored_not_thrown():
+    assert _node('[w.hashDays("3"), w.hashDays("x"), w.hashDays("-1"), w.hashDays("2.5"), w.hashDays("999")]') == [
+        3, None, None, None, None]
+    assert _node('[w.hashDate("2027-01-04", "2027-06-01"), w.hashDate("2027-1-4"), w.hashDate("2028-01-01", "2027-06-01")]') == [
+        "2027-01-04", None, None]
+    assert _node('[w.hashGrowth("none"), w.hashGrowth("0"), w.hashGrowth("1.5"), w.hashGrowth("-4"), w.hashGrowth("x")]') == [
+        "none", 0, 1.5, None, None]
+    assert _node('w.parseHash("#garbage&=x&wi-0")') == {}
