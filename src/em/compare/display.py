@@ -24,6 +24,15 @@ HINTS = {
     "estimation.signal_strength": "rank correlation of estimate and actual size, −1 to 1; higher is better",
 }
 # Correlations read as two decimals; more digits are noise.
+# The report keeps `estimation.signal_strength` under "Estimation" (stored data); the dashboard has no such
+# area, so the VP page files it under the dashboard's Planning.
+AREA_DISPLAY = {"Estimation": "Planning"}
+
+
+def display_area(area: str) -> str:
+    return AREA_DISPLAY.get(area, area)
+
+
 TWO_DECIMALS = frozenset({"estimation.signal_strength"})
 # Per-metric display units (catalogue units such as "count" or "ratio" are not shown as words).
 METRIC_UNIT_WORDS = {"dora.deploy_frequency": "deploys/week", "team.throughput_per_engineer": "items/engineer/week"}

@@ -291,6 +291,7 @@ display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s6) var(--s7);min-wid
 .chance .big{font-size:4.5rem}
 .sheet svg.chart{margin:var(--s2) 0}
 .sheet svg.fbar,.sheet svg.burnup{width:100%;max-width:640px}
+.sheet svg.fbar .axis-label{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 .sheet svg.trend{width:100%;max-width:280px;margin-top:var(--s1)}
 .sheet p.cap{font-size:.8125rem;margin:0 0 var(--s5)}
 .sheet p.trend-label{margin:var(--s4) 0 0}
@@ -314,7 +315,7 @@ padding:0 var(--s2);min-height:36px}
 @media (max-width:600px){.sheet{padding:var(--s4)}.chance .big{font-size:3.5rem}
 .controls button,button[data-reset],.controls label,.controls select,.controls input[type=date],
 .controls input[type=number]{min-height:44px}.controls button,button[data-reset]{min-width:44px}
-.sheet svg.fbar .axis-label,.sheet svg.burnup .axis-label{font-size:17px}
+.sheet svg.fbar .axis-label{font-size:20px}.sheet svg.burnup .axis-label{font-size:17px}
 .sheet svg.burnup .end-label{font-size:19px}
 ol.ranked li.item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s3);align-items:start}
 ol.ranked li.item .row-main{grid-row:1/3}
@@ -530,16 +531,45 @@ def unit_sentence(unit: str, reason: str, lead: str = "Counted in") -> str:
     return f"{head}: {reason}" if reason else head
 
 
+def unit_short(unit: str, reason: str, lead: str = "Counted in") -> str:
+    """The one-line version of unit_sentence: the unit and a few words on how reliable it is here."""
+    reason = (reason or "").removeprefix(f"{unit}: ")
+    head = f"{lead} {unit}"
+    if reason == "requested":
+        return f"{head} ({UNIT_REQUESTED})"
+    if reason.startswith("not enough backtests"):
+        return f"{head} (not enough history to compare it with the other unit)"
+    m = re.fullmatch(r"(points not better calibrated|better calibrated) \((\d+)% vs (\d+)%\)", reason)
+    if m:
+        pts, items = int(m.group(2)), int(m.group(3))
+        other = "items" if unit == "points" else "points"
+        if m.group(1) == "better calibrated":
+            how = f"more reliable than {other} here"
+        else:
+            gap = abs(pts - UNIT_AIM) - abs(items - UNIT_AIM)
+            how = (f"more reliable than {other} here" if gap > 0 else f"as reliable as {other} here" if gap == 0
+                   else f"nearly as reliable as {other} here")
+        return f"{head} ({how})"
+    return unit_sentence(unit, reason, lead)
+
+
 def sprint_unit_line(s: dict, projects: list[dict]) -> str:
     """The sprint's unit and why. The sprint always picks its own unit from the backtests, while a project
-    follows its own tracked `unit` setting, so the two can differ; when they do, say so and why."""
-    text = unit_sentence(s["unit"], s["unit_reason"], "The sprint is counted in")
+    follows its own tracked `unit` setting, so the two can differ; when they do, say so. One short line, with
+    the full comparison in a details element under it when there is more to say."""
+    short = unit_short(s["unit"], s["unit_reason"], "Counted in")
+    full = unit_sentence(s["unit"], s["unit_reason"], "The sprint is counted in")
     other = sorted({p["unit"] for p in projects if p["inputs"] and p["unit"] != s["unit"]})
+    tail = ""
     for u in other:
         why = [p["unit_reason"] for p in projects if p["inputs"] and p["unit"] == u]
         by = f", as {UNIT_REQUESTED}" if all(w.removeprefix(f"{u}: ") == "requested" for w in why) else ""
-        text += f". Projects use {u}{by}" if len(other) == 1 else f". Some projects use {u}{by}"
-    return f'<p class="meta">{escape(text)}</p>'
+        tail += f". Projects use {u}{by}" if len(other) == 1 else f". Some projects use {u}{by}"
+    out = f'<p class="meta">{escape(short + tail)}</p>'
+    if full + tail != short + tail and (full != short):
+        out += (f'<details class="how"><summary>How the unit was chosen</summary>'
+                f'<p class="meta">{escape(full + tail)}</p></details>')
+    return out
 
 
 def _note_text(note: str, open_items: int) -> str:
@@ -607,6 +637,14 @@ def flag_text(f: dict) -> str:
     return f"Below the {m.group(1)} chance needed to count as on track" if m else f["text"]
 
 
+def _spoken_finish(fin: dict) -> str:
+    """The finish percentiles as a screen reader hears them: "50% by 2027-03-01, 85% not within 2 years"."""
+    p50, p85 = fin["p50"], fin["p85"]
+    if p50 is None and p85 is None:
+        return "no finish within 2 years in 50% or 85% of trials"
+    return ", ".join(f"{q}% by {d}" if d else f"{q}% not within 2 years" for q, d in ((50, p50), (85, p85)))
+
+
 def finish_words(iso: str | None) -> str:
     return f"by {iso}" if iso else BEYOND
 
@@ -634,9 +672,8 @@ def _project_section(i: int, p: dict, b: dict) -> str:
             charts.append(f'<p class="scope-note">MVP: {_pct(p["tracked_chance"])} by the target · full scope: '
                           f'{escape(full)}</p>')
             charts.append(forecast_bar(
-                label=f"{label_name}: MVP finish 50% by {mfin['p50'] or BEYOND}, 85% by {mfin['p85'] or BEYOND}; "
-                      f"full scope 50% by {fin['p50'] or BEYOND}, 85% by {fin['p85'] or BEYOND}; "
-                      f"target {p['target'] or 'none'}",
+                label=f"{label_name}: MVP finish {_spoken_finish(mfin)}; "
+                      f"full scope {_spoken_finish(fin)}; target {p['target'] or 'none'}",
                 today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(mfin["p50"]),
                 p85=_day(mfin["p85"]), name="MVP", full=(_day(fin["p50"]), _day(fin["p85"]))))
         else:
@@ -647,8 +684,8 @@ def _project_section(i: int, p: dict, b: dict) -> str:
                 late = fin["p50"] is None or (p["target"] is not None and fin["p50"] > p["target"])
                 charts.append(f'<p class="scope-note">{escape(SCOPE_NOTE[late])}</p>')
             charts.append(forecast_bar(
-                label=f"{label_name}{': all scope' if all_scope else ''}: finish 50% by {fin['p50'] or BEYOND}, "
-                      f"85% by {fin['p85'] or BEYOND}; target {p['target'] or 'none'}",
+                label=f"{label_name}{': all scope' if all_scope else ''}: finish {_spoken_finish(fin)}; "
+                      f"target {p['target'] or 'none'}",
                 today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
                 p85=_day(fin["p85"]), mark_late=not all_scope))
     if b["weeks"]:
@@ -812,10 +849,9 @@ def _rail(model: PlanningModel, asof: str, page_urls: dict[str, str] | None = No
                         icon_name="sprint", label="Next sprint",
                         sub=f'{SPRINT_TEXT[s["status"]]} · cycle {s["cycle_number"]}',
                         spoken=f'{SPRINT_TEXT[s["status"]].capitalize()}, cycle {s["cycle_number"]}')
-    if any(p["status"] in ("off_track", "at_risk") for p in model.projects):
-        entries = entries + [sprint.replace("<li>", '<li class="sep">', 1)]
-    else:  # the sprint leads: the rule goes on the first project, so it still divides the two groups
-        entries = [sprint] + ([entries[0].replace("<li>", '<li class="sep">', 1)] + entries[1:] if entries else [])
+    # Projects first, the sprint last behind a rule, so the caption ("Chance by target ...") always sits over
+    # projects, whatever order the page body takes.
+    entries = entries + [sprint.replace("<li>", '<li class="sep">', 1) if entries else sprint]
     worst = _worst(model.projects)
     word = {"red": "off track", "yellow": "at risk", "green": "on track", "grey": "no forecast"}[worst]
     if not model.projects:

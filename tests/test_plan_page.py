@@ -438,6 +438,9 @@ def test_unit_reason_says_how_often_forecasts_came_true():
     assert "The sprint is counted in items: on past projects" in both
     assert "Projects use points, as set in the team config" in both
     assert "Projects use" not in sprint_unit_line(sprint, [{**proj, "unit": "items"}])
+    assert sprint_unit_line(sprint, [])  # the full comparison sits in a details element, the line stays short
+    assert '<p class="meta">Counted in items (more reliable than points here)</p>' in sprint_unit_line(sprint, [])
+    assert "<details" in both and "How the unit was chosen" in both
     assert "Counted in items (set in the team config)" in _unit_line(
         {"unit": "items", "unit_reason": "items: requested"})
     assert "Counted in items: the team does not estimate" in _unit_line(
@@ -573,3 +576,48 @@ def test_plan_page_details_f8_f16_f22():
     assert BAND_TEXT["coin"] == "uncertain" and "coin flip" not in CSS
     assert iso_echo("2026-12-28") == "ISO 2026-12-28" and iso_echo(None) == "no date"
     assert ".lede{color:var(--muted);max-width:58ch" in CSS
+
+
+def test_sprint_unit_note_is_one_short_line_for_every_reason():
+    from em.plan.page import sprint_unit_line
+    cases = {
+        "items: requested": "Counted in items (set in the team config)",
+        "items: not enough backtests (1 < 3)": "Counted in items (not enough history to compare it with the other unit)",
+        "items: points not better calibrated (87% vs 87%)": "Counted in items (as reliable as points here)",
+        "items: points not better calibrated (84% vs 70%)": "Counted in items (nearly as reliable as points here)",
+        "items: points not better calibrated (90% vs 87%)": "Counted in items (more reliable than points here)",
+    }
+    for reason, line in cases.items():
+        out = sprint_unit_line({"unit": "items", "unit_reason": reason}, [])
+        assert f'<p class="meta">{line}</p>' in out, (reason, out)
+        assert " vs " not in out.split("<details")[0] and "forecasts in" not in out.split("<details")[0]
+    assert "forecasts in items came true" in sprint_unit_line(
+        {"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"}, [])
+
+
+def test_rail_lists_projects_first_and_the_sprint_last_in_every_case(tmp_path):
+    model, _ = _build(tmp_path)
+    for status in ("on_track", "off_track"):
+        projects = [{**p, "status": status} for p in model.projects]
+        html = render_planning_html(replace(model, projects=projects))
+        nav = html[html.index('<nav class="rail"'):html.index("</nav>")]
+        assert nav.index('href="#pj-0"') < nav.index('href="#sprint"')
+        assert nav.count('<li class="sep">') == 1 and nav.index('<li class="sep">') > nav.index('href="#pj-0"')
+        assert nav.rindex('<li') == nav.rindex('<li class="sep">')  # the sprint is the last entry
+
+
+def test_beyond_horizon_aria_label_does_not_say_by_beyond(tmp_path):
+    from em.plan.page import _spoken_finish
+    assert _spoken_finish({"p50": None, "p85": None}) == "no finish within 2 years in 50% or 85% of trials"
+    assert _spoken_finish({"p50": "2027-03-01", "p85": None}) == "50% by 2027-03-01, 85% not within 2 years"
+    model, _ = _build(tmp_path)
+    p = {**model.projects[0], "kind": "fixed_scope", "finish": {"p50": None, "p85": None, "p95": None}}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[0],)))
+    label = re.search(r'<svg class="chart fbar"[^>]*aria-label="([^"]*)"', html).group(1)
+    assert "no finish within 2 years" in label and "by beyond" not in label
+
+
+def test_forecast_strip_text_is_larger_on_phones_and_haloed():
+    from em.plan.page import CSS
+    assert re.search(r"@media \(max-width:600px\)\{[^@]*\.sheet svg\.fbar \.axis-label\{font-size:20px\}", CSS)
+    assert re.search(r"\.sheet svg\.fbar \.axis-label\{paint-order:stroke", CSS)

@@ -119,7 +119,7 @@ def test_forecast_bar_band_and_target():
 def test_forecast_bar_beyond_and_no_target():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=date(2027, 3, 1), p85=None)
     assert 'class="finish beyond"' in svg and "maybe beyond 2 years" in svg and '<line class="target"' not in svg
-    assert "finish beyond 2 years" in forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=None)
+    assert "→ no finish within 2 years" in forecast_bar(label="f", today=date(2026, 11, 30), target=None, p50=None, p85=None)
 
 
 def test_burnup_lines_and_gap():
@@ -167,14 +167,84 @@ def _w(svg: str, cls: str) -> float:
 
 def test_forecast_bar_beyond_shows_zone_label_and_target():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=None, p85=None)
-    assert 'class="finish beyond"' in svg and "finish beyond 2 years" in svg
+    assert 'class="finish beyond"' in svg and "→ no finish within 2 years" in svg
     assert '<line class="target"' in svg and "2027-01-15" in svg and _coords_inside(svg)
-    assert _w(svg, "finish beyond") > 100
+
+
+def test_forecast_bar_no_finish_is_an_arrow_at_the_right_edge_not_a_bar_after_the_target():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=None, p85=None)
+    arrow = re.search(r'<path class="finish beyond" d="M([\d.]+) [\d.]+ H[\d.]+ L([\d.]+) ', svg)
+    tx = float(re.search(r'<line class="target" x1="([\d.]+)"', svg).group(1))
+    assert float(arrow.group(1)) > tx + 50 and float(arrow.group(2)) == 472.0  # far past the target, ends at the axis end
+    assert '<rect class="finish beyond"' not in svg and 'class="break"' in svg  # the scale break stays
+    assert ">→ no finish within 2 years<" in svg and 'text-anchor="end"' in svg
+    full = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                        p50=date(2027, 1, 8), p85=date(2027, 1, 20), full=(None, None))
+    assert ">full scope: → no finish within 2 years<" in full and full.count('class="finish beyond"') == 1
+
+
+def _label_boxes(svg: str) -> list[tuple[float, float, float, str]]:
+    """(x0, x1, baseline, text) of every label, at 10.8 units a character."""
+    out = []
+    for x, y, anc, body in re.findall(r'<text class="axis-label" x="([\d.]+)" y="([\d.]+)" '
+                                      r'text-anchor="(\w+)">([^<]*)</text>', svg):
+        w, x = 10.8 * len(body), float(x)
+        x0 = x - w / 2 if anc == "middle" else x - w if anc == "end" else x
+        out.append((x0, x0 + w, float(y), body))
+    return out
+
+
+def _no_overlaps(svg: str) -> None:
+    boxes = _label_boxes(svg)
+    for i, a in enumerate(boxes):
+        assert a[0] >= 7.9 and a[1] <= 472.1, a  # clamped to the chart
+        for b in boxes[i + 1:]:
+            if abs(a[2] - b[2]) < 20:  # same row (a line is 22 apart)
+                assert a[1] <= b[0] or b[1] <= a[0], (a, b)
+
+
+def test_forecast_bar_labels_stay_inside_and_apart_in_the_crowded_cases():
+    t = date(2026, 12, 7)
+    cases = [
+        dict(target=date(2027, 1, 15), p50=date(2027, 1, 8), p85=date(2027, 1, 20), name="MVP",
+             full=(date(2027, 2, 22), date(2027, 3, 20))),
+        dict(target=date(2027, 1, 15), p50=date(2027, 1, 8), p85=date(2027, 1, 20), name="MVP", full=(None, None)),
+        dict(target=date(2026, 12, 21), p50=date(2027, 1, 8), p85=date(2027, 1, 20)),
+        dict(target=date(2028, 9, 1), p50=date(2028, 8, 1), p85=date(2028, 12, 20), name="MVP",
+             full=(date(2028, 12, 1), date(2029, 1, 20))),
+        dict(target=date(2027, 1, 15), p50=None, p85=None, name="MVP", full=(None, None)),
+        dict(target=date(2026, 12, 9), p50=date(2026, 12, 9), p85=date(2026, 12, 9)),
+        dict(target=date(2027, 1, 15), p50=date(2027, 2, 1), p85=None),
+    ]
+    for c in cases:
+        _no_overlaps(forecast_bar(label="f", today=t, **c))
+
+
+def test_forecast_bar_range_label_is_centred_on_its_own_bar_and_clamped():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 20), full=(date(2027, 2, 22), date(2027, 3, 20)))
+    rects = {c: re.search(rf'<rect class="{c}" x="([\d.]+)" [^>]*width="([\d.]+)"', svg) for c in ("finish", "finish full")}
+    boxes = {b[3]: b for b in _label_boxes(svg)}
+    for key, cls in (("MVP likely 2027-01-08", "finish"), ("full scope: likely 2027-02-22", "finish full")):
+        x0, w = float(rects[cls].group(1)), float(rects[cls].group(2))
+        b = boxes[key]
+        assert abs((b[0] + b[1]) / 2 - (x0 + w / 2)) < 1 or b[0] == 8.0 or b[1] == 472.0
+    assert ">MVP likely 2027-01-08<" in svg and ">almost certainly 2027-01-20<" in svg
+
+
+def test_forecast_bar_target_line_starts_below_the_label_rows_and_labels_have_a_halo():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 20))
+    top = float(re.search(r'<line class="target" x1="[\d.]+" y1="([\d.]+)"', svg).group(1))
+    rows = [b[2] for b in _label_boxes(svg) if b[3].startswith(("MVP", "almost"))]
+    assert top > max(rows)  # the line begins under the last label row, so it never crosses a range label
+    from em.render import CSS
+    assert re.search(r"\.chart\.fbar \.axis-label\{[^}]*paint-order:stroke", CSS)
 
 
 def test_forecast_bar_p50_only_label():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), p50=date(2027, 2, 1), p85=None)
-    assert "likely 2027-02-01, maybe beyond 2 years" in svg and _coords_inside(svg)
+    assert ">likely 2027-02-01,<" in svg and ">maybe beyond 2 years<" in svg and _coords_inside(svg)
 
 
 def test_forecast_bar_zero_spread_marker():
@@ -215,9 +285,8 @@ def test_forecast_bar_full_scope_is_a_lighter_second_range_under_the_main_one():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
                        p50=date(2027, 1, 8), p85=date(2027, 1, 20),
                        full=(date(2027, 2, 22), date(2027, 3, 20)))
-    assert 'class="finish"' in svg and 'class="finish full"' in svg and ">MVP likely 2027-01-08" in svg
-    assert ">full scope: likely 2027-02-22 · almost certainly 2027-03-20<" in svg and _coords_inside(svg)
-    assert 'viewBox="0 0 480 96"' in svg
+    assert 'class="finish"' in svg and 'class="finish full"' in svg and ">MVP likely 2027-01-08<" in svg
+    assert ">full scope: likely 2027-02-22<" in svg and ">almost certainly 2027-03-20<" in svg and _coords_inside(svg)
     assert "full" not in forecast_bar(label="f", today=date(2026, 11, 30), target=None,
                                       p50=date(2027, 1, 8), p85=date(2027, 1, 20)).replace("finish", "")
 
@@ -225,7 +294,7 @@ def test_forecast_bar_full_scope_is_a_lighter_second_range_under_the_main_one():
 def test_forecast_bar_full_scope_beyond_and_tick():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
                        p50=date(2027, 1, 8), p85=date(2027, 1, 8), full=(None, None))
-    assert "full scope: beyond 2 years" in svg and 'class="finish-tick"' in svg and _coords_inside(svg)
+    assert "full scope: → no finish within 2 years" in svg and 'class="finish-tick"' in svg and _coords_inside(svg)
 
 
 def test_burnup_end_labels_sit_right_of_the_lines_and_apart():
@@ -241,7 +310,7 @@ def test_forecast_bar_target_is_always_labelled_and_drawn_apart_from_the_finish_
     far = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 4, 15),
                        p50=date(2027, 4, 1), p85=date(2027, 4, 20))
     assert ">target 2027-04-15<" in far and 'stroke-dasharray="4 3"' in far and "target-cap" not in far
-    assert re.search(r'<path class="target" d="M[\d.]+ 12.0 H', far)  # the cap above the bar
+    assert re.search(r'<path class="target" d="M[\d.]+ 46.0 H', far)  # the cap just above the bar
     near = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 12, 10),
                         p50=date(2027, 1, 8), p85=date(2027, 1, 20))
     assert ">target 2026-12-10<" in near and "· target" not in near and _coords_inside(far) and _coords_inside(near)
@@ -269,5 +338,5 @@ def test_forecast_bar_near_target_label_clears_today_and_sits_by_its_tick():
     svg = forecast_bar(label="f", today=date(2026, 12, 7), target=date(2026, 12, 21),
                        p50=date(2027, 1, 8), p85=date(2027, 1, 20))
     xs = {m[1]: float(m[0]) for m in re.findall(r'<text class="axis-label" x="([\d.]+)"[^>]*>([^<]*)</text>', svg)}
-    assert xs["2026-12-07"] == 8.0 and xs["target 2026-12-21"] > 8 + 9.2 * 10  # clear of today's label
+    assert xs["2026-12-07"] == 8.0 and xs["target 2026-12-21"] > 8 + 10.8 * 10  # clear of today's label
     assert "· target" not in svg and _coords_inside(svg)

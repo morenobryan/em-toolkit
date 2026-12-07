@@ -53,6 +53,8 @@ class MetricColour:
     yellow_above: float | None = None
     red_above: float | None = None
     bands: list[str | None] = field(default_factory=list)  # each point's DORA band, for band-judged metrics
+    spark_colours: list[str] = field(default_factory=list)  # each point's own colour, judged as of its period
+    period_start: str | None = None  # the latest row's start date (ISO), to date cycle columns
 
 
 @dataclass(frozen=True)
@@ -171,7 +173,8 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
     sheet = dict(spark_periods=[r.period for r in closed[-SPARKLINE_LEN:]],
                  history=[(r.centre, r.lower, r.upper) for r in closed[-SPARKLINE_LEN:]],
                  role=ref.role, direction=ref.direction, yellow_above=ref.yellow_above, red_above=ref.red_above,
-                 bands=[r.band for r in closed[-SPARKLINE_LEN:]])
+                 bands=[r.band for r in closed[-SPARKLINE_LEN:]],
+                 period_start=closed[-1].period_start.date().isoformat() if closed else None)
     if not closed:
         return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark, **sheet)
     last = len(closed) - 1
@@ -183,6 +186,9 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
         return MetricColour(ref.id, "grey", f"Not updated since {r.period}", r.value, unit, r.n, r.period,
                             None, spark, limits, threshold, **sheet)
     colour, reason = _classify(ref, closed, last, today, cfg, unit)
+    start = max(0, len(closed) - SPARKLINE_LEN)
+    sheet["spark_colours"] = [_classify(ref, closed, j, _as_of(ref, closed[j], today), cfg, unit)[0]
+                              for j in range(start, last)] + [colour]
     first_seen = None
     if colour in ("red", "yellow"):
         j = last
@@ -215,10 +221,18 @@ def overall(areas: list[AreaColour]) -> tuple[Colour, int, int]:
     return _worst([a.colour for a in areas]), reds, yellows
 
 
+def previous_colour(m: MetricColour) -> str | None:
+    """The colour of the period before the latest one, when known."""
+    return m.spark_colours[-2] if len(m.spark_colours) >= 2 else None
+
+
 def is_recent(m: MetricColour) -> bool:
     """Ruling Q8: a red/yellow metric is recent when its colour was first seen in its own latest
-    coloured period (a week, a cycle or a follow-through/health-check snapshot week)."""
-    return m.first_seen is not None and m.first_seen == m.period
+    coloured period (a week, a cycle or a follow-through/health-check snapshot week), and it came from
+    calm (green, grey or no data): easing from red to yellow is not news."""
+    if m.first_seen is None or m.first_seen != m.period:
+        return False
+    return previous_colour(m) not in ("red", "yellow") or SEVERITY[previous_colour(m)] > SEVERITY[m.colour]
 
 
 def _entry_metric(area: AreaColour) -> tuple[MetricColour, bool]:
