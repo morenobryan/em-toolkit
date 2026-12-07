@@ -64,7 +64,7 @@ CUT_WHAT = {"mvp": "Chance for the MVP items", "will": "Chance for the items abo
 GROWTH_ERROR = "Enter 0 or more; the what-if keeps the last valid value."
 CHANCE_TEXT = {"fixed_scope": "Chance all scope is done by the target",
                "fixed_date": "Chance the MVP is done by the target"}
-BAND_TEXT = {"will": "will make it", "coin": "coin flip", "wont": "won't make it"}
+BAND_TEXT = {"will": "will make it", "coin": "uncertain", "wont": "won't make it"}
 SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over-committed",
                "no_candidates": "no candidates yet", "no_history": "no history yet"}
 BEYOND = "beyond 2 years"
@@ -270,7 +270,7 @@ def render_planning_json(model: PlanningModel) -> str:
 # --------------------------------------------------------------------------- html
 
 CSS = CSS_BASE + """
-.lede{color:var(--muted);max-width:72ch;margin:0 0 var(--s3)}
+.lede{color:var(--muted);max-width:58ch;margin:0 0 var(--s3)}
 .lede:last-of-type{margin-bottom:var(--s7)}
 section.project,section.sprint{margin:0 0 var(--s8);scroll-margin-top:var(--s5);min-width:0;color:var(--text)}
 section.project>header,section.sprint>header{display:flex;align-items:center;gap:var(--s4);flex-wrap:wrap;margin:0 0 var(--s2)}
@@ -447,7 +447,7 @@ def _tag(colour: str, word: str) -> str:
 SPRINT_COLOUR = {"comfortable": "green", "stretch": "yellow", "over": "red"}
 
 
-def _sprint_card(s: dict) -> str:
+def _sprint_card(s: dict, projects: list[dict] = ()) -> str:
     cap = s["capacity"]
     label = sprint_label(s["cycle_number"], s["weeks"], s.get("days_left"))
     if cap["no_data"]:
@@ -488,7 +488,7 @@ def _sprint_card(s: dict) -> str:
         f'<span class="nowrap">{escape(s["end"])}</span> ({escape(label)})</p>'
         '<div class="sheet">'
         f'<div>{big}{action}{meta}'
-        f'{_unit_line(s)}'
+        f'{sprint_unit_line(s, projects)}'
         + ("" if s["status"] == "no_candidates" and s["low"] is not None else  # said in the line above
            f'<p>Pulled in: {pulled} · <b>{escape(SPRINT_TEXT[s["status"]])}</b></p>') +
         f'<p class="meta">Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p></div>'
@@ -506,24 +506,54 @@ def sprint_verb(status: str) -> str:
     return "Room for" if status == "no_candidates" else "Commit"
 
 
-def unit_sentence(unit: str, reason: str) -> str:
+def unit_sentence(unit: str, reason: str, lead: str = "Counted in") -> str:
     """Why the page counts in items or points, from em.plan.history.choose_unit's terse reason."""
     reason = (reason or "").removeprefix(f"{unit}: ")  # the reason repeats the unit; say it once
-    head = f"Counted in {unit}"
+    head = f"{lead} {unit}"
     if reason == "requested":
         return f"{head} ({UNIT_REQUESTED})"
     if reason.startswith("not enough backtests"):
         return f"{head}: {UNIT_NOT_ENOUGH}"
     m = re.fullmatch(r"(points not better calibrated|better calibrated) \((\d+)% vs (\d+)%\)", reason)
-    if m:  # history's terse "(points vs items)"
+    if m:  # history's terse "(points vs items)": how often the 85% forecasts came true, per unit
         pts, items = int(m.group(2)), int(m.group(3))
-        shown = f"points {pts}%, items {items}%"
+        came = f"forecasts in {{}} came true {{}}% of the time"
+        past = f"on past projects, {came.format('items', items)} and in story points {pts}%" if unit == "items" \
+            else f"on past projects, {came.format('story points', pts)} and in items {items}%"
         if m.group(1) == "better calibrated":
-            return f"{head}: on past projects story points came closer to the {UNIT_AIM}% aim ({shown})"
+            return f"{head}: {past}; points sat closer to the {UNIT_AIM}% aim"
         gap = abs(pts - UNIT_AIM) - abs(items - UNIT_AIM)
-        how = "less accurate" if gap > 0 else "no more accurate" if gap == 0 else "not clearly more accurate"
-        return f"{head}: on past projects story points were {how} ({shown}, against an {UNIT_AIM}% aim)"
+        close = (f"items sat closer to the {UNIT_AIM}% aim" if gap > 0
+                 else f"both sat equally close to the {UNIT_AIM}% aim" if gap == 0
+                 else f"points sat only slightly closer to the {UNIT_AIM}% aim, not enough to switch")
+        return f"{head}: {past}; {close}"
     return f"{head}: {reason}" if reason else head
+
+
+def sprint_unit_line(s: dict, projects: list[dict]) -> str:
+    """The sprint's unit and why. The sprint always picks its own unit from the backtests, while a project
+    follows its own tracked `unit` setting, so the two can differ; when they do, say so and why."""
+    text = unit_sentence(s["unit"], s["unit_reason"], "The sprint is counted in")
+    other = sorted({p["unit"] for p in projects if p["inputs"] and p["unit"] != s["unit"]})
+    for u in other:
+        why = [p["unit_reason"] for p in projects if p["inputs"] and p["unit"] == u]
+        by = f", as {UNIT_REQUESTED}" if all(w.removeprefix(f"{u}: ") == "requested" for w in why) else ""
+        text += f". Projects use {u}{by}" if len(other) == 1 else f". Some projects use {u}{by}"
+    return f'<p class="meta">{escape(text)}</p>'
+
+
+def _note_text(note: str, open_items: int) -> str:
+    """The plan's own notes, as said on the page. "estimate coverage N%" is hidden at 100% and below that says
+    what the forecast does: an item with no estimate is counted at the team's median points (forecasts.size)."""
+    m = re.fullmatch(r"estimate coverage (\d+)%", note)
+    if not m:
+        return note
+    pct = int(m.group(1))
+    if pct >= 100 or not open_items:
+        return ""
+    missing = open_items - round(pct / 100 * open_items)
+    return (f"{missing} of {open_items} items have no estimate; "
+            "the forecast counts them at the median size")
 
 
 def _unit_line(d: dict) -> str:
@@ -655,7 +685,7 @@ def _default_cut(p: dict) -> tuple[str, int, float | None]:
 
 def iso_echo(target: str | None) -> str:
     """The chosen date as year-month-day beside the locale-formatted date input; whatif.js does the same."""
-    return f"= {target}" if target else "no date"
+    return f"ISO {target}" if target else "no date"
 
 
 def cut_text(label: str, chance: float | None) -> str:
@@ -672,7 +702,7 @@ BAND_MARKS = ('<span class="mk" aria-hidden="true">' + status_mark("green").repl
 def band_key(p: dict) -> str:
     """The three band words and their ranges, in plain words, from the thresholds the page uses."""
     hi, lo = p["inputs"].get("band_high", 0.85), p["inputs"].get("band_low", 0.40)
-    return (f"Will make it: {hi:.0%} or more · coin flip: {lo:.0%} to {hi:.0%} · "
+    return (f"Will make it: {hi:.0%} or more · uncertain: {lo:.0%} to {hi:.0%} · "
             f"won’t make it: under {lo:.0%}")
 
 
@@ -748,13 +778,13 @@ def _whatif(i: int, p: dict) -> str:
            f'<button type="button" data-reset>{RESET_CUT}</button></p>' if p["issues"] else "")
         + '</div>')
     date_view = f'<div class="out-date">{_ranked(p)}</div>'
-    notes = "".join(f'<p class="note">{escape(n)}</p>' for n in p["notes"])
+    notes = "".join(f'<p class="note">{escape(n)}</p>' for n in map(lambda n: _note_text(n, len(p["issues"])), p["notes"]) if n)
     return head + controls + scope + date_view + _unit_line(p) + notes + f'<p class="meta">{LINK_NOTE}</p></details>'
 
 
 def _body(model: PlanningModel) -> str:
     """Sprint and projects, the projects first when any of them is off track or at risk."""
-    sprint = f"{_sprint_card(model.sprint)}\n"
+    sprint = f"{_sprint_card(model.sprint, model.projects)}\n"
     projects = f"{_projects(model.projects, model.burnups)}\n"
     urgent = any(p["status"] in ("off_track", "at_risk") for p in model.projects)
     return projects + sprint if urgent else sprint + projects

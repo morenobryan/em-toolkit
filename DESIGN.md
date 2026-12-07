@@ -34,9 +34,9 @@ colors:
   muted-dark: "#a7aeaa"
   text-dark: "#e9ebe7"
   red-dark: "#ff8a80"
-  red-soft-dark: "#43221e"
+  red-soft-dark: "#4a1d19"
   amber-dark: "#e8b04a"
-  amber-soft-dark: "#3a3018"
+  amber-soft-dark: "#4a3d14"
   green-dark: "#7cc49a"
   rail-mark-red: "#ff9b8f"
   rail-mark-amber: "#f2c25c"
@@ -345,3 +345,6 @@ VP and Learning tables sit in a 6px sheet with fixed layout, a warm header band 
 - DORA-judged rows whose band edges can't be drawn as value zones (DORA 2024 change failure rate) shade each week by the band it was judged in; the dashboard uses the built-in DORA 2024 table when a team has none.
 - Observation lines break at missing periods; only a point in the latest period takes the status colour; grey rows show their last value muted with its week.
 - Forecast bars: the target is a dashed, capped line labelled "target {date}", drawn under the ranges and haloed labels; fixed-date projects draw the MVP range as the main mark and full scope in its own lighter lane. Burn-up end labels carry the unit.
+- Week columns come from the ISO calendar (a 53-week year keeps W53; January continues from it). A latest value newer than the sheet's last column is pinned at the right edge in its status colour and the row says so. Far outliers are clipped to the edge as hollow points so the zones stay readable.
+- Address first ranks red before yellow, then by weight, red metrics, flagged metrics, recency and config order, and says so in one line; the rail follows the same order.
+- The score box counts problems on every page: on the VP page it is the behind-most count (calm areas show 0), with "better" and "within" in the sub-line.

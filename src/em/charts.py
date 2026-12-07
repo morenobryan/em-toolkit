@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from datetime import date, timedelta
 
@@ -274,21 +275,22 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
                 parts.append(f'<rect class="finish full" x="{f0:.1f}" y="{fy:.1f}" width="{f1 - f0:.1f}" height="14.0"/>')
                 parts.append(top_label(f"full scope: likely {fp50.isoformat()} · almost certainly {fp85.isoformat()}",
                                        f0, f1, fy - 4))
-    # The target label is centred on the target, so it needs room each side; when that would reach the
-    # "today" label at the left, one combined label carries both dates.
-    near = target is not None and (target <= today or x(target) < 200)
+    # The target label sits under the target tick in every mode, centred on it. When that would run into the
+    # "today" label at the left origin, it moves right to start just after it.
     if target is not None:
         tx = x(target)
         # drawn under every range and label (second, after the axis), so the haloed labels stay legible
         parts.insert(1, f'<line class="target" x1="{tx:.1f}" y1="12.0" x2="{tx:.1f}" y2="{ay + 4:.1f}" '
                         f'stroke-dasharray="4 3"/>')
         parts.insert(2, f'<path class="target" d="M{tx - 5:.1f} 12.0 H{tx + 5:.1f}"/>')  # the cap
-    if near:
-        parts.append(text(pad, ytx, "start", f"{today.isoformat()} · target {target.isoformat()}"))
-    else:
-        parts.append(text(pad, ytx, "start", today.isoformat()))
-        if target is not None:
-            parts.append(top_label_at(f"target {target.isoformat()}", tx, ytx))
+    parts.append(text(pad, ytx, "start", today.isoformat()))
+    if target is not None:
+        body = f"target {target.isoformat()}"
+        clear = pad + 9.2 * len(today.isoformat()) + 12  # first x the target label may start at
+        if tx - 9.2 * len(body) / 2 < clear:
+            parts.append(text(min(clear, right - 9.2 * len(body)), ytx, "start", body))
+        else:
+            parts.append(top_label_at(body, tx, ytx))
     return _svg("fbar", width, height, label, "".join(parts))
 
 
@@ -334,7 +336,10 @@ def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], sco
         body = (f'<polygon class="gap" points="{pts(sc + dn[::-1])}"/>'
                 f'<polyline class="scope" points="{pts(sc)}"/>'
                 f'<polyline class="done" points="{pts(dn)}"/>')
-    first, last = escape(weeks[idx[0]]), escape(weeks[idx[-1]])
+    def wk(w: str) -> str:  # "2026-W35" reads "W35"; the year is in the caption's date range
+        return escape(re.sub(r"^\d{4}-(?=W\d)", "", str(w)))
+
+    first, last = wk(weeks[idx[0]]), wk(weeks[idx[-1]])
     by = height - 4
     body += f'<text class="axis-label" x="{left:.1f}" y="{by:.1f}" text-anchor="start">{first}</text>'
     if len(idx) > 1:
@@ -361,6 +366,7 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
               bad: str | None = None, yellow_above: float | None = None, red_above: float | None = None,
               bands: Sequence[tuple[float | None, float | None, int]] | None = None,
               column_bands: Sequence[str | None] | None = None, last_is_latest: bool = True,
+              overhang: float | None = None,
               slots: int = 12, width: int = 400, height: int = 64) -> str:
     """One observation-sheet row. `values` and `history` are already placed in their `slots` columns (None
     for an empty column). The shading follows the rule that judged the metric (`kind`):
@@ -383,9 +389,13 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
     if kind == "rating":
         d0, d1 = -0.3, 2.3
     else:
-        nums = [v for _, v in pts]
+        nums = [v for _, v in pts] + ([_fin(overhang)] if _fin(overhang) is not None else [])
         if kind == "xmr":
-            nums += [x for h in hist if h for x in (_fin(h[1]), _fin(h[2])) if x is not None]
+            lims = [x for h in hist if h for x in (_fin(h[1]), _fin(h[2])) if x is not None]
+            if lims:  # an outlier far past the limits would squash the zones: clip it to the edge instead
+                lo_l, hi_l = min(lims), max(lims)
+                reach = (hi_l - lo_l) or abs(hi_l) or 1.0
+                nums = [v for v in nums if lo_l - reach <= v <= hi_l + reach] + lims
         if kind == "threshold":
             nums += [x for x in (_fin(yellow_above), _fin(red_above)) if x is not None]
         if not nums:
@@ -465,6 +475,10 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
         run.append((i, v))
     for k, (i, v) in enumerate(pts):
         last = k == len(pts) - 1 and last_is_latest
-        body.append(f'<circle class="{"pt last " + status if last else "pt"}" cx="{(i + 0.5) * cw:.1f}" cy="{y(v):.1f}" '
-                    f'r="{5 if last else 3}"/>')
+        clipped = not d0 <= v <= d1  # drawn at the edge, hollow, so the clip is visible
+        cls = ("pt last " + status if last else "pt") + (" clip" if clipped else "")
+        body.append(f'<circle class="{cls}" cx="{(i + 0.5) * cw:.1f}" cy="{y(v):.1f}" r="{5 if last else 3}"/>')
+    oh = _fin(overhang)
+    if oh is not None:  # the latest value belongs to a period after the last column: pinned at the right edge
+        body.append(f'<circle class="pt last {status} over" cx="{width - 4:.1f}" cy="{y(oh):.1f}" r="5"/>')
     return _svg("obs", width, height, label, "".join(body))

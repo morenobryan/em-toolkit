@@ -191,7 +191,7 @@ function sprintWhatIf(inp, outDays) {
 
 /* ---- page wiring (browser only) ---- */
 
-var BAND_TEXT = { will: "will make it", coin: "coin flip", wont: "won't make it" };
+var BAND_TEXT = { will: "will make it", coin: "uncertain", wont: "won't make it" };
 var FINISH_ALL_BEYOND = "Finish: beyond 2 years in every trial";
 var BEYOND_TARGET = "target beyond the forecast horizon";
 var SPRINT_TEXT = { comfortable: "comfortable", stretch: "stretch", over: "over-committed",
@@ -250,7 +250,7 @@ function histogram(sim, today, target) {
 /* All three finish percentiles past 2 years: say so once. */
 function finishAllBeyond(finish) { return finish.every(function (w) { return w === null; }); }
 /* The chosen date as yyyy-mm-dd beside the locale-formatted date input. */
-function isoEcho(target) { return target ? "= " + target : "no date"; }
+function isoEcho(target) { return target ? "ISO " + target : "no date"; }
 
 function setText(box, sel, text) { var e = box.querySelector(sel); if (e) e.textContent = text; }
 

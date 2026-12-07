@@ -43,7 +43,8 @@ FOOTER = "Company range = middle half of {n} teams measured the same way. Teams 
 NOT_ENABLED = "Company comparison not enabled"
 FOCUS_TITLE = "What we're working on"
 LEGEND = "Arrows = direction over the window, ours and the company median's"
-KEY = STRIP_KEY
+KEY = STRIP_KEY + " · each bar is scaled to its own row"
+OURS_KEY = "Ours = our median over the last {n} weeks"
 
 VP_CSS = """.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0}.vp th:first-child{width:30%}
 .vp th,.vp td{text-align:left;padding:var(--s4) 16px;border-top:1px solid var(--line);vertical-align:top}
@@ -51,7 +52,7 @@ VP_CSS = """.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0}
 .vp tbody th{font-size:1.0625rem}
 .vp tbody tr:first-child>*{border-top:0}
 .vp tr.worse{background:var(--red-soft)}
-.vp td.val{font-size:1.125rem;font-weight:800;line-height:1.25}
+.vp td.val{font-size:1.125rem;font-weight:800;line-height:1.3}
 .vp td.val .trend{font-size:.875rem;font-weight:400;line-height:1.5;margin-top:2px}
 .vp td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}
 .vp td.rng span{display:inline-block;vertical-align:middle}
@@ -335,7 +336,7 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
                   f'data-built="{escape(stamp(model["built_at"], tz))}"></p>')
     ours_only = not model["enabled"]
     note = (f'<p class="meta">{NOT_ENABLED}</p>\n' if ours_only
-            else f'<p class="meta legend">{escape(LEGEND)}</p>\n<p class="meta key">{escape(KEY)}</p>\n')
+            else f'<p class="meta legend">{escape(LEGEND)}</p>\n<p class="meta key">{escape(OURS_KEY.format(n=model["window_weeks"]))} · {escape(KEY)}</p>\n')
     if not ours_only and model.get("excluded_teams"):
         note += f'<p class="meta">{escape(excluded_text(model["excluded_teams"]))}</p>\n'
     company = ""
@@ -365,10 +366,11 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
         entries = []
         for i, a in enumerate(model["areas"]):
             n, b = _attention(a), _better(a)
-            colour, mark, count, sub = ("red", status_mark("red"), str(n), "behind") if n else \
-                ("green", status_mark("green"), str(b), "better") if b else ("grey", "", "–", "within")
-            entries.append(rail_entry(href=f"#area-{i}", colour=colour, mark=mark, count=count,
-                                      sub=f"{count} {sub}" if count != "–" else "within range",
+            w = sum(1 for m in a["metrics"] if m["position"] == "Within range")
+            # the box counts metrics behind most teams, like every other page's box counts problems
+            sub = " · ".join(x for x in (f"{b} better" if b else "", f"{w} within" if w else "") if x) or "none behind"
+            entries.append(rail_entry(href=f"#area-{i}", colour="red" if n else "grey",
+                                      mark=status_mark("red") if n else "", count=str(n), sub=sub,
                                       icon_name=area_id(a["area"]), label=a["area"], spoken=_spoken(n, b)))
         summary_html = _summary(counts)
     skipped = model.get("uncompared_areas") or 0
@@ -379,7 +381,7 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
               if model["footer_n"] and not ours_only else "")
     foot = f"{asof}{('<br>' + company.removeprefix(' · ')) if company else ''}<br>Built {stamp_html(model['built_at'], tz)}"
     nav = rail(team=model["team"], page="Team comparison", verdict=verdict, summary=_short_summary(counts) if not ours_only else title, entries=entries,
-               pages=page_list("vp", page_urls), caption=("Behind most (red) or better than most (green), per area" if not ours_only else ""),
+               pages=page_list("vp", page_urls), caption=("Metrics behind most teams, per area" if not ours_only else ""),
                label="Areas", foot=foot)
     return (
         "<!doctype html>\n"

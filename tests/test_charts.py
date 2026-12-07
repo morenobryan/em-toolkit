@@ -124,7 +124,7 @@ def test_forecast_bar_beyond_and_no_target():
 
 def test_burnup_lines_and_gap():
     svg = burnup_chart(label="b", weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1, 3, 3], scope=[4, 5, 7])
-    assert all(s in svg for s in ('class="gap"', 'class="scope"', 'class="done"', ">2026-W40<", ">2026-W42<"))
+    assert all(s in svg for s in ('class="gap"', 'class="scope"', 'class="done"', ">W40<", ">W42<"))
     assert _coords_inside(svg)
 
 
@@ -153,7 +153,7 @@ def test_charts_are_deterministic():
 def test_forecast_bar_target_not_after_today_has_no_colliding_labels():
     svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 11, 20),
                        p50=date(2026, 12, 10), p85=date(2026, 12, 20))
-    assert svg.count("2026-11-30") == 1 and "today" not in svg and "· target 2026-11-20" in svg and _coords_inside(svg)
+    assert svg.count("2026-11-30") == 1 and "today" not in svg and ">target 2026-11-20<" in svg and _coords_inside(svg)
 
 
 def test_forecast_bar_p85_without_p50_still_draws_the_finish():
@@ -244,7 +244,7 @@ def test_forecast_bar_target_is_always_labelled_and_drawn_apart_from_the_finish_
     assert re.search(r'<path class="target" d="M[\d.]+ 12.0 H', far)  # the cap above the bar
     near = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 12, 10),
                         p50=date(2027, 1, 8), p85=date(2027, 1, 20))
-    assert "· target 2026-12-10<" in near and _coords_inside(far) and _coords_inside(near)
+    assert ">target 2026-12-10<" in near and "· target" not in near and _coords_inside(far) and _coords_inside(near)
 
 
 def test_forecast_bar_full_scope_has_its_own_lane_on_the_same_axis():
@@ -263,3 +263,11 @@ def test_burnup_end_labels_carry_the_unit():
     assert ">done 1 point<" in burnup_chart(label="b", weeks=["w1", "w2"], done=[0, 1], scope=[4, 5], unit="points")
     ys = [float(y) for y in re.findall(r'class="axis-label end-label" x="[\d.]+" y="([\d.]+)"', svg)]
     assert abs(ys[0] - ys[1]) >= 22
+
+
+def test_forecast_bar_near_target_label_clears_today_and_sits_by_its_tick():
+    svg = forecast_bar(label="f", today=date(2026, 12, 7), target=date(2026, 12, 21),
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 20))
+    xs = {m[1]: float(m[0]) for m in re.findall(r'<text class="axis-label" x="([\d.]+)"[^>]*>([^<]*)</text>', svg)}
+    assert xs["2026-12-07"] == 8.0 and xs["target 2026-12-21"] > 8 + 9.2 * 10  # clear of today's label
+    assert "· target" not in svg and _coords_inside(svg)

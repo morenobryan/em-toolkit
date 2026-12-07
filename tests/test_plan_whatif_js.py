@@ -315,4 +315,4 @@ def test_finish_line_collapses_when_every_trial_is_beyond_two_years():
               "console.log(JSON.stringify([w.finishAllBeyond([null,null,null]), w.finishAllBeyond([3,null,null]),"
               "w.finishAllBeyond([3,5,9]), w.FINISH_ALL_BEYOND, w.isoEcho('2027-01-11'), w.isoEcho('')]))")
     out = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True).stdout)
-    assert out == [True, False, False, FINISH_ALL_BEYOND, "= 2027-01-11", "no date"]
+    assert out == [True, False, False, FINISH_ALL_BEYOND, "ISO 2027-01-11", "no date"]
