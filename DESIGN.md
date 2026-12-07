@@ -220,7 +220,7 @@ The system refuses the card-grid analytics dashboard and the stacked-tile page. 
 **Key Characteristics:**
 - Aubergine shell rail (300px) on every page; a sticky top strip on phones.
 - Chart-paper sheets (surface on warm bg, 1px strong line, 6px corners) with fixed week columns.
-- Zone tints behind observation lines: clear inside the normal range, amber-soft outside it, red-soft past a set limit.
+- Zone tints behind observation lines follow the rule that judged the metric, on the worse side only: amber-soft near a limit, red-soft past it (XmR limits per period, set limits, DORA medium and low bands, health-check ratings).
 - Status is always a shape plus a word: diamond, triangle, dot, dashed ring.
 - One typeface, three weights (400, 700, 800), tabular figures throughout.
 - Flat: no drop shadows; depth is the shell against the ground and the sheet against the ground.
@@ -235,7 +235,7 @@ A warm paper neutral ground, an aubergine shell, and four status hues that appea
 
 ### Secondary (status)
 - **Trigger Red** (red / red-soft): red status marks, the threshold line on observation charts, error text. red-soft is the trigger zone tint and the background of worse-than-range rows on the VP table.
-- **Watch Amber** (amber / amber-soft): yellow status marks and the stale-data banner rule. amber-soft is the watch zone tint (outside the normal range).
+- **Watch Amber** (amber / amber-soft): yellow status marks and the stale-data banner rule. amber-soft is the watch zone tint (near a limit, a yellow limit band, a medium DORA band, a yellow rating).
 - **Steady Green** (green / green-soft): the green mark only. Green status words render in muted text; the dot alone carries the hue.
 - **Not-enough-data Grey** (grey): the dashed-ring mark. Same value as muted.
 
@@ -308,7 +308,7 @@ The one boxed element. A 52px by 36px tile with 4px corners holding a status mar
 A 12px SVG shape paired with a word in 700: diamond with a cut-out exclamation for red, triangle for yellow, dot for green, dashed ring for grey. The words differ by page (Red/Yellow/Green/Grey; off track/at risk/on track; Needs attention/Within range/Better than most) while the shapes stay fixed. Green words render in muted ink; only the dot is green.
 
 ### Observation sheet (signature)
-A surface sheet with a warm column-header band and one row per metric, at least 96px tall. The chart cell is bordered left and right and draws, in order: zone tints (amber-soft outside the normal range, red-soft past a threshold or for a health-check rating of 0), a dashed red threshold line, faint week column rules, a 1.75px ink line, 3px range-edge points, and a 5px final point in its status colour. Calm metrics fold into a "N more metrics within normal range" details row at the foot of the sheet; an area with nothing to show is just a ruled details line. A zone key (normal range, outside normal range, past a set limit or rated red) precedes the first sheet.
+A surface sheet with a warm column-header band and one row per metric, at least 96px tall. The chart cell is bordered left and right and draws, in order: zone tints by the judging rule on the worse side only (XmR: per column from that period's own limits, amber-soft from half-way to the limit, red-soft past it, with a dotted range-edge centre line for the usual level; set limits: amber-soft above the yellow limit and red-soft above the red one, each with a dashed line in its own colour; DORA bands: medium amber-soft, low red-soft; ratings: 1 amber-soft, 0 red-soft), faint period column rules, a 1.75px ink line, 3px range-edge points, and a 5px final point in its status colour. Every point sits under its own period's column; a row of another cadence (a weekly count in a cycle sheet) keeps its own last 12 points and says so. On phones each chart carries first, middle and last week labels. Calm metrics fold into a "N more metrics within normal range" details row at the foot of the sheet; an area with nothing to show is just a ruled details line. A zone key (within the normal range, near the limit or rated yellow, past the limit or rated red, usual level) precedes the first sheet, and each sheet header repeats a two-swatch key.
 
 ### Address first
 A ruled ordered list: 2px ink top rule, rows of 24px padding split by strong rules. Each row is a grid of a large muted rank numeral, the area with its icon, the metric and its reason, and the value (1.75rem 800) with a short status note. On phones the rank column narrows to 36px and the value moves beside the area.
@@ -337,3 +337,11 @@ VP and Learning tables sit in a 6px sheet with fixed layout, a warm header band 
 - **Don't** convey status by colour alone, or colour a status word green.
 - **Don't** introduce a second typeface or weights beyond 400, 700 and 800.
 - **Don't** name or rank individuals anywhere in the visual system; every figure is team-level.
+
+### Changes from the final critique rounds
+- Comparison pages say "Behind most" (worse than most teams); "needs attention" is reserved for the team's own judgement. "Within range" carries a muted dash, never the green dot; rows with no company comparison say "Not compared".
+- Rail entries speak their status and count to screen readers, sit under a one-line caption saying what the count is, and the dashboard rail links to "Learning from other teams". The rail summary is a short count line, never a copy of the h1.
+- Metric rows carry stable anchors (`m-<metric id>`); Address-first metric names link to them.
+- DORA-judged rows whose band edges can't be drawn as value zones (DORA 2024 change failure rate) shade each week by the band it was judged in; the dashboard uses the built-in DORA 2024 table when a team has none.
+- Observation lines break at missing periods; only a point in the latest period takes the status colour; grey rows show their last value muted with its week.
+- Forecast bars: the target is a dashed, capped line labelled "target {date}", drawn under the ranges and haloed labels; fixed-date projects draw the MVP range as the main mark and full scope in its own lighter lane. Burn-up end labels carry the unit.

@@ -83,7 +83,7 @@ def dashboard_build(
 ) -> None:
     """Build the self-contained team-health page (with --json: print the model, write no file)."""
     from em.dashboard_config import load_health
-    from em.compute import BANDS_FILE
+    from em.compute import BANDS_FILE, DEFAULT_BANDS
     from em.health.page import build_model, render_html, render_json
     from em.stats.bands import load_bands
     if out is None and not json_out:
@@ -105,7 +105,8 @@ def dashboard_build(
                    err=True)
         learning = None
     try:  # DORA band strips are optional: no bands file, no strips
-        bands = load_bands(Path(config) / BANDS_FILE)
+        own = Path(config) / BANDS_FILE
+        bands = load_bands(own if own.exists() else DEFAULT_BANDS)  # the built-in DORA 2024 table
     except (OSError, ValueError, yaml.YAMLError):
         bands = None
     model = build_model(store, teams[0][1], health, catalogue, now_or(now), holidays, learning=learning,

@@ -56,6 +56,7 @@ VP_CSS = """.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0}
 .vp td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}
 .vp td.rng span{display:inline-block;vertical-align:middle}
 .vp td[data-label=Position]{font-weight:700;white-space:nowrap}
+.vp td.none,.vp .dash{color:var(--muted);font-weight:400}.vp .dash{margin-right:2px}
 .vp .sub.worse{color:var(--amber)}.vp td.why{color:var(--muted)}
 .vp tr.worse .sub.worse{color:var(--red)}
 .sub{color:var(--muted);font-size:.8125rem;font-weight:400}
@@ -113,6 +114,7 @@ class VpModel(PublicModel):
     footer_n: int | None
     company_data_as_of: datetime | None
     excluded_teams: int
+    uncompared_areas: int = 0  # a count only: area names (wellbeing, culture) never leave the team page
 
 
 def _entry(raw: dict, units: dict[str, str], better: str | None = None) -> VpMetric:
@@ -171,7 +173,8 @@ def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConf
         window_weeks=cfg.window_weeks, areas=areas, focus=[line.strip() for line in cfg.vp_page.focus if line.strip()],
         footer_n=max(sizes) if sizes else None,
         company_data_as_of=datetime.fromisoformat(company_as_of) if company_as_of else None,
-        excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0)
+        excluded_teams=int(report.get("excluded_teams") or 0) if enabled else 0,
+        uncompared_areas=sum(1 for a in health.areas if a.name not in {x.area for x in areas}) if enabled else 0)
 
 
 def vp_model(config_dir: Path, data_dir: Path, team: str | None,
@@ -219,22 +222,23 @@ def _row(m: dict, show_teams: bool = True) -> str:
     cycle = ' <span class="sub">per cycle</span>' if m["metric"] in PER_CYCLE else ""
     if m["metric"] in HINTS:
         cycle += f'<span class="hint">{escape(HINTS[m["metric"]])}</span>'
-    worse = ' class="worse"' if m.get("position") == "Needs attention" else ""
+    worse = ' class="worse"' if m.get("position") == "Behind most" else ""
     head = (f'<tr role="row"{worse}><th scope="row" role="rowheader">{escape(m["label"])}{cycle}</th>'
             f'<td role="cell" class="val" data-label="Ours">{ours}{arrow}</td>')
     if m["status"] == "ours_only":
         return head + "</tr>"
     if m["range"] is None:
-        span = 3 if show_teams else 2
-        return head + f'<td role="cell" colspan="{span}" class="why" data-label="Company">{escape(m["text"])}</td></tr>'
-    cls = {"Better than most": ' class="green"', "Needs attention": ' class="red"'}.get(m["position"], "")
+        span = 2 if show_teams else 1
+        return (head + f'<td role="cell" colspan="{span}" class="why" data-label="Company">{escape(m["text"])}</td>'
+                '<td role="cell" class="none" data-label="Position">Not compared</td></tr>')
+    cls = {"Better than most": ' class="green"', "Behind most": ' class="red"'}.get(m["position"], "")
     rng = fmt_range(*m["range"], m["metric"], m["unit"])
     # Within range is the quiet middle: its word alone, so the green dot means "better than most" only
-    mark = ({"Needs attention": status_mark("red"), "Better than most": status_mark("green")}.get(m["position"], "")
-            + " ").lstrip()
+    mark = ({"Behind most": status_mark("red"), "Better than most": status_mark("green")}.get(m["position"])
+            or '<span class="dash" aria-hidden="true">–</span>') + " "
     label = f'{m["label"]}: ours {html_lib.unescape(ours)}; company middle half {html_lib.unescape(rng)}'
     strip = range_strip(label=label, ours=m["ours"], bands=[(m["range"][0], m["range"][1], 3)],
-                        ours_status={"Needs attention": "red", "Better than most": "green"}.get(m["position"]))
+                        ours_status={"Behind most": "red", "Better than most": "green"}.get(m["position"]))
     teams = f'<td role="cell" data-label="Teams">{m["n_teams"]}</td>' if show_teams else ""
     return (head + f'<td role="cell" class="rng" data-label="Company range">{strip}<span>{rng}</span>'
             f'{better_note(m.get("better"))}</td>{teams}'
@@ -257,7 +261,7 @@ def _table(i: int, a: dict, ours_only: bool, show_teams: bool = True) -> str:
             f'<tbody role="rowgroup">{rows}</tbody></table></div></div></section>')
 
 
-POSITIONS = ("Needs attention", "Within range", "Better than most")
+POSITIONS = ("Behind most", "Within range", "Better than most")
 
 
 def _counts(model: dict) -> dict[str, int]:
@@ -275,21 +279,36 @@ def _plural(n: int, one: str, many: str) -> str:
 
 def _headline(counts: dict[str, int]) -> str:
     """The page's verdict in a sentence, worst first."""
-    n, better = counts["Needs attention"], counts["Better than most"]
+    n, better = counts["Behind most"], counts["Better than most"]
     if n:
-        return f'{_plural(n, "metric needs", "metrics need")} attention'
+        return f'{_plural(n, "metric", "metrics")} behind most teams'
     if better:
-        return f'Nothing needs attention; {_plural(better, "metric is", "metrics are")} better than most'
-    return "Nothing needs attention"
+        return f'Nothing behind most teams; {_plural(better, "metric", "metrics")} better than most'
+    return "Nothing behind most teams"
 
 
 def _attention(a: dict) -> int:
-    return sum(1 for m in a["metrics"] if m["position"] == "Needs attention")
+    return sum(1 for m in a["metrics"] if m["position"] == "Behind most")
+
+
+def _better(a: dict) -> int:
+    return sum(1 for m in a["metrics"] if m["position"] == "Better than most")
+
+
+def _spoken(behind: int, better: int) -> str:
+    """What a screen reader hears for an area's score box."""
+    if behind:
+        return f"{behind} {'metric' if behind == 1 else 'metrics'} behind most" + (f", {better} better than most" if better else "")
+    return f"none behind most, {better} better than most" if better else "none behind most"
+
+
+def _short_summary(counts: dict[str, int]) -> str:
+    return f'{counts["Better than most"]} better · {counts["Within range"]} within · {counts["Behind most"]} behind'
 
 
 def _summary(counts: dict[str, int]) -> str:
     """The status words with their marks and counts, worst first."""
-    marks = {"Needs attention": "red", "Better than most": "green"}
+    marks = {"Behind most": "red", "Better than most": "green"}
     parts = []
     for word, n in counts.items():
         mark = marks.get(word) if n else None  # a zero count needs no alarm colour
@@ -333,23 +352,34 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
     if ours_only:
         title, verdict = "Our values, without a company comparison", _tag("grey", "Not compared")
         entries = [rail_entry(href=f"#area-{i}", colour="grey", mark=status_mark("grey"), count="–",
-                              icon_name=area_id(a["area"]), label=a["area"]) for i, a in enumerate(model["areas"])]
+                              icon_name=area_id(a["area"]), label=a["area"], spoken="not compared")
+                   for i, a in enumerate(model["areas"])]
         summary_html = ""
     else:
         title = _headline(counts)
-        verdict = _tag("red", "Needs attention") if counts["Needs attention"] else _tag("green", "Within range")
+        better_all = counts["Better than most"]
+        # the green dot means "better than most" only; "Within range" is the quiet word with no mark
+        verdict = (_tag("red", "Behind most") if counts["Behind most"]
+                   else _tag("green", f"{better_all} better than most") if better_all
+                   else '<span class="st">Within range</span>')
         entries = []
         for i, a in enumerate(model["areas"]):
-            n = _attention(a)
-            colour = "red" if n else "green"
-            entries.append(rail_entry(href=f"#area-{i}", colour=colour, mark=status_mark(colour), count=str(n),
-                                      icon_name=area_id(a["area"]), label=a["area"]))
+            n, b = _attention(a), _better(a)
+            colour, mark, count, sub = ("red", status_mark("red"), str(n), "behind") if n else \
+                ("green", status_mark("green"), str(b), "better") if b else ("grey", "", "–", "within")
+            entries.append(rail_entry(href=f"#area-{i}", colour=colour, mark=mark, count=count,
+                                      sub=f"{count} {sub}" if count != "–" else "within range",
+                                      icon_name=area_id(a["area"]), label=a["area"], spoken=_spoken(n, b)))
         summary_html = _summary(counts)
-    footer = (f'<p class="meta">{escape(FOOTER.format(n=model["footer_n"]))}</p>\n'
+    skipped = model.get("uncompared_areas") or 0
+    skip_html = (f'<p class="meta">{_plural(skipped, "more area", "more areas")} on the team dashboard '
+                 f'{"is" if skipped == 1 else "are"} not compared with other teams.</p>\n'
+                 if skipped and not ours_only else "")
+    footer = skip_html + (f'<p class="meta">{escape(FOOTER.format(n=model["footer_n"]))}</p>\n'
               if model["footer_n"] and not ours_only else "")
     foot = f"{asof}{('<br>' + company.removeprefix(' · ')) if company else ''}<br>Built {stamp_html(model['built_at'], tz)}"
-    nav = rail(team=model["team"], page="Team comparison", verdict=verdict, summary=title, entries=entries,
-               pages=page_list("vp", page_urls),
+    nav = rail(team=model["team"], page="Team comparison", verdict=verdict, summary=_short_summary(counts) if not ours_only else title, entries=entries,
+               pages=page_list("vp", page_urls), caption=("Behind most (red) or better than most (green), per area" if not ours_only else ""),
                label="Areas", foot=foot)
     return (
         "<!doctype html>\n"

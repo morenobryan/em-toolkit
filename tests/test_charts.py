@@ -209,3 +209,57 @@ def test_burnup_clamps_negative_scope():
 def test_burnup_labels_its_line_ends_and_zero():
     svg = burnup_chart(label="b", weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1, 3, 3], scope=[4, 5, 7])
     assert ">scope 7<" in svg and ">done 3<" in svg and ">0<" in svg and _coords_inside(svg)
+
+
+def test_forecast_bar_full_scope_is_a_lighter_second_range_under_the_main_one():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 20),
+                       full=(date(2027, 2, 22), date(2027, 3, 20)))
+    assert 'class="finish"' in svg and 'class="finish full"' in svg and ">MVP likely 2027-01-08" in svg
+    assert ">full scope: likely 2027-02-22 · almost certainly 2027-03-20<" in svg and _coords_inside(svg)
+    assert 'viewBox="0 0 480 96"' in svg
+    assert "full" not in forecast_bar(label="f", today=date(2026, 11, 30), target=None,
+                                      p50=date(2027, 1, 8), p85=date(2027, 1, 20)).replace("finish", "")
+
+
+def test_forecast_bar_full_scope_beyond_and_tick():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 8), full=(None, None))
+    assert "full scope: beyond 2 years" in svg and 'class="finish-tick"' in svg and _coords_inside(svg)
+
+
+def test_burnup_end_labels_sit_right_of_the_lines_and_apart():
+    svg = burnup_chart(label="b", weeks=["2026-W40", "2026-W41", "2026-W42"], done=[1, 3, 3], scope=[4, 5, 7])
+    line_end = float(re.search(r'<polyline class="done" points="[^"]*?([\d.]+),[\d.]+"/>', svg).group(1))
+    labels = re.findall(r'class="axis-label end-label" x="([\d.]+)" y="([\d.]+)" text-anchor="start">(\w+)', svg)
+    assert len(labels) == 2 and all(float(x) > line_end for x, _, _ in labels)
+    ys = {w: float(y) for _, y, w in labels}
+    assert ys["done"] - ys["scope"] >= 12
+
+
+def test_forecast_bar_target_is_always_labelled_and_drawn_apart_from_the_finish_ticks():
+    far = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 4, 15),
+                       p50=date(2027, 4, 1), p85=date(2027, 4, 20))
+    assert ">target 2027-04-15<" in far and 'stroke-dasharray="4 3"' in far and "target-cap" not in far
+    assert re.search(r'<path class="target" d="M[\d.]+ 12.0 H', far)  # the cap above the bar
+    near = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2026, 12, 10),
+                        p50=date(2027, 1, 8), p85=date(2027, 1, 20))
+    assert "· target 2026-12-10<" in near and _coords_inside(far) and _coords_inside(near)
+
+
+def test_forecast_bar_full_scope_has_its_own_lane_on_the_same_axis():
+    svg = forecast_bar(label="f", today=date(2026, 11, 30), target=date(2027, 1, 15), name="MVP",
+                       p50=date(2027, 1, 8), p85=date(2027, 1, 20), full=(date(2027, 2, 22), date(2027, 3, 20)))
+    axis_y = float(re.search(r'<line class="axis"[^>]* y1="([\d.]+)"', svg).group(1))
+    full = re.search(r'<rect class="finish full"[^>]* y="([\d.]+)" [^>]*height="([\d.]+)"', svg)
+    main = re.search(r'<rect class="finish"[^>]* y="([\d.]+)" [^>]*height="([\d.]+)"', svg)
+    assert full.group(2) == main.group(2) == "14.0"  # same bar height
+    assert float(main.group(1)) < float(full.group(1)) < axis_y  # both lanes above the one axis
+
+
+def test_burnup_end_labels_carry_the_unit():
+    svg = burnup_chart(label="b", weeks=["w1", "w2", "w3"], done=[1, 3, 71], scope=[4, 5, 117], unit="points")
+    assert ">scope 117 points<" in svg and ">done 71 points<" in svg and _coords_inside(svg)
+    assert ">done 1 point<" in burnup_chart(label="b", weeks=["w1", "w2"], done=[0, 1], scope=[4, 5], unit="points")
+    ys = [float(y) for y in re.findall(r'class="axis-label end-label" x="[\d.]+" y="([\d.]+)"', svg)]
+    assert abs(ys[0] - ys[1]) >= 22

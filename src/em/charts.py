@@ -177,19 +177,34 @@ def range_strip(*, label: str, ours: float | None, bands: Sequence[tuple[float |
 
 
 def forecast_bar(*, label: str, today: date, target: date | None, p50: date | None, p85: date | None,
-                 width: int = 480, height: int = 56, mark_late: bool = True) -> str:
+                 width: int = 480, height: int = 56, mark_late: bool = True, name: str = "",
+                 full: tuple[date | None, date | None] | None = None) -> str:
     """Today to the finish range, with the target as a line. The finish is always drawn: a range
     (darker when the median lands after the target), a 6px marker when P50 and P85 coincide, or a
-    "beyond" zone to the right when the forecast does not finish inside the horizon."""
+    "beyond" zone to the right when the forecast does not finish inside the horizon.
+    `name` prefixes the main range's label ("MVP"). `full` (P50, P85 of the whole scope) adds a
+    lighter second range, its own lane on the same date axis, labelled "full scope". The target is a
+    dashed, capped line through every lane, always labelled "target {date}"."""
     pad = 8
+    if full is not None:
+        height = max(height, 96)
+    ay = 72.0 if full is not None else 36.0  # the axis sits under the last lane
+    ytx = ay + 16.0  # the date row sits right under the axis
+    fy = 52.0  # the full-scope lane: label above it, same bar height as the main lane
+    fp50, fp85 = full if full is not None else (None, None)
+    if fp50 is None and fp85 is not None:
+        fp50 = fp85
+    full_beyond = full is not None and (fp50 is None or fp85 is None)
     if p50 is None and p85 is not None:  # a P85 alone is a single finish date
         p50 = p85
     beyond = p50 is None or p85 is None
-    anchor = max([today] + [d for d in (target, p50) if d is not None])
+    anchor = max([today] + [d for d in (target, p50, fp50) if d is not None])
     if beyond:
         end = anchor + timedelta(days=max(14, round(0.4 * (anchor - today).days)))
     else:
-        end = max([today + timedelta(days=14), p85] + ([target] if target else []))
+        end = max([today + timedelta(days=14), p85] + ([target] if target else []) + ([fp85] if fp85 else []))
+        if full_beyond:
+            end = max(end, anchor + timedelta(days=max(14, round(0.4 * (anchor - today).days))))
     span = max((end - today).days, 1)
     total = span if beyond else span * 1.1
     right = float(width - pad)
@@ -200,19 +215,23 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
     def text(cls_x: float, y: float, anchor_: str, body: str) -> str:
         return f'<text class="axis-label" x="{cls_x:.1f}" y="{y:.1f}" text-anchor="{anchor_}">{escape(body)}</text>'
 
-    def top_label(body: str, x0: float, x1: float) -> str:
+    def top_label(body: str, x0: float, x1: float, y: float = 8.0) -> str:
         # Centred over its range; pinned to an end with that end's anchor when it would run off, so the
         # rendered width (17px on phones, smaller on desktop) never matters. 9.2 units a character is wide
         # enough for the phone size.
         half = 9.2 * len(body) / 2
         mid = (x0 + x1) / 2
         if mid + half > right:
-            return text(right, 8.0, "end", body)
+            return text(right, y, "end", body)
         if mid - half < pad:
-            return text(pad, 8.0, "start", body)
-        return text(mid, 8.0, "middle", body)
+            return text(pad, y, "start", body)
+        return text(mid, y, "middle", body)
 
-    parts = [f'<line class="axis" x1="{pad:.1f}" y1="36.0" x2="{right:.1f}" y2="36.0"/>']
+    def top_label_at(body: str, cx: float, y: float) -> str:
+        return top_label(body, cx, cx, y)
+
+    pre = f"{name} " if name else ""
+    parts = [f'<line class="axis" x1="{pad:.1f}" y1="{ay:.1f}" x2="{right:.1f}" y2="{ay:.1f}"/>']
     if beyond:
         left = x(p50) if p50 is not None else (x(target) if target is not None and target > today else pad)
         if p50 is None and target is None:
@@ -225,9 +244,9 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
             parts.append(f'<path class="break" d="M{left + 4:.1f} 32 L{left + 10:.1f} 14 M{left + 9:.1f} 32 '
                          f'L{left + 15:.1f} 14"/>')
         if p50 is None:
-            parts.append(top_label("finish beyond 2 years", left, right))
+            parts.append(top_label(f"{pre}finish beyond 2 years", left, right))
         else:
-            parts.append(top_label(f"likely {p50.isoformat()}, maybe beyond 2 years", left, right))
+            parts.append(top_label(f"{pre}likely {p50.isoformat()}, maybe beyond 2 years", left, right))
     else:
         x0, x1 = x(p50), x(p85)
         late = mark_late and target is not None and p50 > target
@@ -235,32 +254,63 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
         if x1 - x0 < 6:
             mid = min(max((x0 + x1) / 2, pad + 3), right - 3)
             parts.append(f'<line class="finish-tick" x1="{mid:.1f}" y1="14.0" x2="{mid:.1f}" y2="36.0"/>')
-            parts.append(top_label(f"likely done {p50.isoformat()}", mid, mid))
+            parts.append(top_label(f"{pre}likely done {p50.isoformat()}", mid, mid))
         else:
             parts.append(f'<rect class="{cls}" x="{x0:.1f}" y="16.0" width="{x1 - x0:.1f}" height="14.0"/>')
-            parts.append(top_label(f"likely {p50.isoformat()} · almost certainly {p85.isoformat()}", x0, x1))
-    near = target is not None and (target <= today or x(target) - 40 < pad + 64)
+            parts.append(top_label(f"{pre}likely {p50.isoformat()} · almost certainly {p85.isoformat()}", x0, x1))
+    if full is not None:  # the whole scope: its own lane, lighter fill, own label, same date axis
+        if full_beyond:
+            fl = min(max(x(anchor) + 8, pad), right - 40)
+            parts.append(f'<rect class="finish full" x="{fl:.1f}" y="{fy:.1f}" width="{right - fl:.1f}" height="14.0"/>')
+            parts.append(top_label("full scope: beyond 2 years", fl, right, fy - 4))
+        else:
+            f0, f1 = x(fp50), x(fp85)
+            if f1 - f0 < 6:
+                fm = min(max((f0 + f1) / 2, pad + 3), right - 3)
+                parts.append(f'<line class="finish-tick full" x1="{fm:.1f}" y1="{fy - 2:.1f}" x2="{fm:.1f}" '
+                             f'y2="{fy + 16:.1f}"/>')
+                parts.append(top_label(f"full scope: likely done {fp50.isoformat()}", fm, fm, fy - 4))
+            else:
+                parts.append(f'<rect class="finish full" x="{f0:.1f}" y="{fy:.1f}" width="{f1 - f0:.1f}" height="14.0"/>')
+                parts.append(top_label(f"full scope: likely {fp50.isoformat()} · almost certainly {fp85.isoformat()}",
+                                       f0, f1, fy - 4))
+    # The target label is centred on the target, so it needs room each side; when that would reach the
+    # "today" label at the left, one combined label carries both dates.
+    near = target is not None and (target <= today or x(target) < 200)
     if target is not None:
         tx = x(target)
-        parts.append(f'<line class="target" x1="{tx:.1f}" y1="12.0" x2="{tx:.1f}" y2="38.0"/>')
-    if near:  # target on or near today: one label so the two dates cannot overlap
-        parts.append(text(pad, 52.0, "start", f"{today.isoformat()} · target {target.isoformat()}"))
+        # drawn under every range and label (second, after the axis), so the haloed labels stay legible
+        parts.insert(1, f'<line class="target" x1="{tx:.1f}" y1="12.0" x2="{tx:.1f}" y2="{ay + 4:.1f}" '
+                        f'stroke-dasharray="4 3"/>')
+        parts.insert(2, f'<path class="target" d="M{tx - 5:.1f} 12.0 H{tx + 5:.1f}"/>')  # the cap
+    if near:
+        parts.append(text(pad, ytx, "start", f"{today.isoformat()} · target {target.isoformat()}"))
     else:
-        parts.append(text(pad, 52.0, "start", today.isoformat()))
+        parts.append(text(pad, ytx, "start", today.isoformat()))
         if target is not None:
-            parts.append(text(min(max(x(target), 40), width - 40), 52.0, "middle", target.isoformat()))
+            parts.append(top_label_at(f"target {target.isoformat()}", tx, ytx))
     return _svg("fbar", width, height, label, "".join(parts))
 
 
 def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], scope: Sequence[float],
-                 width: int = 480, height: int = 140) -> str:
+                 width: int = 480, height: int = 140, unit: str = "") -> str:
     n = min(len(weeks), len(done), len(scope))
     done = [max(float(v), 0.0) if _fin(v) is not None else v for v in done]
     scope = [max(float(v), 0.0) if _fin(v) is not None else v for v in scope]
     idx = [i for i in range(n) if _fin(done[i]) is not None and _fin(scope[i]) is not None]
     if not idx:
         return _svg("burnup", width, height, label, "", empty=True)
-    left, right, top, bottom = 32, 8, 8, 20
+    left, top, bottom = 32, 8, 20
+    # The end labels sit to the right of the line ends, in their own margin, so no line crosses them.
+    # The labels carry the unit ("scope 117 points") and are set at about 19 units on phones, so the margin
+    # is sized for that: 10 units a character.
+    def said(word: str, v: float) -> str:
+        u = unit[:-1] if unit.endswith("s") and float(v) == 1 else unit
+        return f"{word} {float(v):g}" + (f" {u}" if u else "")
+
+    s_txt = said("scope", scope[idx[-1]]) if len(idx) > 1 else ""
+    d_txt = said("done", done[idx[-1]]) if len(idx) > 1 else ""
+    right = 8 + (max(64, round(10 * max(len(s_txt), len(d_txt)))) if len(idx) > 1 else 0)
     ymax = max(max(float(done[i]), float(scope[i])) for i in idx)
     top_v = ymax * 1.05 if ymax > 0 else 1.0
     pw, ph = width - left - right, height - top - bottom
@@ -296,31 +346,48 @@ def burnup_chart(*, label: str, weeks: Sequence[str], done: Sequence[float], sco
                  f'text-anchor="end">0</text>')
     if len(idx) > 1:  # direct labels at the line ends stand in for a legend
         (sx, sy), (dx, dy) = sc[-1], dn[-1]
-        ly_s = max(sy - 6, top + 4)
-        ly_d = max(dy + 14, ly_s + 12)
-        body += (f'<text class="axis-label end-label" x="{sx - 4:.1f}" y="{_n(ly_s, 0, height)}" '
-                 f'text-anchor="end">scope {float(scope[idx[-1]]):g}</text>'
-                 f'<text class="axis-label end-label" x="{dx - 4:.1f}" y="{_n(min(ly_d, top + ph - 2), 0, height)}" '
-                 f'text-anchor="end">done {float(done[idx[-1]]):g}</text>')
+        ly_s = max(sy + 4, top + 8)
+        ly_d = min(max(dy + 4, ly_s + 22), top + ph + 2)
+        ly_s = min(ly_s, ly_d - 22)  # 22 apart keeps the phone-size labels clear of each other
+        body += (f'<text class="axis-label end-label" x="{sx + 4:.1f}" y="{_n(ly_s, 0, height)}" '
+                 f'text-anchor="start">{escape(s_txt)}</text>'
+                 f'<text class="axis-label end-label" x="{dx + 4:.1f}" y="{_n(ly_d, 0, height)}" '
+                 f'text-anchor="start">{escape(d_txt)}</text>')
     return _svg("burnup", width, height, label, body)
 
 
-def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey",
-              band: tuple[float | None, float | None] | None = None, threshold: float | None = None,
-              rating: bool = False, slots: int = 12, width: int = 400, height: int = 64) -> str:
-    """One observation-sheet row: the last `slots` periods in fixed columns, over zone tints. Inside the
-    normal range (`band`) the sheet stays clear; outside it is tinted amber-soft; past `threshold` red-soft.
-    `rating` draws a 0-2 health-check scale (0 red zone, 1 amber zone, 2 clear)."""
+def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey", kind: str = "",
+              history: Sequence[tuple[float | None, float | None, float | None] | None] | None = None,
+              bad: str | None = None, yellow_above: float | None = None, red_above: float | None = None,
+              bands: Sequence[tuple[float | None, float | None, int]] | None = None,
+              column_bands: Sequence[str | None] | None = None, last_is_latest: bool = True,
+              slots: int = 12, width: int = 400, height: int = 64) -> str:
+    """One observation-sheet row. `values` and `history` are already placed in their `slots` columns (None
+    for an empty column). The shading follows the rule that judged the metric (`kind`):
+    - "xmr": per column, from that period's own (centre, lower, upper): red-soft past the limit and
+      amber-soft in the near zone (half-way from the centre to the limit), on the `bad` side only
+      ("up", "down", or both when None); a dashed centre line marks the usual level;
+    - "threshold": amber-soft above `yellow_above`, red-soft above `red_above`, each with its own dashed line;
+    - "band": DORA `bands` (lo, hi, level 1=low..4=elite): low red-soft, medium amber-soft;
+    - "bandcol": each column tinted by the DORA band that period was judged in (`column_bands`: "low" red-soft,
+      "medium" amber-soft), for band tables whose edges can't be drawn as value zones;
+    - "rating": a 0-2 health-check scale (0 red zone, 1 amber zone, 2 clear)."""
     vals = [_fin(v) for v in values][-slots:]
     vals = [None] * (slots - len(vals)) + vals
+    hist = list(history or [])[-slots:]
+    hist = [None] * (slots - len(hist)) + hist
     pts = [(i, v) for i, v in enumerate(vals) if v is not None]
     status = status if status in _STATUSES else "grey"
-    lo, hi = (_fin(band[0]), _fin(band[1])) if band else (None, None)
-    thr = _fin(threshold)
-    if rating:
+    cw = width / slots
+
+    if kind == "rating":
         d0, d1 = -0.3, 2.3
     else:
-        nums = [v for _, v in pts] + [x for x in (lo, hi, thr) if x is not None]
+        nums = [v for _, v in pts]
+        if kind == "xmr":
+            nums += [x for h in hist if h for x in (_fin(h[1]), _fin(h[2])) if x is not None]
+        if kind == "threshold":
+            nums += [x for x in (_fin(yellow_above), _fin(red_above)) if x is not None]
         if not nums:
             return _svg("obs", width, height, label, "", empty=True)
         a, b = min(nums), max(nums)
@@ -330,30 +397,74 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
             d0 = max(d0, -span * 0.05)
 
     def y(v: float) -> float:
-        return height - 6 - (v - d0) / (d1 - d0) * (height - 12)
+        return min(max(height - 6 - (v - d0) / (d1 - d0) * (height - 12), 0.0), float(height))
 
-    def x(i: int) -> float:
-        return (i + 0.5) * width / slots
+    def rect(cls: str, x0: float, w: float, y0: float, y1: float) -> str:
+        top, bot = min(y0, y1), max(y0, y1)
+        return f'<rect class="{cls}" x="{x0:.1f}" y="{top:.1f}" width="{w:.1f}" height="{bot - top:.1f}"/>' if bot > top else ""
 
     body = []
-    if rating:
-        body.append(f'<rect class="z-trig" x="0" y="{y(0.5):.1f}" width="{width}" height="{height - y(0.5):.1f}"/>')
-        body.append(f'<rect class="z-watch" x="0" y="{y(1.5):.1f}" width="{width}" height="{y(0.5) - y(1.5):.1f}"/>')
-    else:
-        if hi is not None and y(hi) > 0:
-            body.append(f'<rect class="z-watch" x="0" y="0" width="{width}" height="{y(hi):.1f}"/>')
-        if lo is not None and y(lo) < height:
-            body.append(f'<rect class="z-watch" x="0" y="{y(lo):.1f}" width="{width}" height="{height - y(lo):.1f}"/>')
-        if thr is not None:
-            ty = min(max(y(thr), 0.0), float(height))
-            body.append(f'<rect class="z-trig" x="0" y="0" width="{width}" height="{ty:.1f}"/>')
-            body.append(f'<line class="thr" x1="0" x2="{width}" y1="{ty:.1f}" y2="{ty:.1f}"/>')
+    if kind == "rating":
+        body.append(rect("z-trig", 0, width, y(0.5), height))
+        body.append(rect("z-watch", 0, width, y(1.5), y(0.5)))
+    elif kind == "threshold":
+        ya, ra = _fin(yellow_above), _fin(red_above)
+        if ra is not None:
+            body.append(rect("z-trig", 0, width, 0, y(ra)))
+        if ya is not None:
+            body.append(rect("z-watch", 0, width, y(ra) if ra is not None else 0, y(ya)))
+            body.append(f'<line class="lim yellow" x1="0" x2="{width}" y1="{y(ya):.1f}" y2="{y(ya):.1f}"/>')
+        if ra is not None:
+            body.append(f'<line class="lim red" x1="0" x2="{width}" y1="{y(ra):.1f}" y2="{y(ra):.1f}"/>')
+    elif kind == "bandcol":
+        for i, name in enumerate(list(column_bands or [])[:slots]):
+            cls = {"low": "z-trig", "medium": "z-watch"}.get(name or "")
+            if cls:
+                body.append(rect(cls, i * cw, cw, 0, height))
+    elif kind == "band" and bands:
+        for lo, hi, level in bands:
+            cls = {1: "z-trig", 2: "z-watch"}.get(level)
+            if cls:
+                top = y(hi) if hi is not None else 0.0
+                bot = y(lo) if lo is not None else float(height)
+                body.append(rect(cls, 0, width, top, bot))
+    elif kind == "xmr":
+        centre_pts = []
+        for i, h in enumerate(hist):
+            if not h:
+                continue
+            c, lo, up = (_fin(x) for x in h)
+            x0 = i * cw
+            if c is None:
+                continue
+            centre_pts.append((x0, y(c)))
+            centre_pts.append((x0 + cw, y(c)))
+            if up is not None and bad in (None, "up"):
+                near = c + (up - c) / 2
+                body.append(rect("z-trig", x0, cw, 0, y(up)))
+                body.append(rect("z-watch", x0, cw, y(up), y(near)))
+            if bad in (None, "down") and up is not None:
+                near = c - (up - c) / 2
+                limit = lo if lo is not None else c - (up - c)
+                if near > limit:
+                    body.append(rect("z-watch", x0, cw, y(near), y(limit)))
+                if limit > d0 and not (lo is not None and lo <= 0):  # nothing below a 0 floor to shade
+                    body.append(rect("z-trig", x0, cw, y(limit), height))
+        if centre_pts:
+            body.append('<polyline class="ctr" points="' + " ".join(f"{a:.1f},{b:.1f}" for a, b in centre_pts) + '"/>')
     for i in range(1, slots):
-        body.append(f'<line class="col" x1="{i * width / slots:.1f}" x2="{i * width / slots:.1f}" y1="0" y2="{height}"/>')
-    if len(pts) > 1:
-        body.append('<polyline class="ln" points="' + " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in pts) + '"/>')
+        body.append(f'<line class="col" x1="{i * cw:.1f}" x2="{i * cw:.1f}" y1="0" y2="{height}"/>')
+    # the line joins neighbouring columns only: a missing period breaks it rather than implying data
+    run: list[tuple[int, float]] = []
+    for i, v in pts + [(slots + 1, 0.0)]:
+        if run and i != run[-1][0] + 1:
+            if len(run) > 1:
+                body.append('<polyline class="ln" points="' + " ".join(f"{(j + 0.5) * cw:.1f},{y(w):.1f}" for j, w in run)
+                            + '"/>')
+            run = []
+        run.append((i, v))
     for k, (i, v) in enumerate(pts):
-        last = k == len(pts) - 1
-        body.append(f'<circle class="{"pt last " + status if last else "pt"}" cx="{x(i):.1f}" cy="{y(v):.1f}" '
+        last = k == len(pts) - 1 and last_is_latest
+        body.append(f'<circle class="{"pt last " + status if last else "pt"}" cx="{(i + 0.5) * cw:.1f}" cy="{y(v):.1f}" '
                     f'r="{5 if last else 3}"/>')
     return _svg("obs", width, height, label, "".join(body))

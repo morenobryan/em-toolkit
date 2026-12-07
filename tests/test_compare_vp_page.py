@@ -101,13 +101,13 @@ def test_vp_model_is_an_allowlist(cdata, monkeypatch):
         assert bad not in text, bad
     assert set(model) == {"team", "timezone", "built_at", "data_as_of", "stale", "stale_reason", "stale_after",
                           "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of",
-                          "excluded_teams"}
+                          "excluded_teams", "uncompared_areas"}
 
 
 def test_vp_model_values_words_and_arrows(cdata, monkeypatch):
     m = all_metrics(model_for(cdata, monkeypatch, crafted_report()))
     assert m["flow.cycle_time"]["position"] == POSITION_WORDS["within"] == "Within range"
-    assert m["pr.time_to_merge"]["position"] == "Needs attention"
+    assert m["pr.time_to_merge"]["position"] == "Behind most"
     assert m["commitment.say_do"]["position"] == "Better than most"
     assert m["flow.cycle_time"]["ours"] == 4.23 and m["commitment.say_do"]["ours"] == 0.833  # 3 s.f. (C14)
     assert m["flow.cycle_time"]["range"] == (3.1, 5.2) and m["flow.cycle_time"]["n_teams"] == 6
@@ -222,7 +222,7 @@ def test_vp_disabled_ours_only(cdata, monkeypatch):
     assert ms["flow.cycle_time"]["ours"] == 4.23 and ms["flow.cycle_time"]["range"] is None
     out = render_html(model)
     assert "Company comparison not enabled" in out
-    assert "Company range" not in out and "Within range" not in out and "Needs attention" not in out
+    assert "Company range" not in out and "Within range" not in out and "Behind most" not in out
     assert "Cycle time" in out and "4.23 days" in out
 
 
@@ -387,7 +387,7 @@ def test_vp_units_labels_and_readability():
 
 def test_vp_reason_cells_are_not_display_block():
     out = render_html(sample_model())
-    assert 'colspan="3" class="why"' in out and 'class="reason"' not in out
+    assert 'colspan="2" class="why"' in out and 'class="reason"' not in out
 
 
 def test_vp_disabled_rows_have_no_empty_cell(cdata, monkeypatch):
@@ -419,7 +419,7 @@ def test_vp_strip_for_every_ranged_metric():
 
 def test_vp_position_marks_carry_words():
     out = render_html(sample_model())
-    assert re.search(r'<svg class="mark"[^>]*>.*?</svg> Needs attention', out)
+    assert re.search(r'<svg class="mark"[^>]*>.*?</svg> Behind most', out)
 
 
 def test_vp_marks_sit_inside_status_class():
@@ -435,7 +435,8 @@ def test_vp_model_fields_unchanged():
     assert list(vp_page.VpMetric.model_fields) == ["metric", "label", "unit", "ours", "status", "range", "n_teams",
                                                    "position", "text", "trend", "company_trend", "better"]
     assert list(vp_page.VpModel.model_fields) == ["team", "timezone", "built_at", "data_as_of", "stale", "stale_reason",
-        "stale_after", "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of", "excluded_teams"]
+        "stale_after", "enabled", "window_weeks", "areas", "focus", "footer_n", "company_data_as_of", "excluded_teams",
+            "uncompared_areas"]
 
 
 def test_vp_green_mark_and_ours_dot_status():
@@ -455,15 +456,15 @@ def test_vp_tables_stack_on_phones_without_a_scroll_floor():
 def test_vp_opens_with_a_position_summary_and_area_headings():
     out = render_html(sample_model())
     s = re.search(r'<p class="summary">(.*?)</p>', out).group(1)
-    assert "Needs attention" in s and "Within range" in s and "Better than most" in s
-    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Needs attention</span>: <span class="n">[1-9]', s)
+    assert "Behind most" in s and "Within range" in s and "Better than most" in s
+    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Behind most</span>: <span class="n">[1-9]', s)
     assert out.index('class="summary"') < out.index('<h2 class="vp-area"') and "<caption>" not in out
     assert "<title>" in out and " · Team comparison</title>" in out
     assert "font-serif" not in out
 
 
 def _counts_of(model):
-    c = {"Needs attention": 0, "Within range": 0, "Better than most": 0}
+    c = {"Behind most": 0, "Within range": 0, "Better than most": 0}
     for a in model["areas"]:
         for m in a["metrics"]:
             if m["position"] in c:
@@ -477,12 +478,13 @@ def test_vp_h1_is_the_verdict_sentence():
     out = render_html(model)
     h1 = re.search(r"<h1>(.*?)</h1>", out).group(1)
     assert h1 == vp_page._headline(c)  # the breakdown by status sits in the summary line under it
-    assert vp_page._headline({"Needs attention": 2, "Within range": 9, "Better than most": 3}) == "2 metrics need attention"
-    assert vp_page._headline({"Needs attention": 1, "Within range": 0, "Better than most": 0}) == "1 metric needs attention"
-    assert vp_page._headline({"Needs attention": 0, "Within range": 3, "Better than most": 6}) == \
-        "Nothing needs attention; 6 metrics are better than most"
-    assert vp_page._headline({"Needs attention": 0, "Within range": 3, "Better than most": 0}) == "Nothing needs attention"
-    assert f"<small>{h1}</small>" in out  # the rail repeats it under the verdict
+    assert vp_page._headline({"Behind most": 2, "Within range": 9, "Better than most": 3}) == "2 metrics behind most teams"
+    assert vp_page._headline({"Behind most": 1, "Within range": 0, "Better than most": 0}) == "1 metric behind most teams"
+    assert vp_page._headline({"Behind most": 0, "Within range": 3, "Better than most": 6}) == \
+        "Nothing behind most teams; 6 metrics better than most"
+    assert vp_page._headline({"Behind most": 0, "Within range": 3, "Better than most": 0}) == "Nothing behind most teams"
+    rail_small = re.search(r'<p class="verdict">.*?<small>(.*?)</small>', out, re.S).group(1)
+    assert rail_small == vp_page._short_summary(c) and rail_small != h1  # the rail does not repeat the h1
 
 
 def test_vp_rail_has_an_entry_per_area_with_attention_counts():
@@ -490,18 +492,21 @@ def test_vp_rail_has_an_entry_per_area_with_attention_counts():
     out = render_html(model)
     rail_html = re.search(r'<nav class="rail".*?</nav>', out, re.S).group(0)
     assert "Example Synthetic Team" in rail_html and '<p class="page">Team comparison</p>' in rail_html
-    assert re.search(r'<span class="st red"><svg[^>]*>.*?</svg> Needs attention</span>', rail_html)
+    assert re.search(r'<span class="st red"><svg[^>]*>.*?</svg> Behind most</span>', rail_html)
     assert "Data as of" in rail_html and "Company data as of" in rail_html and "Built" in rail_html
-    entries = re.findall(r'<li><a href="#(area-\d+)"><span class="score (\w+)">(<svg.*?</svg>)<b>(\d+)</b></span>'
+    entries = re.findall(r'<li><a href="#(area-\d+)">(?:<span class="sr">[^<]*</span>)?<span class="score (\w+)"[^>]*>(<svg.*?</svg>|)<b>([^<]*)</b></span>'
                          r'(<svg class="ic".*?</svg>)<span class="lbl">(.*?)</span>', rail_html)
-    assert [e[5] for e in entries] == [a["area"] for a in model["areas"]]
+    assert [re.sub(r"<small>.*", "", e[5]) for e in entries] == [a["area"] for a in model["areas"]]
     for (href, colour, mark, count, ic, _), a in zip(entries, model["areas"]):
-        n = sum(1 for m in a["metrics"] if m["position"] == "Needs attention")
-        assert int(count) == n and colour == ("red" if n else "green") and f'id="{href}"' in out
+        n = sum(1 for m in a["metrics"] if m["position"] == "Behind most")
+        b = sum(1 for m in a["metrics"] if m["position"] == "Better than most")
+        assert (colour, count) == (("red", str(n)) if n else ("green", str(b)) if b else ("grey", "–"))
+        assert (mark == "") == (colour == "grey") and f'id="{href}"' in out
         assert ic == icon(vp_page.area_id(a["area"]))
-    assert any(int(e[3]) > 0 and e[1] == "red" for e in entries)
+    assert any(e[1] == "red" and int(e[3]) > 0 for e in entries)
+    assert 'class="cap">Behind most (red) or better than most (green), per area' in rail_html and 'class="sr"' in rail_html
     assert vp_page.area_id("Developer experience") == "developer_experience"
-    assert 'svg class="ic"' in rail_html and icon("nope") == icon("Estimation")
+    assert 'svg class="ic"' in rail_html and icon("estimation") != icon("nope")
 
 
 def test_vp_areas_are_sheets_with_big_headings():
@@ -537,3 +542,75 @@ def test_trend_arrow_says_better_or_worse():
     assert "(worse)" in _verdict({"trend": "↑", "better": "lower_better"})
     assert "(better)" in _verdict({"trend": "↑", "better": "higher_better"})
     assert _verdict({"trend": "→", "better": "lower_better"}) == "" and _verdict({"trend": "↓", "better": None}) == ""
+
+
+def _rail_of(model):
+    return re.search(r'<nav class="rail".*?</nav>', render_html(model), re.S).group(0)
+
+
+def _model_with(positions_by_area):
+    model = sample_model()
+    base = model["areas"][0]["metrics"][0]
+    model["areas"] = [{"area": name, "metrics": [{**base, "position": p} for p in ps]}
+                      for name, ps in positions_by_area.items()]
+    return model
+
+
+def test_rail_verdict_within_range_has_no_green_dot():  # F11
+    rail_html = _rail_of(_model_with({"Delivery": ["Within range", "Within range"]}))
+    verdict = re.search(r'<p class="verdict"><b>(.*?)</b>', rail_html).group(1)
+    assert verdict == '<span class="st">Within range</span>' and "<svg" not in verdict
+
+
+def test_rail_verdict_leads_with_better_count_when_nothing_behind():
+    rail_html = _rail_of(_model_with({"Delivery": ["Better than most"] * 6, "Flow": ["Within range"]}))
+    verdict = re.search(r'<p class="verdict"><b>(.*?)</b>', rail_html).group(1)
+    assert re.fullmatch(r'<span class="st green"><svg[^>]*>.*?</svg> 6 better than most</span>', verdict)
+
+
+def test_no_needs_attention_wording_on_the_vp_page():  # F23
+    assert POSITION_WORDS["worse"] == "Behind most"
+    assert "needs attention" not in render_html(sample_model()).lower()
+
+
+def test_calm_rail_boxes_show_better_count_or_a_quiet_dash():  # F26
+    rail_html = _rail_of(_model_with({"A": ["Behind most", "Better than most"], "B": ["Better than most"] * 3,
+                                      "C": ["Within range"]}))
+    boxes = re.findall(r'<span class="sr">([^<]*)</span><span class="score (\w+)"[^>]*>(<svg.*?</svg>|)<b>([^<]*)</b>',
+                       rail_html)
+    assert [(b[0].rstrip(", "), b[1], b[3]) for b in boxes] == [("1 metric behind most, 1 better than most", "red", "1"),
+                                                   ("none behind most, 3 better than most", "green", "3"),
+                                                   ("none behind most", "grey", "–")]
+    assert boxes[2][2] == "" and boxes[1][2].startswith("<svg")
+
+
+def test_estimation_area_uses_the_ruler_icon():  # F25
+    assert vp_page.area_id("Estimation") == "estimation"
+    out = render_html(_model_with({"Estimation": ["Within range"]}))
+    assert out.count(icon("estimation")) >= 2 and icon("estimation") != icon("nope")
+
+
+def test_vp_short_summary_and_rail_sub_lines():
+    assert vp_page._short_summary({"Behind most": 0, "Within range": 3, "Better than most": 6}) == \
+        "6 better · 3 within · 0 behind"
+    rail_html = _rail_of(_model_with({"A": ["Behind most", "Better than most"], "B": ["Better than most"] * 3,
+                                      "C": ["Within range"]}))
+    assert "A<small>1 behind</small>" in rail_html and "B<small>3 better</small>" in rail_html
+    assert "C<small>within range</small>" in rail_html
+
+
+def test_vp_not_compared_row_has_a_position_cell():
+    out = render_html(sample_model())
+    assert re.search(r'class="why"[^>]*>[^<]*</td><td role="cell" class="none" data-label="Position">Not compared</td>', out)
+
+
+def test_vp_within_range_has_a_muted_dash_not_the_green_dot():
+    out = render_html(_model_with({"Delivery": ["Within range"]}))
+    assert '<span class="dash" aria-hidden="true">–</span> Within range' in out
+    assert not re.search(r'<svg class="mark"[^>]*>.*?</svg> Within range', out)
+
+
+def test_vp_foot_line_counts_areas_without_comparison_and_names_none():
+    out = render_html(_model_with({"Delivery": ["Within range"]}) | {"uncompared_areas": 3})
+    assert "3 more areas on the team dashboard are not compared with other teams." in out
+    assert "more area" not in render_html(_model_with({"Delivery": ["Within range"]}))

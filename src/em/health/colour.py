@@ -4,7 +4,7 @@ Pure functions: no wall clock (callers pass `today`), no I/O."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
 
@@ -21,7 +21,7 @@ NO_DATA = "No data"
 STATUS_REASONS = {
     "insufficient_data": "Too few periods yet to set a normal range",
     "not_configured": "Not configured",
-    "low_n": "Too few observations",
+    "low_n": "Too few events in the period to judge",
     # Not named in the spec's grey list; green needs status ok, so a stale source is grey too.
     "source_stale": "Source data is stale",
 }
@@ -44,6 +44,15 @@ class MetricColour:
     sparkline: list[float | None]
     limits: tuple[float | None, float | None] = (None, None)  # latest closed row's (lower, upper)
     threshold: float | None = None  # threshold metrics: yellow_above if set, else red_above
+    # For the observation sheet (never serialised): each sparkline point's period and its own
+    # (centre, lower, upper), the rule family that judged the metric, and its limits.
+    spark_periods: list[str] = field(default_factory=list)
+    history: list[tuple[float | None, float | None, float | None]] = field(default_factory=list)
+    role: str = ""
+    direction: str | None = None
+    yellow_above: float | None = None
+    red_above: float | None = None
+    bands: list[str | None] = field(default_factory=list)  # each point's DORA band, for band-judged metrics
 
 
 @dataclass(frozen=True)
@@ -84,7 +93,7 @@ def _signal(ref: MetricRef, closed: list[MetricRow], i: int) -> tuple[Colour, st
     kind = PERIOD_PLURALS.get(r.period_kind, "periods")
     if "run_of_8" in r.signals:
         k = max(_run_length(ref, closed, i), 8)  # the signal itself guarantees at least 8
-        return "yellow", f"{k} {kind} on the wrong side of normal ({r.period})"
+        return "yellow", f"{k} {kind} in a row on the worse side of its usual level ({r.period})"
     if "3_of_4_near_limit" in r.signals:
         return "yellow", f"Close to the limit in 3 of the last 4 {kind} ({r.period})"
     return "green", WITHIN
@@ -159,8 +168,12 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
     """Colour the latest closed row (rows with extras.open_period are never coloured)."""
     closed = [r for r in rows if not r.extras.get("open_period")]
     spark = [r.value for r in closed[-SPARKLINE_LEN:]]
+    sheet = dict(spark_periods=[r.period for r in closed[-SPARKLINE_LEN:]],
+                 history=[(r.centre, r.lower, r.upper) for r in closed[-SPARKLINE_LEN:]],
+                 role=ref.role, direction=ref.direction, yellow_above=ref.yellow_above, red_above=ref.red_above,
+                 bands=[r.band for r in closed[-SPARKLINE_LEN:]])
     if not closed:
-        return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark)
+        return MetricColour(ref.id, "grey", NO_DATA, None, unit, 0, None, None, spark, **sheet)
     last = len(closed) - 1
     r = closed[last]
     limits = (r.lower, r.upper)
@@ -168,7 +181,7 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
                  if ref.role == "threshold" else None)
     if ref.id.startswith(FOLLOWTHROUGH_PREFIX) and _before_last_week(r, today):
         return MetricColour(ref.id, "grey", f"Not updated since {r.period}", r.value, unit, r.n, r.period,
-                            None, spark, limits, threshold)
+                            None, spark, limits, threshold, **sheet)
     colour, reason = _classify(ref, closed, last, today, cfg, unit)
     first_seen = None
     if colour in ("red", "yellow"):
@@ -176,7 +189,8 @@ def metric_colour(ref: MetricRef, rows: list[MetricRow], today: date, cfg: Healt
         while j > 0 and _classify(ref, closed, j - 1, _as_of(ref, closed[j - 1], today), cfg, unit)[0] == colour:
             j -= 1
         first_seen = closed[j].period
-    return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark, limits, threshold)
+    return MetricColour(ref.id, colour, reason, r.value, unit, r.n, r.period, first_seen, spark, limits, threshold,
+                        **sheet)
 
 
 # ---------------------------------------------------------------- area / overall

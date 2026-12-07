@@ -94,7 +94,7 @@ def test_run_of_8_yellow_with_reason():
     rows[-1] = row("W44", 3, centre=2, signals=["run_of_8"])
     mc = metric_colour(ref_lower("flow.cycle_time"), rows, TODAY, cfg(), "days")
     assert mc.colour == "yellow"
-    assert mc.reason == "9 weeks on the wrong side of normal (W44)"
+    assert mc.reason == "9 weeks in a row on the worse side of its usual level (W44)"
 
 
 def test_near_limit_yellow_and_right_side_green():
@@ -128,7 +128,7 @@ def test_grey_statuses():
 
     assert reason(row("W46", None, status="insufficient_data")) == "Too few periods yet to set a normal range"
     assert reason(row("W46", None, status="not_configured")) == "Not configured"
-    assert reason(row("W46", 4, status="low_n", n=2, centre=2, signals=["beyond_limit"])) == "Too few observations"
+    assert reason(row("W46", 4, status="low_n", n=2, centre=2, signals=["beyond_limit"])) == "Too few events in the period to judge"
     assert reason(row("W46", None)) == "No data"
     empty = metric_colour(ref_lower("flow.cycle_time"), [], TODAY, cfg(), "days")
     assert (empty.colour, empty.reason, empty.period, empty.value, empty.n) == ("grey", "No data", None, None, 0)
@@ -383,13 +383,13 @@ def test_signal_reasons_use_the_period_kind():
 
     run = cyc([row(f"W{i}", 6, centre=5, signals=["run_of_8"]) for i in range(1, 10)])
     mc = metric_colour(ref_lower("velocity.cv"), run, TODAY, cfg(), "ratio")
-    assert mc.reason == "9 cycles on the wrong side of normal (cycle-9)"
+    assert mc.reason == "9 cycles in a row on the worse side of its usual level (cycle-9)"
     near = cyc([row("W1", 6, centre=5, upper=7, signals=["3_of_4_near_limit"])])
     assert metric_colour(ref_lower("velocity.cv"), near, TODAY, cfg(), "ratio").reason == \
         "Close to the limit in 3 of the last 4 cycles (cycle-1)"
     weeks = [row(f"W{i}", 6, centre=5, signals=["run_of_8"]) for i in range(1, 9)]
     assert metric_colour(ref_lower("flow.cycle_time"), weeks, TODAY, cfg(), "days").reason == \
-        "8 weeks on the wrong side of normal (W8)"
+        "8 weeks in a row on the worse side of its usual level (W8)"
 
 
 def test_threshold_reasons_are_plural_aware():

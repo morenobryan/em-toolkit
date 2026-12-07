@@ -60,8 +60,8 @@ EXPAND_JS = ('(function(){var b=document.getElementById("expand-all");if(!b)retu
              'd.forEach(function(x){x.open=o});b.setAttribute("aria-expanded",String(o));'
              'b.textContent=o?' + json.dumps(EXPAND_WORDS[1]) + ':' + json.dumps(EXPAND_WORDS[0]) + '})})();')
 NORMAL_RANGE_NOTE = ("Each metric is judged against its normal range: the band it usually stays within, worked out "
-                     "from its own recent history; each sheet shades what lies outside it. Red and yellow mean outside that band, "
-                     "past a set limit, or in a low or medium DORA band.")
+                     "from its own recent history. Each sheet shades the zones of the rule that judged the metric, on the worse "
+                     "side only: amber near a limit, red past it; for DORA metrics, the medium and low bands.")
 
 
 @dataclass(frozen=True)
@@ -136,8 +136,13 @@ def build_model(store: JsonlStore, team: TeamConfig, cfg: HealthConfig, catalogu
                 sb = dora_strip_bands(bands, m.metric_id)
                 if sb is not None:
                     strips[m.metric_id] = sb
-                    if m.value is not None and math.isfinite(m.value):
+                # our band in words even when the table's edges can't be drawn as value bands
+                # (DORA 2024's change failure rate puts medium at 10%, stricter than high's 20%)
+                if m.metric_id in BANDED and m.value is not None and math.isfinite(m.value):
+                    try:
                         names[m.metric_id] = band(bands, BANDED[m.metric_id], m.value)
+                    except (AttributeError, KeyError, TypeError, ValueError):  # a malformed table: no name
+                        pass
     runs = read_runs(store)
     succ = last_success(store)
     data_as_of = min(succ["github"], succ["linear"]) if "github" in succ and "linear" in succ else None
@@ -207,7 +212,7 @@ LEARNING_CSS = (".learning{margin-top:var(--s8)}.learning h2{margin-top:0}"
                 ".learning td.rng svg.chart{display:block;width:176px;max-width:100%;margin:2px 0 var(--s1)}"
                 ".learning .key{margin-top:0}.learning p.foot{margin-top:var(--s4)}.learning .reason{max-width:70ch}"
                 ".learning td .st{white-space:nowrap}"
-                ".learning h3{margin-top:var(--s7)}.learning ul.metrics{list-style:none;margin:0;padding:0;border-top:2px solid var(--text)}"
+                ".learning h3{margin-top:var(--s7)}.learning ul.metrics{list-style:none;margin:0;padding:0;border-top:2px solid var(--text);max-width:72ch}"
                 ".learning ul.metrics li{display:block;max-width:72ch;padding:var(--s3) 0;border-bottom:1px solid var(--line-strong)}"
                 ".learning ul.metrics .id{font-weight:700}.learning .reason{display:block;color:var(--muted);font-size:.9375rem}")
 
@@ -219,11 +224,11 @@ LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same wa
 
 
 DASHBOARD_CSS = """section.area,ol.af li,.row{color:var(--text)}
-.lede{color:var(--muted);max-width:72ch;margin:0 0 var(--s4)}
+.lede{color:var(--muted);max-width:62ch;margin:0 0 var(--s4)}
+.vl .old{color:var(--muted);font-size:1.25rem}
 .zkey{display:flex;gap:var(--s5);flex-wrap:wrap;align-items:center;color:var(--muted);font-size:.875rem;margin:0 0 var(--s7)}
-.zkey i{display:inline-block;width:22px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
 .zkey .zn{background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
-.zkey .zw{background:var(--amber-soft)}.zkey .zt{background:var(--red-soft)}
+.zkey .zc{height:0!important;border-top:1px dashed var(--range-edge);border-radius:0!important;vertical-align:3px!important}
 .address{margin:0 0 var(--s8)}
 .address h2{margin:0}
 ol.af{list-style:none;margin:var(--s5) 0 0;padding:0;border-top:2px solid var(--text)}
@@ -232,7 +237,8 @@ column-gap:var(--s5);row-gap:4px;padding:var(--s5) 0;border-bottom:1px solid var
 ol.af .rk{grid-area:rk;font-size:2.5rem;font-weight:800;line-height:1;color:var(--muted)}
 ol.af a.area{grid-area:ar;display:flex;align-items:center;gap:10px;font-size:1.375rem;font-weight:700;text-decoration:none;color:var(--text)}
 ol.af a.area svg.ic{width:22px;height:22px;color:var(--muted)}
-ol.af .mt{grid-area:mt;font-weight:700;font-size:1.125rem}
+ol.af .mt{grid-area:mt;font-weight:700;font-size:1.125rem;color:var(--text);text-decoration-color:var(--line-strong)}
+.row{scroll-margin-top:var(--s5)}
 ol.af .afv{grid-area:av;font-size:1.75rem;font-weight:800;text-align:right;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
 ol.af .afv small,.vl small{font-size:.875rem;font-weight:700;color:var(--muted)}
 ol.af .ad{grid-area:ad;color:var(--muted)}
@@ -263,7 +269,11 @@ section.area .cnt{margin-left:auto;color:var(--muted)}
 .ch svg.obs{width:100%;height:auto;display:block}
 .obs .z-watch{fill:var(--amber-soft)}.obs .z-trig{fill:var(--red-soft)}
 .obs .col{stroke:var(--line);stroke-width:1}
-.obs .thr{stroke:var(--red);stroke-dasharray:4 3;stroke-width:1}
+.obs .lim{stroke-dasharray:4 3;stroke-width:1.25}.obs .lim.red{stroke:var(--red)}.obs .lim.yellow{stroke:var(--amber)}
+.obs .ctr{fill:none;stroke:var(--range-edge);stroke-dasharray:2 3;stroke-width:1}
+.colhead .sk{display:block;font-weight:400;margin-top:2px}.colhead .sk i,.zkey i{display:inline-block;width:14px;height:9px;border-radius:2px;margin:0 4px 0 0;vertical-align:-1px}
+.colhead .sk i+i{margin-left:8px}.sk .zw,.zkey .zw{background:var(--amber-soft)}.sk .zt,.zkey .zt{background:var(--red-soft)}
+.ch .wkm{display:none}
 .obs .ln{fill:none;stroke:var(--text);stroke-width:1.75}
 .obs .pt{fill:var(--range-edge)}.obs .last.red{fill:var(--red)}.obs .last.yellow{fill:var(--amber)}
 .obs .last.green{fill:var(--green)}.obs .last.grey{fill:var(--grey)}.obs .empty{stroke:var(--line-strong)}
@@ -289,8 +299,10 @@ ol.af .rk{font-size:1.75rem}ol.af a.area{font-size:1.125rem}ol.af .afv{font-size
 .colhead{display:none}
 .row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm vl" "ch ch" "sc sc";min-height:0}
 .nm{grid-area:nm;padding:14px 16px 4px}.vl{grid-area:vl;font-size:1.375rem;padding:14px 16px 4px;align-self:start}
-.ch{grid-area:ch;border:0;padding:0 16px}.sc{grid-area:sc;flex-direction:row;gap:12px;padding:8px 16px 14px}
-section.area .cnt{margin-left:0;width:100%}}"""
+.ch{grid-area:ch;border:0;padding:0 16px;flex-direction:column;align-items:stretch}
+.ch .wkm{display:flex;justify-content:space-between;font-size:.75rem;color:var(--muted);font-variant-numeric:tabular-nums}.sc{grid-area:sc;flex-direction:row;gap:12px;padding:8px 16px 14px}
+section.area .cnt{margin-left:0;width:100%}
+.zkey{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2) var(--s4)}}"""
 
 def _tag(colour: str) -> str:
     return f'<span class="st {escape(colour)}">{status_mark(colour)} {LABELS[colour]}</span>'
@@ -347,7 +359,9 @@ def _label(m: MetricColour) -> str:
     elif m.value is not None and math.isfinite(m.value):
         label += f", latest {v(m.value)}"
     lo, hi = m.limits
-    if lo is not None and hi is not None:
+    if m.role == "band" and m.bands and m.bands[-1]:
+        label += f", DORA band {m.bands[-1]}"
+    elif lo is not None and hi is not None:
         label += f", normal range {v(lo)} to {v(hi)}"
     if m.threshold is not None:
         label += f", limit {v(m.threshold)}"
@@ -394,6 +408,11 @@ def _af_reason(m: MetricColour) -> str:
     return reason_after_value(m, display_value(m.value, m.unit, m.metric_id))
 
 
+def metric_anchor(metric_id: str) -> str:
+    """A stable anchor for a metric's sheet row: "m-flow-cycle_time"."""
+    return "m-" + re.sub(r"[^a-z0-9_]+", "-", metric_id.lower())
+
+
 def since(m: MetricColour) -> str:
     """When a flagged metric took its colour: "new this period" or "since week 44"."""
     if m.colour not in ("red", "yellow") or not m.first_seen:
@@ -411,44 +430,159 @@ def value_html(m: MetricColour) -> str:
         r = _rating(m)
         return f"<small>rated</small> {r}" if r else "<small>no rating</small>"
     if m.value is None or not math.isfinite(m.value):
-        return "–"
+        last = [(p, v) for p, v in zip(m.spark_periods, m.sparkline) if v is not None and math.isfinite(v)]
+        if not last:
+            return "–"
+        p, v = last[-1]
+        num, _, unit = html_lib.unescape(display_value(v, m.unit, m.metric_id)).partition(" ")
+        return (f'<span class="old">{escape(num)}' + (f" <small>{escape(unit)}</small>" if unit else "")
+                + f' <small>({escape(period_words(p))})</small></span>')
     num, _, unit = html_lib.unescape(display_value(m.value, m.unit, m.metric_id)).partition(" ")
     return escape(num) + (f" <small>{escape(unit)}</small>" if unit else "")
 
 
-def _obs(m: MetricColour) -> str:
-    health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
-    series = m.sparkline
-    if health:  # retros are rarer than weeks: one point per rating, in the latest columns
-        series = [x for x in series if x is not None] or series
-    return obs_chart(series, label=_label(m), status=m.colour,
-                     band=m.limits if any(v is not None for v in m.limits) else None,
-                     threshold=m.threshold, rating=health, slots=SPARKLINE_LEN)
+def pkey(period: str | None) -> tuple[str, int] | None:
+    """A period's column key: ("W", 48) for "2026-W48" or "W48", ("C", 26) for "cycle-26"."""
+    w = re.fullmatch(r"(?:\d{4}-)?W(\d{1,2})", period or "")
+    if w:
+        return ("W", int(w.group(1)))
+    c = re.fullmatch(r"cycle-(\d+)", period or "")
+    return ("C", int(c.group(1))) if c else None
+
+
+def column_keys(period: str | None) -> list[tuple[str, int] | None]:
+    """The keys of an area's 12 columns, ending at `period` (the labels are columns())."""
+    k = pkey(period)
+    if k is None:
+        return [None] * SPARKLINE_LEN
+    kind, n = k
+    if kind == "W":
+        return [("W", (n - 12 + i) % 52 + 1) for i in range(12)]
+    return [("C", n - 11 + i) if n - 11 + i > 0 else None for i in range(12)]
+
+
+def _placed(m: MetricColour, keys: list) -> tuple[list, list, bool]:
+    """(values, history, own_axis): the metric's points placed under the sheet's columns by period. A
+    metric whose periods are of another kind (a weekly count in a cycle sheet) keeps its own last 12
+    points in order instead, and says so (own_axis). A point after the last column is not drawn; the
+    row names its period."""
+    index = {k: i for i, k in enumerate(keys) if k is not None}
+    if not index:  # the sheet has no dated columns: keep the metric's own order
+        return list(m.sparkline), list(m.history), False
+    vals: list = [None] * len(keys)
+    hist: list = [None] * len(keys)
+    periods = m.spark_periods or []
+    placed = False
+    for j, p in enumerate(periods):
+        i = index.get(pkey(p))
+        if i is not None:
+            vals[i] = m.sparkline[j] if j < len(m.sparkline) else None
+            hist[i] = m.history[j] if j < len(m.history) else None
+            placed = True
+    if placed or not periods:
+        if not periods:  # no period data: keep the old order (tests and hand-built models)
+            return list(m.sparkline), list(m.history), False
+        return vals, hist, False
+    return list(m.sparkline), list(m.history), True
+
+
+def _obs(m: MetricColour, keys: list, strips: dict | None = None) -> tuple[str, bool]:
+    vals, hist, own = _placed(m, keys)
+    kind = {"health_check": "rating", "threshold": "threshold"}.get(m.role, "xmr")
+    if m.metric_id.startswith(HEALTH_CHECK_PREFIX):
+        kind = "rating"
+    bands = (strips or {}).get(m.metric_id)
+    per_band = None
+    if m.role == "band" and bands:
+        kind = "band"
+    elif m.role == "band":  # judged by DORA band but the edges aren't ordered: shade each week by its band
+        kind, per_band = "bandcol", _placed_bands(m, keys)
+    bad = {"lower_better": "up", "higher_better": "down"}.get(m.direction or "")
+    if kind == "threshold" and m.yellow_above is None and m.red_above is None and m.threshold is not None:
+        ya, ra = None, m.threshold  # a hand-built model with only the old single threshold
+    else:
+        ya, ra = m.yellow_above, m.red_above
+    if kind == "xmr" and not any(hist) and any(v is not None for v in m.limits):
+        lo, up = m.limits  # no per-period history: the latest limits across the sheet
+        hist = [((lo + up) / 2 if lo is not None and up is not None else None, lo, up)] * len(vals)
+    drawn = [(k, v) for k, v in zip(keys, vals) if v is not None]
+    latest_drawn = own or not m.period or pkey(m.period) in {k for k, _ in drawn} or not any(keys)
+    label = _label(m).rsplit(", last ", 1)[0] + f", {len(drawn)} point{'' if len(drawn) == 1 else 's'} shown"
+    if m.colour == "grey" and drawn and any(keys):
+        label += ": " + ", ".join(f"{k[0]}{k[1]} {html_lib.unescape(display_value(v, m.unit, m.metric_id))}"
+                                  for k, v in drawn if k)
+    if not latest_drawn:
+        label += f"; the latest, {period_words(m.period)}, is after the last column"
+    return obs_chart(vals, label=label, status=m.colour, kind=kind, history=hist, bad=bad,
+                     last_is_latest=latest_drawn,
+                     yellow_above=ya, red_above=ra, bands=bands, column_bands=per_band,
+                     slots=len(vals) or SPARKLINE_LEN), own
+
+
+def _placed_bands(m: MetricColour, keys: list) -> list:
+    """Each column's DORA band name, placed like the values."""
+    index = {k: i for i, k in enumerate(keys) if k is not None}
+    out: list = [None] * len(keys)
+    if not index or not m.spark_periods:
+        return (list(m.bands) + [None] * len(keys))[:len(keys)]
+    for j, p in enumerate(m.spark_periods):
+        i = index.get(pkey(p))
+        if i is not None and j < len(m.bands):
+            out[i] = m.bands[j]
+    return out
+
+
+_PERIOD_IN_REASON = re.compile(r" \((?:\d{4}-)?W\d{1,2}\)| \(cycle-\d+\)")
+
+
+def _clean_reason(reason: str) -> str:
+    """Drop the trailing raw period ("(2026-W48)"): the sheet's columns and the row's period say it."""
+    return _PERIOD_IN_REASON.sub("", reason)
+
+
+def _last_seen(m: MetricColour) -> str:
+    """For a grey metric with older points: when its data stops."""
+    seen = [p for p, v in zip(m.spark_periods, m.sparkline) if v is not None]
+    if m.colour != "grey" or not seen or seen[-1] == m.period:
+        return ""
+    return f"last data {period_words(seen[-1])}"
 
 
 def _metric_row(m: MetricColour, strips: dict | None = None, names: dict | None = None,
                 area_period: str | None = None, quiet: bool = False) -> str:
+    chart, own = _obs(m, column_keys(area_period), strips)
+    labels = columns(area_period)
     health = m.metric_id.startswith(HEALTH_CHECK_PREFIX)
     if health:
         reason = m.reason
     else:
         shown = display_value(m.value, m.unit, m.metric_id) if m.value is not None else ""
         reason = reason_after_value(m, shown)
+    reason = _clean_reason(reason)
+    gap = _last_seen(m)
+    if gap:
+        reason = f"{reason} · {gap}"
     period = ""
-    if not health and m.period and m.period != area_period:  # the column header names the usual period
+    if own:  # another cadence than the sheet's columns
+        period = ' <span class="sub">(weekly: its own last 12 weeks)</span>' if (pkey(m.period) or ("",))[0] == "W" \
+            else ' <span class="sub">(its own last 12 periods)</span>'
+    elif not health and m.period and m.period != area_period:  # the column header names the usual period
         period = f' <span class="sub">({escape(period_words(m.period))})</span>'
     hint = disp.HINTS.get(m.metric_id) or HEALTH_HINTS.get(m.metric_id)
     steps = ""
     ours = (names or {}).get(m.metric_id)
-    if strips and m.metric_id in strips and ours:
+    if ours in DORA_WORDS:
         steps = dora_steps(ours, m.colour)
     when = since(m)
-    return (f'<div class="row {escape(m.colour)}{" quiet" if quiet else ""}" role="row">'
+    return (f'<div class="row {escape(m.colour)}{" quiet" if quiet else ""}" role="row" id="{metric_anchor(m.metric_id)}">'
             f'<div class="nm" role="rowheader"><b>{escape(metric_name(m.metric_id))}</b>{period}'
             + (f'<span class="sub">{escape(hint)}</span>' if hint else "")
             + f'<span class="rs">{nowrap_dates(reason)}</span>{steps}</div>'
             f'<div class="vl{" rating" if health else ""}" role="cell">{value_html(m)}</div>'
-            f'<div class="ch" role="cell">{_obs(m)}</div>'
+            f'<div class="ch" role="cell">{chart}'
+            + ("" if own or not labels[0] and not labels[-1] else
+               f'<span class="wkm" aria-hidden="true"><span>{labels[0]}</span><span>{labels[5]}</span>'
+               f'<span>{labels[-1]}</span></span>') + '</div>'
             f'<div class="sc" role="cell">{_tag(m.colour)}'
             + (f"<small>{escape(when)}</small>" if when else "") + '</div></div>')
 
@@ -482,6 +616,9 @@ def period_words(period: str) -> str:
 
 def _glance(m: MetricColour) -> str:
     name = metric_name(m.metric_id)
+    if m.metric_id.startswith(HEALTH_CHECK_PREFIX):
+        r = _rating(m)
+        return f"{escape(name.removeprefix('Health check: ').capitalize())}: rated {r}" if r else ""
     value = display_value(m.value, m.unit, m.metric_id)
     words = html_lib.unescape(value).split(" ", 1)
     if len(words) == 2 and words[1].lower() in name.lower():  # "Projects at risk: 0", not "… 0 projects"
@@ -502,12 +639,36 @@ def columns(period: str | None) -> list[str]:
     return [""] * 12
 
 
+SHEET_KEY = ('<span class="sk" aria-hidden="true"><i class="zw"></i>near the limit <i class="zt"></i>past it</span>')
+
+
+def _area_is_new(a: AreaColour) -> bool:
+    """The area itself turned its colour this period: every metric at the area's colour turned this period."""
+    same = [m for m in a.metrics if m.colour == a.colour and m.colour in ("red", "yellow")]
+    return bool(same) and all(m.first_seen and m.first_seen == m.period for m in same)
+
+
+def page_week(areas: list[AreaColour]) -> str | None:
+    """The latest week most weekly metrics report: every weekly sheet ends on it."""
+    weeks = [m.period for a in areas for m in a.metrics
+             if m.period and not m.metric_id.startswith(HEALTH_CHECK_PREFIX) and (pkey(m.period) or ("",))[0] == "W"]
+    return max(sorted(set(weeks)), key=weeks.count) if weeks else None
+
+
 def _loud(a: AreaColour) -> list[MetricColour]:
     return [m for m in a.metrics if m.colour in ("red", "yellow")]
 
 
-def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: dict | None = None) -> str:
+def _spoken(a: AreaColour) -> str:
+    n = len(_loud(a))
+    return f"{LABELS[a.colour]}, {n} flagged metric{'' if n == 1 else 's'}"
+
+
+def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: dict | None = None,
+          page_week: str | None = None) -> str:
     period = _area_period(a)
+    if page_week and (period is None or (pkey(period) or ("",))[0] == "W"):  # one set of weekly columns
+        period = page_week
     rank_html = f'<span class="sr"> (address first, number {rank})</span>' if rank else ""
     loud = _loud(a)
     shown = [m for m in a.metrics if m.colour != "green"]  # red, yellow and grey (not enough data) stay open
@@ -522,21 +683,20 @@ def _tile(a: AreaColour, rank: int | None, strips: dict | None = None, names: di
         n = len(quiet)
         seen = ""
         if not shown:  # a healthy area still shows its first few numbers without a click
-            bits = [_glance(m) for m in quiet if m.value is not None and math.isfinite(m.value)
-                    and not m.metric_id.startswith(HEALTH_CHECK_PREFIX)][:3]
+            bits = [g for g in (_glance(m) for m in quiet if m.value is not None and math.isfinite(m.value)) if g][:4]
             seen = f'<span class="glance">{" · ".join(bits)}</span>' if bits else ""
         calm = (f'<details class="calm"><summary>{n} {words if n != 1 else words.replace("metrics", "metric")}'
                 f'{seen}</summary>{rows(quiet, True)}</details>')
     head = "".join(f"<span>{c}</span>" for c in columns(period))
-    colhead = (f'<div class="colhead" role="row"><span role="columnheader">Metric</span>'
+    colhead = (f'<div class="colhead" role="row"><span role="columnheader">Metric{SHEET_KEY}</span>'
                f'<span role="columnheader">Latest</span><span class="wk" role="columnheader">{head}</span>'
                f'<span role="columnheader">Status</span></div>')
     count = (f"{len(loud)} of {len(a.metrics)} flagged" if loud
-             else f"{len(a.metrics)} within normal range" if not shown else f"{len(a.metrics)} metrics")
+             else "" if not shown else f"{len(a.metrics)} metrics")  # a folded area says its count once, below
     return (f'<section class="area {escape(a.colour)}" aria-labelledby="area-{escape(a.area_id)}">'
             f'<header><h2 id="area-{escape(a.area_id)}">{icon(a.area_id)}{escape(a.name)}{rank_html}</h2>'
-            f'{_tag(a.colour)}<span class="cnt">{escape(count)}'
-            + (f' · latest {escape(period_words(period))}' if period else "") + '</span></header>'
+            f'{_tag(a.colour)}<span class="cnt">{escape(" · ".join(x for x in (count, f"latest {period_words(period)}" if period else "") if x))}'
+            + '</span></header>'
             f'<div class="sheet{"" if shown else " calm-only"}" role="table" aria-label="{escape(a.name)} metrics">'
             + (colhead if shown else "") + rows(shown) + calm + '</div></section>')
 
@@ -594,7 +754,7 @@ def _learning_section(learning: dict, units: dict[str, str], tz: str) -> str:
         meta.append(f"Company data as of {stamp_html(datetime.fromisoformat(learning['company_data_as_of']), tz)}")
     if learning.get("excluded_teams"):
         meta.append(escape(d.excluded_text(learning["excluded_teams"])))
-    return ('<section class="learning"><h2>Learning from other teams</h2>\n'
+    return ('<section class="learning" id="learning"><h2>Learning from other teams</h2>\n'
             f'<p class="meta">{" · ".join(meta)}</p>\n'
             f'<p class="meta">{escape(LEARNING_WINDOW_NOTE)}</p>\n'
             f'<p class="meta key">{escape(LEARNING_KEY)}</p>\n'
@@ -615,7 +775,7 @@ def _af_entry(i: int, a: AreaColour, m: MetricColour) -> str:
     when = since(m)
     return (f'<li class="{escape(a.colour)}"><span class="rk" aria-hidden="true">{i}</span>'
             f'<a class="area" href="#area-{escape(a.area_id)}">{icon(a.area_id)}{escape(a.name)}</a>'
-            f'<span class="mt">{_name(m.metric_id)}</span><b class="afv">{value_html(m)}</b>'
+            f'<a class="mt" href="#{metric_anchor(m.metric_id)}">{_name(m.metric_id)}</a><b class="afv">{value_html(m)}</b>'
             f'<span class="ad">{nowrap_dates(reason)}</span>'
             f'<span class="sn">{_tag(m.colour)}{(" " + escape(when)) if when else ""}</span></li>')
 
@@ -645,14 +805,19 @@ def render_html(model: DashboardModel, page_urls: dict[str, str] | None = None) 
     urgent = {"red": 0, "yellow": 1}
     # Address-first rank, then colour; stable, so config order within each
     shown = sorted(model.areas, key=lambda a: (ranks.get(a.area_id, len(BADGES) + 1), urgent.get(a.colour, 2)))
-    tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips, model.band_names) for a in shown)
+    week = page_week(model.areas)
+    tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips, model.band_names, week) for a in shown)
     words = overall_words(reds, yellows)
     title = words[:1].upper() + words[1:]
     jump = [rail_entry(href=f"#area-{a.area_id}", colour=a.colour, mark=status_mark(a.colour),
                        count=str(len(_loud(a))), icon_name=a.area_id, label=a.name,
-                       new=any(m.first_seen and m.first_seen == m.period for m in _loud(a)))
+                       new=_area_is_new(a), spoken=_spoken(a))
             for a in shown]
-    nav = rail(team=model.team, page="Team health", verdict=_tag(colour), summary=title, entries=jump,
+    counts = " · ".join(f"{n} {w}" for n, w in ((reds, "red"), (yellows, "yellow"),
+                        (sum(a.colour == "green" for a in model.areas), "green")) if n) or "no area judged yet"
+    nav = rail(team=model.team, page="Team health", verdict=_tag(colour), summary=f"Areas: {counts}", entries=jump,
+               caption="Flagged metrics per area",
+               extra=[("#learning", "Learning from other teams")] if learning else None,
                pages=page_list("health", page_urls),
                label="Areas", foot=f"{asof}<br>Built {stamp_html(model.built_at, model.timezone)}")
     return (
@@ -666,8 +831,9 @@ def render_html(model: DashboardModel, page_urls: dict[str, str] | None = None) 
         f'<h1>{escape(title)}</h1>\n'
         f'<p class="meta">{asof} · Built {stamp_html(model.built_at, model.timezone)}</p>\n'
         f'<p class="lede">{escape(NORMAL_RANGE_NOTE)}{health_note}</p>\n'
-        f'<p class="zkey" aria-hidden="true"><span><i class="zn"></i>normal range</span>'
-        f'<span><i class="zw"></i>outside the normal range</span><span><i class="zt"></i>past a set limit or rated red</span></p>\n'
+        f'<p class="zkey" aria-hidden="true"><span><i class="zn"></i>within the normal range</span>'
+        f'<span><i class="zw"></i>near the limit, or rated yellow</span><span><i class="zt"></i>past the limit, or rated red</span>'
+        f'<span><i class="zc"></i>usual level</span></p>\n'
         f"{address}\n"
         f'<p class="expand"><button type="button" id="expand-all" hidden aria-expanded="false">'
         f'{EXPAND_WORDS[0]}</button></p>\n'
