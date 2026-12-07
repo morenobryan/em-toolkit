@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from em.approval import is_approved
 from em.compare.config import load_compare
-from em.compare.display import (ARROW_WORDS, ARROWS, HINTS, LABELS, PER_CYCLE, POSITION_WORDS, excluded_text, fmt_range,
+from em.compare.display import (ARROW_WORDS, ARROWS, HINTS, LABELS, PER_CYCLE, POSITION_WORDS, display_area, excluded_text, fmt_range,
                                 fmt_value, ours_value)
 from em.compare.ranges import direction_of
 from em.compare.report import build_report
@@ -63,8 +63,6 @@ VP_CSS = """.vp{width:100%;table-layout:fixed;border-collapse:collapse;margin:0}
 .sub{color:var(--muted);font-size:.8125rem;font-weight:400}
 .vp .trend{display:block;white-space:nowrap}
 .vp th .hint{display:block;font-weight:400;font-size:.8125rem;color:var(--muted);margin-top:2px}
-.summary{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);margin:var(--s4) 0 var(--s5);font-size:1.0625rem}
-.summary>span{white-space:nowrap;font-weight:700}.summary>span .n{font-weight:800;font-variant-numeric:tabular-nums}
 .key,.legend{margin:0 0 var(--s1)}
 .key{margin-bottom:var(--s7)}
 section.area{margin:0 0 var(--s8);scroll-margin-top:var(--s5)}
@@ -137,6 +135,15 @@ def _entry(raw: dict, units: dict[str, str], better: str | None = None) -> VpMet
                     better=better if shown else None)
 
 
+def _file_under(areas: list[VpArea], name: str, entries: list) -> None:
+    """Add entries to the area called `name`, creating it if absent."""
+    for existing in areas:
+        if existing.area == name:
+            existing.metrics.extend(entries)
+            return
+    areas.append(VpArea(area=name, metrics=entries))
+
+
 def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConfig, now: datetime,
              holidays: list[date] | None = None) -> VpModel:
     holidays = holidays or []
@@ -151,12 +158,12 @@ def build_vp(store: JsonlStore, data_dir: Path, config_dir: Path, team: TeamConf
     if enabled:
         for a in report["areas"]:
             rows = [{**m, "min_teams": cfg.min_teams} for m in a["metrics"]]
-            areas.append(VpArea(area=a["area"], metrics=[_entry(r, units, direction_of(r["metric"], health))
-                                                         for r in rows]))
+            entries = [_entry(r, units, direction_of(r["metric"], health)) for r in rows]
+            _file_under(areas, display_area(a["area"]), entries)
     else:  # our values only
         by_area: dict[str, list[dict]] = {}
         for o in report["ours"]:
-            by_area.setdefault(o["area"], []).append(
+            by_area.setdefault(display_area(o["area"]), []).append(
                 {"metric": o["metric"], "ours": o["ours"], "status": "ok" if o["ours"] is not None else "no_data",
                  "min_teams": cfg.min_teams})
         for area, rows in by_area.items():
@@ -307,17 +314,6 @@ def _short_summary(counts: dict[str, int]) -> str:
     return f'{counts["Better than most"]} better · {counts["Within range"]} within · {counts["Behind most"]} behind'
 
 
-def _summary(counts: dict[str, int]) -> str:
-    """The status words with their marks and counts, worst first."""
-    marks = {"Behind most": "red", "Better than most": "green"}
-    parts = []
-    for word, n in counts.items():
-        mark = marks.get(word) if n else None  # a zero count needs no alarm colour
-        word_html = f'<span class="{mark}">{status_mark(mark)} {escape(word)}</span>' if mark else escape(word)
-        parts.append(f'<span>{word_html}: <span class="n">{n}</span></span>')
-    return f'<p class="summary">{"".join(parts)}</p>\n'
-
-
 def _tag(colour: str, word: str) -> str:
     return f'<span class="st {colour}">{status_mark(colour)} {escape(word)}</span>'
 
@@ -355,7 +351,6 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
         entries = [rail_entry(href=f"#area-{i}", colour="grey", mark=status_mark("grey"), count="–",
                               icon_name=area_id(a["area"]), label=a["area"], spoken="not compared")
                    for i, a in enumerate(model["areas"])]
-        summary_html = ""
     else:
         title = _headline(counts)
         better_all = counts["Better than most"]
@@ -372,7 +367,6 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
             entries.append(rail_entry(href=f"#area-{i}", colour="red" if n else "grey",
                                       mark=status_mark("red") if n else "", count=str(n), sub=sub,
                                       icon_name=area_id(a["area"]), label=a["area"], spoken=_spoken(n, b)))
-        summary_html = _summary(counts)
     skipped = model.get("uncompared_areas") or 0
     skip_html = (f'<p class="meta">{_plural(skipped, "more area", "more areas")} on the team dashboard '
                  f'{"is" if skipped == 1 else "are"} not compared with other teams.</p>\n'
@@ -390,7 +384,7 @@ def render_html(model: dict, page_urls: dict[str, str] | None = None) -> str:
         FONT_LINK +
         f"<title>{escape(model['team'])} · Team comparison</title>"
         f"<style>{CSS}\n{VP_CSS}\n{STACK_CSS}</style></head><body>\n{nav}\n<main>\n"
-        f"{banner}\n<h1>{escape(title)}</h1>\n{summary_html}"
+        f"{banner}\n<h1>{escape(title)}</h1>\n"
         f'<p class="meta">{asof}{company} · Last {model["window_weeks"]} weeks · '
         f"Built {stamp_html(model['built_at'], tz)}</p>\n"
         f"{note}{focus}{tables}\n{footer}"

@@ -453,12 +453,11 @@ def test_vp_tables_stack_on_phones_without_a_scroll_floor():
     assert "@media (max-width:600px){\ntable.stack,.stack caption" in out
 
 
-def test_vp_opens_with_a_position_summary_and_area_headings():
+def test_vp_has_no_summary_line_under_the_h1_and_has_area_headings():  # F19
     out = render_html(sample_model())
-    s = re.search(r'<p class="summary">(.*?)</p>', out).group(1)
-    assert "Behind most" in s and "Within range" in s and "Better than most" in s
-    assert re.search(r'<span class="red"><svg[^>]*>.*?</svg> Behind most</span>: <span class="n">[1-9]', s)
-    assert out.index('class="summary"') < out.index('<h2 class="vp-area"') and "<caption>" not in out
+    assert 'class="summary"' not in out and ".summary{" not in out
+    assert "Within range:" not in out and "Better than most:" not in out
+    assert '<h2 class="vp-area"' in out and "<caption>" not in out
     assert "<title>" in out and " · Team comparison</title>" in out
     assert "font-serif" not in out
 
@@ -477,7 +476,7 @@ def test_vp_h1_is_the_verdict_sentence():
     c = _counts_of(model)
     out = render_html(model)
     h1 = re.search(r"<h1>(.*?)</h1>", out).group(1)
-    assert h1 == vp_page._headline(c)  # the breakdown by status sits in the summary line under it
+    assert h1 == vp_page._headline(c)  # the rail carries the breakdown
     assert vp_page._headline({"Behind most": 2, "Within range": 9, "Better than most": 3}) == "2 metrics behind most teams"
     assert vp_page._headline({"Behind most": 1, "Within range": 0, "Better than most": 0}) == "1 metric behind most teams"
     assert vp_page._headline({"Behind most": 0, "Within range": 3, "Better than most": 6}) == \
@@ -630,3 +629,27 @@ def test_f11_f21_key_states_median_window_and_strip_scale():
 
 def test_f23_value_leading_is_1_3():
     assert "font-weight:800;line-height:1.3}" in vp_page.VP_CSS
+
+
+def test_estimation_is_filed_under_planning_on_the_vp_page(cdata, monkeypatch):  # F9
+    def row(metric, area):
+        return {"metric": metric, "area": area, "direction": "higher_better", "ours": 0.5, "status": "ok",
+                "p25": 0.1, "median": 0.3, "p75": 0.6, "n_teams": 5, "position": "within",
+                "our_trend": "flat", "company_trend": "flat", "text": ""}
+    report = {"status": "ok", "team": "EXA", "data_as_of": None, "company_data_as_of": None, "excluded_teams": 0,
+              "window_weeks": 12, "gaps": [], "diverging": [],
+              "areas": [{"area": "Planning", "metrics": [row("velocity.cv", "Planning")]},
+                        {"area": "Estimation", "metrics": [row("estimation.signal_strength", "Estimation")]}]}
+    model = model_for(cdata, monkeypatch, report)
+    assert model["enabled"] is True
+    assert [a["area"] for a in model["areas"]] == ["Planning"]
+    assert [m["metric"] for m in model["areas"][0]["metrics"]] == ["velocity.cv", "estimation.signal_strength"]
+    assert "Estimation" not in "".join(re.findall(r'<h2 class="vp-area"[^>]*>.*?</h2>', render_html(model)))
+    assert report["areas"][1]["area"] == "Estimation"  # the report data itself is unchanged
+    assert vp_page.display_area("Estimation") == "Planning" and vp_page.display_area("Delivery") == "Delivery"
+
+
+def test_calm_rail_box_is_a_bare_zero_in_the_calm_style():  # F20
+    rail_html = _rail_of(_model_with({"A": ["Within range"]}))
+    box = re.search(r'<span class="score (\w+)"[^>]*>(.*?)</span>', rail_html)
+    assert box.group(1) == "grey" and box.group(2) == "<b>0</b>"

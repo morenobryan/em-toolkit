@@ -167,7 +167,7 @@ STACK_CSS = """@media (max-width:600px){
 table.stack,.stack caption,.stack thead,.stack tbody,.stack tr,.stack th,.stack td{display:block;width:auto!important}
 table.stack{table-layout:auto;min-width:0}
 .stack thead{position:absolute;width:1px!important;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.stack tr{border-top:1px solid var(--line);padding:var(--s3) 0}
+.stack tr{border-top:1px solid var(--line);padding:var(--s3) var(--s4)}
 .stack th,.stack td{border:0!important;padding:2px 0!important}
 .stack th[scope=row]{font-weight:700;padding-bottom:var(--s1)!important}
 .stack td[data-label]{position:relative;padding-left:7.5rem!important}

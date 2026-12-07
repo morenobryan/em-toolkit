@@ -184,7 +184,7 @@ def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     m = model(tmp_path)
     html = render_html(m)
     assert re.search(r'aria-label="Cycle time, latest [^,"]+ days, normal range 2 days to 8 days, \d+ points? shown"', html)
-    assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, limit 0 items, 1 point shown"', html)
+    assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, yellow above 0 items(?: and red above \d+ items?)?, 1 point shown"', html)
     assert html.count('<svg class="chart obs"') == sum(len(a.metrics) for a in m.areas)
 
 
@@ -416,7 +416,7 @@ def test_names_values_and_health_check_ratings(tmp_path):
     html = render_html(model(tmp_path))
     assert '<b>Cycle time</b>' in html
     assert re.search(r'<b>Health check: [a-z ]+</b><span class="rs">Team rated (red|yellow|green) '
-                     r'at the <span class="nowrap">[-0-9]+</span> retro[^<]*</span></div>'
+                     r'at the <span class="nowrap">[-0-9]+</span> retro[^<]*</span>(?:<details class="def">.*?</details>)?</div>'
                      r'<div class="vl rating" role="cell"><small>rated</small> (red|yellow|green)</div>', html)
     assert not re.search(r'<div class="vl" role="cell">[^<]*\d{4,}', html)  # no long decimals
     vals = " ".join(re.findall(r'<div class="vl[^"]*" role="cell">(.*?)</div>', html))
@@ -684,9 +684,9 @@ def test_rail_lists_every_area_with_its_flagged_count(tmp_path):
     nav = html[html.index('<nav class="rail"'):html.index("</nav>")]
     for a in m.areas:
         n = sum(1 for x in a.metrics if x.colour in ("red", "yellow"))
+        mark = r'<svg class="mark"[^>]*>.*?</svg>' if n else ""  # a 0 box carries no mark
         assert re.search(rf'<a href="#area-{a.area_id}"><span class="sr">\w+, {n} flagged metrics?, </span>'
-                         rf'<span class="score {a.colour}" aria-hidden="true"><svg class="mark"[^>]*>.*?</svg>'
-                         rf'<b>{n}</b></span>', nav)
+                         rf'<span class="score {a.colour}" aria-hidden="true">{mark}<b>{n}</b></span>', nav)
     assert '<p class="cap">Flagged metrics per area</p>' in nav
     assert '<p class="page">Team health</p>' in nav
 
@@ -807,3 +807,36 @@ def test_far_outliers_are_clipped_not_squashing_the_zones():
     hist = [(0.3, 0.1, 0.5)] * 4
     svg = obs_chart([0.3, 0.35, 5.0, 0.3], label="o", status="yellow", kind="xmr", history=hist, slots=4)
     assert svg.count("clip") == 1 and 'cy="0.0"' in svg  # pinned to the top edge, hollow
+
+
+def _hist_mc(colours, periods=None, **kw):
+    periods = periods or [f"2026-W{40 + i}" for i in range(len(colours))]
+    return _mc(colour=colours[-1], spark_colours=colours, spark_periods=periods, period=periods[-1],
+               sparkline=[1.0] * len(colours), history=[None] * len(colours), **kw)
+
+
+def test_since_tells_eased_repeated_and_new_apart():
+    from em.health.page import since
+    assert since(_hist_mc(["green", "red", "yellow"], first_seen="2026-W42")) == "eased from red this period"
+    assert since(_hist_mc(["red", "green", "red"], first_seen="2026-W42")) == "red again this period (also W40)"
+    assert since(_hist_mc(["green", "green", "red"], first_seen="2026-W42")) == "new this period"
+    assert since(_hist_mc(["yellow", "yellow", "red"], first_seen="2026-W42")) == "turned red this period"
+    spanning = _hist_mc(["red", "red", "red"], ["2026-W52", "2026-W53", "2027-W01"], first_seen="2026-W52")
+    assert since(spanning) == "since week 52 of 2026"
+
+
+def test_eased_metrics_are_not_recent():
+    from em.health.colour import is_recent
+    assert not is_recent(_hist_mc(["red", "yellow"], first_seen="2026-W41"))
+    assert is_recent(_hist_mc(["green", "yellow"], first_seen="2026-W41"))
+
+
+def test_calendar_guards():
+    from em.health.page import column_keys, columns
+    assert column_keys("2025-W53") == [None] * 12 and columns("2026-W54") == [""] * 12
+    assert columns("W53")[-1] == "W53"
+
+
+def test_minutes_for_short_durations():
+    from em.health.page import display_value
+    assert display_value(0.895, "hours") == "54 minutes" and display_value(1.5, "hours") == "1.5 hours"

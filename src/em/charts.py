@@ -181,17 +181,23 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
                  width: int = 480, height: int = 56, mark_late: bool = True, name: str = "",
                  full: tuple[date | None, date | None] | None = None) -> str:
     """Today to the finish range, with the target as a line. The finish is always drawn: a range
-    (darker when the median lands after the target), a 6px marker when P50 and P85 coincide, or a
-    "beyond" zone to the right when the forecast does not finish inside the horizon.
-    `name` prefixes the main range's label ("MVP"). `full` (P50, P85 of the whole scope) adds a
-    lighter second range, its own lane on the same date axis, labelled "full scope". The target is a
-    dashed, capped line through every lane, always labelled "target {date}"."""
+    (darker when the median lands after the target), a 6px marker when P50 and P85 coincide, or, when the
+    forecast does not finish inside the 2-year horizon, a hatched arrow at the right edge of the axis
+    ("→ no finish within 2 years"): the axis does not reach that far, so the mark never reads as a date
+    just after the target. `name` prefixes the main range's label ("MVP"). `full` (P50, P85 of the whole
+    scope) adds a lighter second range, its own lane on the same date axis, labelled "full scope".
+    Range labels are two lines (the likely date, then the almost-certain one) centred on their own bar and
+    clamped to the chart, sized for the 20-unit phone text. The target is a dashed, capped line from just
+    above the first bar down through the axis, always labelled "target {date}"."""
     pad = 8
-    if full is not None:
-        height = max(height, 96)
-    ay = 72.0 if full is not None else 36.0  # the axis sits under the last lane
-    ytx = ay + 16.0  # the date row sits right under the axis
-    fy = 52.0  # the full-scope lane: label above it, same bar height as the main lane
+    ch = 10.8  # units a character takes at the phone size (20 units)
+    lh = 22.0  # line height of a label block
+    by = 50.0  # the main lane's bar top; its label block sits right above it
+    bh = 14.0
+    fby = by + bh + 54.0  # the full-scope lane: its label block sits between the lanes
+    ay = (fby + bh + 8.0) if full is not None else (by + bh + 8.0)  # the axis sits under the last lane
+    ytx = ay + 22.0  # the date row sits right under the axis
+    height = int(ytx + 8)
     fp50, fp85 = full if full is not None else (None, None)
     if fp50 is None and fp85 is not None:
         fp50 = fp85
@@ -216,81 +222,69 @@ def forecast_bar(*, label: str, today: date, target: date | None, p50: date | No
     def text(cls_x: float, y: float, anchor_: str, body: str) -> str:
         return f'<text class="axis-label" x="{cls_x:.1f}" y="{y:.1f}" text-anchor="{anchor_}">{escape(body)}</text>'
 
-    def top_label(body: str, x0: float, x1: float, y: float = 8.0) -> str:
-        # Centred over its range; pinned to an end with that end's anchor when it would run off, so the
-        # rendered width (17px on phones, smaller on desktop) never matters. 9.2 units a character is wide
-        # enough for the phone size.
-        half = 9.2 * len(body) / 2
+    def block(lines: Sequence[str], x0: float, x1: float, bottom: float) -> str:
+        # Centred on its own bar; pinned to an end with that end's anchor when it would run off, so the
+        # rendered width never matters. The last line's baseline is `bottom`; earlier lines stack above it.
+        half = ch * max(len(ln) for ln in lines) / 2
         mid = (x0 + x1) / 2
         if mid + half > right:
-            return text(right, y, "end", body)
-        if mid - half < pad:
-            return text(pad, y, "start", body)
-        return text(mid, y, "middle", body)
-
-    def top_label_at(body: str, cx: float, y: float) -> str:
-        return top_label(body, cx, cx, y)
-
-    pre = f"{name} " if name else ""
-    parts = [f'<line class="axis" x1="{pad:.1f}" y1="{ay:.1f}" x2="{right:.1f}" y2="{ay:.1f}"/>']
-    if beyond:
-        left = x(p50) if p50 is not None else (x(target) if target is not None and target > today else pad)
-        if p50 is None and target is None:
-            left = pad + 0.6 * (right - pad)
-        if target is not None and p50 is None:  # clear space after the target line, not butting against it
-            left = min(left + 8, right - 40)
-        parts.append(f'<rect class="finish beyond" x="{left:.1f}" y="16.0" width="{right - left:.1f}" '
-                     f'height="14.0"/>')
-        if p50 is None:  # a scale break: the zone is not a few weeks after the target but up to 2 years on
-            parts.append(f'<path class="break" d="M{left + 4:.1f} 32 L{left + 10:.1f} 14 M{left + 9:.1f} 32 '
-                         f'L{left + 15:.1f} 14"/>')
-        if p50 is None:
-            parts.append(top_label(f"{pre}finish beyond 2 years", left, right))
+            cx, anc = right, "end"
+        elif mid - half < pad:
+            cx, anc = pad, "start"
         else:
-            parts.append(top_label(f"{pre}likely {p50.isoformat()}, maybe beyond 2 years", left, right))
-    else:
-        x0, x1 = x(p50), x(p85)
-        late = mark_late and target is not None and p50 > target
-        cls = "finish late" if late else "finish"
+            cx, anc = mid, "middle"
+        return "".join(text(cx, bottom - (len(lines) - 1 - i) * lh, anc, ln) for i, ln in enumerate(lines))
+
+    def lane(top: float, pre_: str, a: date | None, b: date | None, cls: str, tick_cls: str, late: bool = False):
+        """One lane's bar and label block. The block's last baseline sits 8 units above the bar."""
+        bottom = top - 8.0
+        pf = f"{pre_} " if pre_ else ""
+        if a is None:  # no finish inside the horizon: a hatched arrow at the axis end, a break before it
+            ax0 = right - 40.0
+            tip = (f'<path class="finish beyond" d="M{ax0:.1f} {top:.1f} H{right - 12:.1f} L{right:.1f} {top + bh / 2:.1f} '
+                   f'L{right - 12:.1f} {top + bh:.1f} H{ax0:.1f} Z"/>')
+            brk = (f'<path class="break" d="M{ax0 - 12:.1f} {top + bh + 2:.1f} L{ax0 - 6:.1f} {top - 2:.1f} '
+                   f'M{ax0 - 7:.1f} {top + bh + 2:.1f} L{ax0 - 1:.1f} {top - 2:.1f}"/>')
+            return tip + brk + block([f"{pf}→ no finish within 2 years"], right, right, bottom)
+        if b is None:  # a likely date, then the zone beyond the horizon
+            l = x(a)
+            rect = f'<rect class="finish beyond" x="{l:.1f}" y="{top:.1f}" width="{right - l:.1f}" height="{bh:.1f}"/>'
+            return rect + block([f"{pf}likely {a.isoformat()},", "maybe beyond 2 years"], l, right, bottom)
+        x0, x1 = x(a), x(b)
         if x1 - x0 < 6:
             mid = min(max((x0 + x1) / 2, pad + 3), right - 3)
-            parts.append(f'<line class="finish-tick" x1="{mid:.1f}" y1="14.0" x2="{mid:.1f}" y2="36.0"/>')
-            parts.append(top_label(f"{pre}likely done {p50.isoformat()}", mid, mid))
-        else:
-            parts.append(f'<rect class="{cls}" x="{x0:.1f}" y="16.0" width="{x1 - x0:.1f}" height="14.0"/>')
-            parts.append(top_label(f"{pre}likely {p50.isoformat()} · almost certainly {p85.isoformat()}", x0, x1))
+            tick = (f'<line class="{tick_cls}" x1="{mid:.1f}" y1="{top - 2:.1f}" x2="{mid:.1f}" '
+                    f'y2="{top + bh + 4:.1f}"/>')
+            return tick + block([f"{pf}likely done {a.isoformat()}"], mid, mid, bottom)
+        rect = f'<rect class="{cls}" x="{x0:.1f}" y="{top:.1f}" width="{x1 - x0:.1f}" height="{bh:.1f}"/>'
+        return rect + block([f"{pf}likely {a.isoformat()}", f"almost certainly {b.isoformat()}"], x0, x1, bottom)
+
+    parts = [f'<line class="axis" x1="{pad:.1f}" y1="{ay:.1f}" x2="{right:.1f}" y2="{ay:.1f}"/>']
+    late = mark_late and target is not None and p50 is not None and p50 > target
+    # A P50 with no P85 is drawn as a likely date and the zone beyond; neither at all is the arrow.
+    parts.append(lane(by, name, p50, p85, "finish late" if late else "finish", "finish-tick"))
     if full is not None:  # the whole scope: its own lane, lighter fill, own label, same date axis
-        if full_beyond:
-            fl = min(max(x(anchor) + 8, pad), right - 40)
-            parts.append(f'<rect class="finish full" x="{fl:.1f}" y="{fy:.1f}" width="{right - fl:.1f}" height="14.0"/>')
-            parts.append(top_label("full scope: beyond 2 years", fl, right, fy - 4))
-        else:
-            f0, f1 = x(fp50), x(fp85)
-            if f1 - f0 < 6:
-                fm = min(max((f0 + f1) / 2, pad + 3), right - 3)
-                parts.append(f'<line class="finish-tick full" x1="{fm:.1f}" y1="{fy - 2:.1f}" x2="{fm:.1f}" '
-                             f'y2="{fy + 16:.1f}"/>')
-                parts.append(top_label(f"full scope: likely done {fp50.isoformat()}", fm, fm, fy - 4))
-            else:
-                parts.append(f'<rect class="finish full" x="{f0:.1f}" y="{fy:.1f}" width="{f1 - f0:.1f}" height="14.0"/>')
-                parts.append(top_label(f"full scope: likely {fp50.isoformat()} · almost certainly {fp85.isoformat()}",
-                                       f0, f1, fy - 4))
-    # The target label sits under the target tick in every mode, centred on it. When that would run into the
-    # "today" label at the left origin, it moves right to start just after it.
+        parts.append(lane(fby, "full scope:", fp50, fp85, "finish full", "finish-tick full"))
+    # The target label sits under the target line, centred on it. When that would run into the "today" label
+    # at the left origin, it moves right to start just after it. The line starts at the first bar's cap, so it
+    # never runs up through the label rows above it.
     if target is not None:
         tx = x(target)
         # drawn under every range and label (second, after the axis), so the haloed labels stay legible
-        parts.insert(1, f'<line class="target" x1="{tx:.1f}" y1="12.0" x2="{tx:.1f}" y2="{ay + 4:.1f}" '
+        parts.insert(1, f'<line class="target" x1="{tx:.1f}" y1="{by - 4:.1f}" x2="{tx:.1f}" y2="{ay + 4:.1f}" '
                         f'stroke-dasharray="4 3"/>')
-        parts.insert(2, f'<path class="target" d="M{tx - 5:.1f} 12.0 H{tx + 5:.1f}"/>')  # the cap
+        parts.insert(2, f'<path class="target" d="M{tx - 5:.1f} {by - 4:.1f} H{tx + 5:.1f}"/>')  # the cap
     parts.append(text(pad, ytx, "start", today.isoformat()))
     if target is not None:
         body = f"target {target.isoformat()}"
-        clear = pad + 9.2 * len(today.isoformat()) + 12  # first x the target label may start at
-        if tx - 9.2 * len(body) / 2 < clear:
-            parts.append(text(min(clear, right - 9.2 * len(body)), ytx, "start", body))
+        clear = pad + ch * len(today.isoformat()) + 12  # first x the target label may start at
+        half = ch * len(body) / 2
+        if tx - half < clear:
+            parts.append(text(min(clear, right - ch * len(body)), ytx, "start", body))
+        elif tx + half > right:
+            parts.append(text(right, ytx, "end", body))
         else:
-            parts.append(top_label_at(body, tx, ytx))
+            parts.append(text(tx, ytx, "middle", body))
     return _svg("fbar", width, height, label, "".join(parts))
 
 
@@ -366,7 +360,8 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
               bad: str | None = None, yellow_above: float | None = None, red_above: float | None = None,
               bands: Sequence[tuple[float | None, float | None, int]] | None = None,
               column_bands: Sequence[str | None] | None = None, last_is_latest: bool = True,
-              overhang: float | None = None,
+              overhang: float | None = None, overhang_label: str = "",
+              past: Sequence[str | None] | None = None,
               slots: int = 12, width: int = 400, height: int = 64) -> str:
     """One observation-sheet row. `values` and `history` are already placed in their `slots` columns (None
     for an empty column). The shading follows the rule that judged the metric (`kind`):
@@ -476,9 +471,16 @@ def obs_chart(values: Sequence[float | None], *, label: str, status: str = "grey
     for k, (i, v) in enumerate(pts):
         last = k == len(pts) - 1 and last_is_latest
         clipped = not d0 <= v <= d1  # drawn at the edge, hollow, so the clip is visible
+        was = (list(past or []) + [None] * slots)[i] if not last else None
+        if was in ("red", "yellow"):  # an earlier trigger: a ring in its colour, the fill stays neutral
+            body.append(f'<circle class="was {was}" cx="{(i + 0.5) * cw:.1f}" cy="{y(v):.1f}" r="5.5"/>')
         cls = ("pt last " + status if last else "pt") + (" clip" if clipped else "")
         body.append(f'<circle class="{cls}" cx="{(i + 0.5) * cw:.1f}" cy="{y(v):.1f}" r="{5 if last else 3}"/>')
     oh = _fin(overhang)
     if oh is not None:  # the latest value belongs to a period after the last column: pinned at the right edge
         body.append(f'<circle class="pt last {status} over" cx="{width - 4:.1f}" cy="{y(oh):.1f}" r="5"/>')
+        if overhang_label:
+            ty = y(oh) - 8 if y(oh) > 14 else y(oh) + 16
+            body.append(f'<text class="axis-label oh" x="{width - 12:.1f}" y="{ty:.1f}" text-anchor="end">'
+                        f'{escape(overhang_label)}</text>')
     return _svg("obs", width, height, label, "".join(body))

@@ -131,8 +131,6 @@ border-radius:4px;font-weight:800;font-size:1.125rem;font-variant-numeric:tabula
 .sub{color:var(--muted);font-size:.8125rem;font-weight:400}
 .vp .trend{display:block;white-space:nowrap}
 .vp th .hint{display:block;font-weight:400;font-size:.8125rem;color:var(--muted);margin-top:2px}
-.summary{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);margin:var(--s4) 0 var(--s5);font-size:1.0625rem}
-.summary>span{white-space:nowrap;font-weight:700}.summary>span .n{font-weight:800;font-variant-numeric:tabular-nums}
 .key,.legend{margin:0 0 var(--s1)}
 .key{margin-bottom:var(--s7)}
 section.area{margin:0 0 var(--s8);scroll-margin-top:var(--s5)}
@@ -147,7 +145,7 @@ section.area h2 svg.ic{width:24px;height:24px}}
 table.stack,.stack caption,.stack thead,.stack tbody,.stack tr,.stack th,.stack td{display:block;width:auto!important}
 table.stack{table-layout:auto;min-width:0}
 .stack thead{position:absolute;width:1px!important;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.stack tr{border-top:1px solid var(--line);padding:var(--s3) 0}
+.stack tr{border-top:1px solid var(--line);padding:var(--s3) var(--s4)}
 .stack th,.stack td{border:0!important;padding:2px 0!important}
 .stack th[scope=row]{font-weight:700;padding-bottom:var(--s1)!important}
 .stack td[data-label]{position:relative;padding-left:7.5rem!important}
@@ -157,7 +155,6 @@ table.stack{table-layout:auto;min-width:0}
 <main>
 <p class="banner" id="stale-check" role="status" hidden data-stale-after="2026-11-26T11:00:00+01:00" data-built="2026-11-25 11:00 CET"></p>
 <h1>1 metric behind most teams</h1>
-<p class="summary"><span><span class="red"><svg class="mark" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 .5 11.5 6 6 11.5 .5 6Z" fill="currentColor"/><path d="M6 3.2V6.6M6 8v1" stroke="var(--surface)" stroke-width="1.4" fill="none"/></svg> Behind most</span>: <span class="n">1</span></span><span>Within range: <span class="n">1</span></span><span><span class="green"><svg class="mark" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="3.5" fill="currentColor"/></svg> Better than most</span>: <span class="n">1</span></span></p>
 <p class="meta">Data as of <span class="nowrap">2026-11-25 08:10 CET</span> · Company data as of <span class="nowrap">2026-11-25 07:05 CET</span> · Last 12 weeks · Built <span class="nowrap">2026-11-25 11:00 CET</span></p>
 <p class="meta legend">Arrows = direction over the window, ours and the company median&#x27;s</p>
 <p class="meta key">Ours = our median over the last 12 weeks · Bar = company middle half · dot = ours · each bar is scaled to its own row</p>
