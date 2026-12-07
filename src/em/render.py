@@ -22,7 +22,7 @@ TOKENS_LIGHT = {
 TOKENS_DARK = {
     "bg": "#121412", "surface": "#1a1d1b", "line": "#2b302d", "line-strong": "#3c423e",
     "muted": "#a7aeaa", "text": "#e9ebe7",
-    "red": "#ff8a80", "red-soft": "#43221e", "amber": "#e8b04a", "amber-soft": "#3a3018",
+    "red": "#ff8a80", "red-soft": "#4a1d19", "amber": "#e8b04a", "amber-soft": "#4a3d14",
     "green": "#7cc49a", "green-soft": "#1c3326", "grey": "#a7aeaa",
     "range-1": "#232825", "range-2": "#2f3531", "range-3": "#3e4540", "range-4": "#515953",
     "range-edge": "#79817c",
@@ -150,7 +150,9 @@ border-radius:4px;font-weight:800;font-size:1.125rem;font-variant-numeric:tabula
 .rail .team{font-size:1.375rem}.rail .page,.rail .verdict,.rail .foot,.rail .cap,.rail a.more{display:none}
 .rail>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .rail ul.pages{flex-direction:row;margin:0;overflow-x:auto}.rail ul.pages a,.rail ul.pages span{display:flex;align-items:center;min-height:40px;padding:0 10px;font-size:.8125rem;white-space:nowrap}
-.rail ol{flex-direction:row;overflow-x:auto;gap:4px;scrollbar-width:none}
+.rail ol{flex-direction:row;overflow-x:auto;gap:4px;scrollbar-width:none;scroll-snap-type:x proximity;
+-webkit-mask-image:linear-gradient(90deg,currentColor 85%,transparent);mask-image:linear-gradient(90deg,currentColor 85%,transparent)}
+.rail ol li{scroll-snap-align:start}
 .rail ol a{display:flex;gap:8px;white-space:nowrap;min-height:40px;padding:4px 8px}
 .rail ol a>span:last-child:empty{display:none}
 .rail ol svg.ic,.rail .new,.rail .lbl small{display:none}.score{flex:none;min-width:44px;padding:0 6px;height:30px;font-size:1rem}}

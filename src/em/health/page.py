@@ -10,7 +10,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from em.compare import display as disp
@@ -47,7 +47,8 @@ EXTRA_LABELS = {
 UNITS_NOT_SHOWN = {"count", "ratio", "fraction", ""}
 # Bare counts that need their unit in words: "23" alone does not say 23 of what.
 METRIC_UNITS = {"flow.throughput": "items", "dora.deploy_frequency": "deploys/week"}
-HEALTH_HINTS = {"forecast.backtest_calibration": "how often the 85% forecast held on past weeks; near 0.85 is right"}
+HEALTH_HINTS = {"forecast.backtest_calibration": "how often the 85% forecast held on past weeks; near 85% is right"}
+PERCENT_METRICS = {"forecast.backtest_calibration"}  # shares stored as 0-1 but read as percentages
 BADGES = {1: "①", 2: "②", 3: "③"}
 RATING_WORDS = {2: "green", 1: "yellow", 0: "red"}
 HEALTH_CHECK_AREA_NOTE = "Health checks are the team's own rating at the retro, not a measured score."
@@ -224,7 +225,7 @@ LEARNING_FOOTER = "Company range = middle half of {n} teams measured the same wa
 
 
 DASHBOARD_CSS = """section.area,ol.af li,.row{color:var(--text)}
-.lede{color:var(--muted);max-width:62ch;margin:0 0 var(--s4)}
+.lede{color:var(--muted);max-width:54ch;margin:0 0 var(--s4)}
 .vl .old{color:var(--muted);font-size:1.25rem}
 .zkey{display:flex;gap:var(--s5);flex-wrap:wrap;align-items:center;color:var(--muted);font-size:.875rem;margin:0 0 var(--s7)}
 .zkey .zn{background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
@@ -237,7 +238,8 @@ column-gap:var(--s5);row-gap:4px;padding:var(--s5) 0;border-bottom:1px solid var
 ol.af .rk{grid-area:rk;font-size:2.5rem;font-weight:800;line-height:1;color:var(--muted)}
 ol.af a.area{grid-area:ar;display:flex;align-items:center;gap:10px;font-size:1.375rem;font-weight:700;text-decoration:none;color:var(--text)}
 ol.af a.area svg.ic{width:22px;height:22px;color:var(--muted)}
-ol.af .mt{grid-area:mt;font-weight:700;font-size:1.125rem;color:var(--text);text-decoration-color:var(--line-strong)}
+ol.af .mt{grid-area:mt;font-weight:700;font-size:1.125rem;color:var(--text);text-decoration-color:var(--muted);
+text-underline-offset:3px}
 .row{scroll-margin-top:var(--s5)}
 ol.af .afv{grid-area:av;font-size:1.75rem;font-weight:800;text-align:right;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
 ol.af .afv small,.vl small{font-size:.875rem;font-weight:700;color:var(--muted)}
@@ -272,10 +274,11 @@ section.area .cnt{margin-left:auto;color:var(--muted)}
 .obs .lim{stroke-dasharray:4 3;stroke-width:1.25}.obs .lim.red{stroke:var(--red)}.obs .lim.yellow{stroke:var(--amber)}
 .obs .ctr{fill:none;stroke:var(--range-edge);stroke-dasharray:2 3;stroke-width:1}
 .colhead .sk{display:block;font-weight:400;margin-top:2px}.colhead .sk i,.zkey i{display:inline-block;width:14px;height:9px;border-radius:2px;margin:0 4px 0 0;vertical-align:-1px}
-.colhead .sk i+i{margin-left:8px}.sk .zw,.zkey .zw{background:var(--amber-soft)}.sk .zt,.zkey .zt{background:var(--red-soft)}
+.colhead .sk i+i{margin-left:8px}.sk .zw,.zkey .zw{background:var(--amber-soft);box-shadow:inset 0 0 0 1px var(--amber)}
+.sk .zt,.zkey .zt{background:var(--red-soft);box-shadow:inset 0 0 0 1px var(--red)}
 .ch .wkm{display:none}
 .obs .ln{fill:none;stroke:var(--text);stroke-width:1.75}
-.obs .pt{fill:var(--range-edge)}.obs .last.red{fill:var(--red)}.obs .last.yellow{fill:var(--amber)}
+.obs .pt{fill:var(--range-edge)}.obs .pt.clip{fill:var(--surface);stroke:var(--range-edge);stroke-width:1.5}.obs .last.red{fill:var(--red)}.obs .last.yellow{fill:var(--amber)}
 .obs .last.green{fill:var(--green)}.obs .last.grey{fill:var(--grey)}.obs .empty{stroke:var(--line-strong)}
 .sc{padding:0 16px;display:flex;flex-direction:column;gap:2px}
 .sc small{color:var(--muted);font-size:.8125rem}
@@ -334,6 +337,8 @@ def unit_words(value: float, unit: str) -> str:
 
 def display_value(value: float, unit: str, metric_id: str | None = None) -> str:
     """Ruling D6: 3 significant figures, integers kept whole, no "count" or "ratio" words."""
+    if metric_id in PERCENT_METRICS:
+        unit = "fraction"
     if metric_id in METRIC_UNITS and unit in ("count", ""):
         unit = METRIC_UNITS[metric_id]
     unit = unit_words(value, unit)
@@ -404,8 +409,8 @@ def nowrap_dates(text: str) -> str:
 def _af_reason(m: MetricColour) -> str:
     shown = _af_value(m)
     if not shown:
-        return m.reason
-    return reason_after_value(m, display_value(m.value, m.unit, m.metric_id))
+        return _clean_reason(m.reason)
+    return _clean_reason(reason_after_value(m, display_value(m.value, m.unit, m.metric_id)))
 
 
 def metric_anchor(metric_id: str) -> str:
@@ -436,29 +441,58 @@ def value_html(m: MetricColour) -> str:
         p, v = last[-1]
         num, _, unit = html_lib.unescape(display_value(v, m.unit, m.metric_id)).partition(" ")
         return (f'<span class="old">{escape(num)}' + (f" <small>{escape(unit)}</small>" if unit else "")
-                + f' <small>({escape(period_words(p))})</small></span>')
+                + '</span>')  # the reason says "last data week 40"
     num, _, unit = html_lib.unescape(display_value(m.value, m.unit, m.metric_id)).partition(" ")
     return escape(num) + (f" <small>{escape(unit)}</small>" if unit else "")
 
 
-def pkey(period: str | None) -> tuple[str, int] | None:
-    """A period's column key: ("W", 48) for "2026-W48" or "W48", ("C", 26) for "cycle-26"."""
-    w = re.fullmatch(r"(?:\d{4}-)?W(\d{1,2})", period or "")
+def pkey(period: str | None) -> tuple[str, int | None, int] | None:
+    """A period's column key: ("W", 2026, 48) for "2026-W48", ("W", None, 48) for a bare "W48",
+    ("C", None, 26) for "cycle-26"."""
+    w = re.fullmatch(r"(?:(\d{4})-)?W(\d{1,2})", period or "")
     if w:
-        return ("W", int(w.group(1)))
+        return ("W", int(w.group(1)) if w.group(1) else None, int(w.group(2)))
     c = re.fullmatch(r"cycle-(\d+)", period or "")
-    return ("C", int(c.group(1))) if c else None
+    return ("C", None, int(c.group(1))) if c else None
 
 
-def column_keys(period: str | None) -> list[tuple[str, int] | None]:
-    """The keys of an area's 12 columns, ending at `period` (the labels are columns())."""
+def column_keys(period: str | None) -> list[tuple[str, int | None, int] | None]:
+    """The keys of an area's 12 columns, ending at `period`. Weeks come from the calendar (ISO weeks,
+    so a 53-week year keeps its W53 and the next year starts at W1); a bare "W48" without a year can
+    only count back by 52."""
     k = pkey(period)
     if k is None:
         return [None] * SPARKLINE_LEN
-    kind, n = k
+    kind, year, n = k
+    if kind == "W" and year is not None:
+        end = date.fromisocalendar(year, n, 1)
+        out = []
+        for back in range(SPARKLINE_LEN - 1, -1, -1):
+            y, w, _ = (end - timedelta(weeks=back)).isocalendar()
+            out.append(("W", y, w))
+        return out
     if kind == "W":
-        return [("W", (n - 12 + i) % 52 + 1) for i in range(12)]
-    return [("C", n - 11 + i) if n - 11 + i > 0 else None for i in range(12)]
+        return [("W", None, (n - 12 + i) % 52 + 1) for i in range(12)]
+    return [("C", None, n - 11 + i) if n - 11 + i > 0 else None for i in range(12)]
+
+
+def _index(keys: list) -> tuple[dict, dict]:
+    """Exact and year-blind lookups for the columns."""
+    exact = {k: i for i, k in enumerate(keys) if k is not None}
+    loose = {(k[0], k[2]): i for i, k in enumerate(keys) if k is not None}
+    return exact, loose
+
+
+def _find(index: tuple[dict, dict], key) -> int | None:
+    exact, loose = index
+    if key is None:
+        return None
+    if key in exact:
+        return exact[key]
+    # a key or a column without a year (tests, older rows) matches on the week alone
+    if key[1] is None or all(k[1] is None for k in exact):
+        return loose.get((key[0], key[2]))
+    return None
 
 
 def _placed(m: MetricColour, keys: list) -> tuple[list, list, bool]:
@@ -466,15 +500,15 @@ def _placed(m: MetricColour, keys: list) -> tuple[list, list, bool]:
     metric whose periods are of another kind (a weekly count in a cycle sheet) keeps its own last 12
     points in order instead, and says so (own_axis). A point after the last column is not drawn; the
     row names its period."""
-    index = {k: i for i, k in enumerate(keys) if k is not None}
-    if not index:  # the sheet has no dated columns: keep the metric's own order
+    index = _index(keys)
+    if not index[0]:  # the sheet has no dated columns: keep the metric's own order
         return list(m.sparkline), list(m.history), False
     vals: list = [None] * len(keys)
     hist: list = [None] * len(keys)
     periods = m.spark_periods or []
     placed = False
     for j, p in enumerate(periods):
-        i = index.get(pkey(p))
+        i = _find(index, pkey(p))
         if i is not None:
             vals[i] = m.sparkline[j] if j < len(m.sparkline) else None
             hist[i] = m.history[j] if j < len(m.history) else None
@@ -506,27 +540,30 @@ def _obs(m: MetricColour, keys: list, strips: dict | None = None) -> tuple[str, 
         lo, up = m.limits  # no per-period history: the latest limits across the sheet
         hist = [((lo + up) / 2 if lo is not None and up is not None else None, lo, up)] * len(vals)
     drawn = [(k, v) for k, v in zip(keys, vals) if v is not None]
-    latest_drawn = own or not m.period or pkey(m.period) in {k for k, _ in drawn} or not any(keys)
+    at = _find(_index(keys), pkey(m.period)) if m.period and any(keys) else None
+    latest_drawn = (own or not m.period or not any(keys) or not m.spark_periods
+                    or (at is not None and at < len(vals) and vals[at] is not None))
     label = _label(m).rsplit(", last ", 1)[0] + f", {len(drawn)} point{'' if len(drawn) == 1 else 's'} shown"
     if m.colour == "grey" and drawn and any(keys):
-        label += ": " + ", ".join(f"{k[0]}{k[1]} {html_lib.unescape(display_value(v, m.unit, m.metric_id))}"
+        label += ": " + ", ".join(f"{k[0]}{k[2]} {html_lib.unescape(display_value(v, m.unit, m.metric_id))}"
                                   for k, v in drawn if k)
     if not latest_drawn:
         label += f"; the latest, {period_words(m.period)}, is after the last column"
     return obs_chart(vals, label=label, status=m.colour, kind=kind, history=hist, bad=bad,
                      last_is_latest=latest_drawn,
+                     overhang=(m.value if not latest_drawn and m.value is not None and kind != "rating" else None),
                      yellow_above=ya, red_above=ra, bands=bands, column_bands=per_band,
                      slots=len(vals) or SPARKLINE_LEN), own
 
 
 def _placed_bands(m: MetricColour, keys: list) -> list:
     """Each column's DORA band name, placed like the values."""
-    index = {k: i for i, k in enumerate(keys) if k is not None}
+    index = _index(keys)
     out: list = [None] * len(keys)
-    if not index or not m.spark_periods:
+    if not index[0] or not m.spark_periods:
         return (list(m.bands) + [None] * len(keys))[:len(keys)]
     for j, p in enumerate(m.spark_periods):
-        i = index.get(pkey(p))
+        i = _find(index, pkey(p))
         if i is not None and j < len(m.bands):
             out[i] = m.bands[j]
     return out
@@ -567,7 +604,9 @@ def _metric_row(m: MetricColour, strips: dict | None = None, names: dict | None 
         period = ' <span class="sub">(weekly: its own last 12 weeks)</span>' if (pkey(m.period) or ("",))[0] == "W" \
             else ' <span class="sub">(its own last 12 periods)</span>'
     elif not health and m.period and m.period != area_period:  # the column header names the usual period
-        period = f' <span class="sub">({escape(period_words(m.period))})</span>'
+        later = _find(_index(column_keys(area_period)), pkey(m.period)) is None and any(column_keys(area_period))
+        period = (f' <span class="sub">(latest {escape(period_words(m.period))}, after this sheet\'s last column: '
+                  f'the dot at the right edge)</span>' if later else f' <span class="sub">({escape(period_words(m.period))})</span>')
     hint = disp.HINTS.get(m.metric_id) or HEALTH_HINTS.get(m.metric_id)
     steps = ""
     ours = (names or {}).get(m.metric_id)
@@ -628,19 +667,10 @@ def _glance(m: MetricColour) -> str:
 
 def columns(period: str | None) -> list[str]:
     """Column labels for an area's last 12 periods, from its latest one ("W37" … "W48", "C15" … "C26")."""
-    w = re.fullmatch(r"(?:(\d{4})-)?W(\d{1,2})", period or "")
-    if w:
-        n = int(w.group(2))
-        return [f"W{(n - 12 + i) % 52 + 1}" for i in range(12)]
-    c = re.fullmatch(r"cycle-(\d+)", period or "")
-    if c:
-        n = int(c.group(1))
-        return [f"C{n - 11 + i}" if n - 11 + i > 0 else "" for i in range(12)]
-    return [""] * 12
+    return [f"{k[0]}{k[2]}" if k else "" for k in column_keys(period)]
 
 
 SHEET_KEY = ('<span class="sk" aria-hidden="true"><i class="zw"></i>near the limit <i class="zt"></i>past it</span>')
-
 
 def _area_is_new(a: AreaColour) -> bool:
     """The area itself turned its colour this period: every metric at the area's colour turned this period."""
@@ -799,12 +829,15 @@ def render_html(model: DashboardModel, page_urls: dict[str, str] | None = None) 
     if model.address_first:
         entries = "".join(_af_entry(i, a, m) for i, a, m in model.address_first)
         address = (f'<section class="address" aria-labelledby="af-h"><h2 id="af-h">Address first</h2>'
+                   f'<p class="meta">Worst first: red before yellow, then the areas with the most red and flagged '
+                   f'metrics, then what turned this period.</p>'
                    f'<ol class="af" role="list">{entries}</ol></section>')
     health_note = (" " + escape(HEALTH_CHECK_AREA_NOTE)
                    if any(m.metric_id.startswith(HEALTH_CHECK_PREFIX) for a in model.areas for m in a.metrics) else "")
     urgent = {"red": 0, "yellow": 1}
     # Address-first rank, then colour; stable, so config order within each
-    shown = sorted(model.areas, key=lambda a: (ranks.get(a.area_id, len(BADGES) + 1), urgent.get(a.colour, 2)))
+    shown = sorted(model.areas, key=lambda a: (ranks.get(a.area_id, len(BADGES) + 1), urgent.get(a.colour, 2),
+                                               -sum(m.colour == "red" for m in a.metrics), -len(_loud(a))))
     week = page_week(model.areas)
     tiles = "".join(_tile(a, ranks.get(a.area_id), model.band_strips, model.band_names, week) for a in shown)
     words = overall_words(reds, yellows)

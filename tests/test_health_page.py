@@ -785,4 +785,25 @@ def test_grey_rows_show_their_last_value_muted():
     from em.health.page import value_html
     grey = _mc(colour="grey", value=None, sparkline=[1.5, 2.5, None],
                spark_periods=["2026-W39", "2026-W40", "2026-W48"], unit="hours", metric_id="dora.recovery_time")
-    assert value_html(grey) == '<span class="old">2.5 <small>hours</small> <small>(week 40)</small></span>'
+    assert value_html(grey) == '<span class="old">2.5 <small>hours</small></span>'  # the reason names week 40
+
+
+def test_week_columns_follow_the_iso_calendar_across_week_53():
+    from em.health.page import _placed, column_keys, columns
+    assert columns("2026-W53")[-1] == "W53" and columns("2026-W53")[0] == "W42"
+    assert columns("2027-W02")[-3:] == ["W53", "W1", "W2"]
+    keys = column_keys("2027-W02")
+    m = _mc(sparkline=[4.0, 5.0, 6.0], spark_periods=["2026-W52", "2026-W53", "2027-W01"],
+            history=[None, None, None], period="2027-W02")
+    vals, _, own = _placed(m, keys)
+    assert not own and vals[-4:] == [4.0, 5.0, 6.0, None]
+    # a 2025 week 1 is not the 2027 week 1
+    stale = _mc(sparkline=[9.0], spark_periods=["2025-W01"], history=[None], period="2025-W01")
+    assert _placed(stale, keys)[0] == [None] * 12 or _placed(stale, keys)[2]
+
+
+def test_far_outliers_are_clipped_not_squashing_the_zones():
+    from em.charts import obs_chart
+    hist = [(0.3, 0.1, 0.5)] * 4
+    svg = obs_chart([0.3, 0.35, 5.0, 0.3], label="o", status="yellow", kind="xmr", history=hist, slots=4)
+    assert svg.count("clip") == 1 and 'cy="0.0"' in svg  # pinned to the top edge, hollow

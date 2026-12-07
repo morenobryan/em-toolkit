@@ -230,11 +230,18 @@ def _entry_metric(area: AreaColour) -> tuple[MetricColour, bool]:
 
 
 def address_first(areas: list[AreaColour], cfg: HealthConfig) -> list[tuple[int, AreaColour, MetricColour]]:
-    """At most 3 red/yellow areas ranked by colour, weight (higher first), recency (any metric with
-    the area's colour first seen in its own latest period, Ruling Q8), then area order. Entries are
-    numbered from 1."""
+    """At most 3 red/yellow areas ranked by colour, weight (higher first), then how much is wrong
+    (more red metrics, then more red-or-yellow metrics), recency (any metric with the area's colour
+    first seen in its own latest period, Ruling Q8), then area order. The counts come before
+    recency so the list agrees with the rail's trigger scores. Entries are numbered from 1."""
     weights = {a.id: a.weight for a in cfg.areas}
     picked = [(a, *_entry_metric(a)) for a in areas if a.colour in ("red", "yellow") and a.metrics]
+
+    def reds(a: AreaColour) -> int:
+        return sum(m.colour == "red" for m in a.metrics)
+
+    def flagged(a: AreaColour) -> int:
+        return sum(m.colour in ("red", "yellow") for m in a.metrics)
     picked.sort(key=lambda e: (SEVERITY[e[0].colour], -weights.get(e[0].area_id, 1.0),
-                               0 if e[2] else 1, e[0].order))
+                               -reds(e[0]), -flagged(e[0]), 0 if e[2] else 1, e[0].order))
     return [(i, a, m) for i, (a, m, _) in enumerate(picked[:MAX_ADDRESS_FIRST], start=1)]

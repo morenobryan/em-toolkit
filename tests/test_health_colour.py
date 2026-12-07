@@ -351,7 +351,9 @@ def test_address_first_recency_only_counts_metrics_of_the_area_colour():
     # Q8: a new yellow does not make a red area recent; a new red in a cycle metric does.
     old_red_new_yellow = AreaColour("a1", "A1", 1, "red", [m("red", "old", first_seen="W40"),
                                                          m("yellow", "new", first_seen="W47")])
-    new_cycle_red = AreaColour("a2", "A2", 2, "red", [m("red", "cv", first_seen="cycle-9", period="cycle-9")])
+    # same red and flagged counts as a1, so recency decides
+    new_cycle_red = AreaColour("a2", "A2", 2, "red", [m("red", "cv", first_seen="cycle-9", period="cycle-9"),
+                                                      m("yellow", "y", first_seen="W40")])
     ranked = address_first([old_red_new_yellow, new_cycle_red], cfg([area("a1", 1), area("a2", 2)]))
     assert [(x[1].area_id, x[2].metric_id) for x in ranked] == [("a2", "cv"), ("a1", "old")]
 
@@ -426,3 +428,12 @@ def test_non_ok_row_reason_from_extras():
 def test_q4_overall_grey_when_every_area_is_grey_or_none():
     assert overall([a("grey"), a("grey")]) == ("grey", 0, 0)
     assert overall([]) == ("grey", 0, 0)
+
+
+
+def test_address_first_puts_areas_with_more_wrong_before_recency_and_order():
+    few = AreaColour("a1", "A1", 1, "red", [m("red", "one", first_seen="W47")])
+    many = AreaColour("a2", "A2", 2, "red", [m("red", "r1", first_seen="W40"), m("red", "r2", first_seen="W41"),
+                                             m("yellow", "y1", first_seen="W42")])
+    ranked = address_first([few, many], cfg([area("a1", 1), area("a2", 2)]))
+    assert [x[1].area_id for x in ranked] == ["a2", "a1"]

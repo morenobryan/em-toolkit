@@ -185,7 +185,9 @@ def test_page_shows_unit_reason_and_backtest(tmp_path):
     store = JsonlStore(data)
     model = build_planning_model(store, CONFIG, data, team, NOW)
     page = render_planning_html(model)
-    assert page.count("Counted in items: not enough finished projects to compare items and points yet") == 1 + len(model.projects)
+    reason = "not enough finished projects to compare items and points yet"
+    assert page.count(f"Counted in items: {reason}") == len(model.projects)
+    assert page.count(f"The sprint is counted in items: {reason}") == 1
     assert "Planning backtest: no completed projects to check yet." in page
 
     part = "snapshots/metrics/2026-11.jsonl"
@@ -417,17 +419,25 @@ def test_flags_name_the_bar_not_the_headline():
     assert flag_text({"kind": "scope_outrunning", "text": "Scope grows"}) == "Scope grows"
 
 
-def test_unit_reason_names_both_numbers():
-    from em.plan.page import _unit_line
+def test_unit_reason_says_how_often_forecasts_came_true():
+    from em.plan.page import _unit_line, sprint_unit_line
     line = _unit_line({"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"})
-    assert ("Counted in items: on past projects story points were less accurate "
-            "(points 90%, items 87%, against an 85% aim)") in line and " vs " not in line
-    assert "story points were no more accurate (points 87%, items 87%, against an 85% aim)" in _unit_line(
+    assert ("Counted in items: on past projects, forecasts in items came true 87% of the time and in story "
+            "points 90%; items sat closer to the 85% aim") in line and " vs " not in line
+    assert "less accurate" not in line
+    assert "both sat equally close to the 85% aim" in _unit_line(
         {"unit": "items", "unit_reason": "items: points not better calibrated (87% vs 87%)"})
-    assert "not clearly more accurate" in _unit_line(
+    assert "points sat only slightly closer to the 85% aim, not enough to switch" in _unit_line(
         {"unit": "items", "unit_reason": "items: points not better calibrated (84% vs 70%)"})
-    assert "Counted in points: on past projects story points came closer to the 85% aim (points 90%, items 70%)" \
-        in _unit_line({"unit": "points", "unit_reason": "points: better calibrated (90% vs 70%)"})
+    assert ("Counted in points: on past projects, forecasts in story points came true 90% of the time and in "
+            "items 70%; points sat closer to the 85% aim") in _unit_line(
+        {"unit": "points", "unit_reason": "points: better calibrated (90% vs 70%)"})
+    sprint = {"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"}
+    proj = {"inputs": {"x": 1}, "unit": "points", "unit_reason": "points: requested"}
+    both = sprint_unit_line(sprint, [proj])
+    assert "The sprint is counted in items: on past projects" in both
+    assert "Projects use points, as set in the team config" in both
+    assert "Projects use" not in sprint_unit_line(sprint, [{**proj, "unit": "items"}])
     assert "Counted in items (set in the team config)" in _unit_line(
         {"unit": "items", "unit_reason": "items: requested"})
     assert "Counted in items: the team does not estimate" in _unit_line(
@@ -524,7 +534,7 @@ def test_whatif_wording_is_plain(tmp_path):
     assert page.count("Each item’s chance includes every item above it. Drag the cut line, or focus it and use the "
                       "arrow keys.") == len(model.projects)
     assert page.count('<details class="how"><summary>How this is worked out</summary>') == len(model.projects)
-    key = "Will make it: 85% or more · coin flip: 40% to 85% · won’t make it: under 40%"
+    key = "Will make it: 85% or more · uncertain: 40% to 85% · won’t make it: under 40%"
     assert page.count(key) == len(model.projects)  # once per what-if panel, in plain words
     assert "≥85%" not in page and "Unit:" not in page
 
@@ -532,7 +542,7 @@ def test_whatif_wording_is_plain(tmp_path):
 def test_target_date_is_echoed_in_iso_form(tmp_path):
     model, page = _build(tmp_path)
     t = model.projects[0]["target"]
-    assert f'<output class="iso" data-o="target-iso" aria-label="Target date as year-month-day">= {t}</output>' in page
+    assert f'<output class="iso" data-o="target-iso" aria-label="Target date as year-month-day">ISO {t}</output>' in page
     assert page.count('data-o="target-iso"') == len(model.projects)
 
 
@@ -548,3 +558,18 @@ def test_rail_sprint_box_is_a_word_not_the_cycle_number(tmp_path):
     assert nav.count('<li class="sep">') == 1 and nav.index('<li class="sep">') < nav.index("</ol>")
     assert nav.count('class="sr"') == len(model.projects) + 1
     assert "chance by the target, </span>" in nav
+
+
+def test_estimate_coverage_note_is_hidden_at_100_and_explained_below():
+    from em.plan.page import _note_text
+    assert _note_text("estimate coverage 100%", 8) == ""
+    assert _note_text("estimate coverage 75%", 8) == (
+        "2 of 8 items have no estimate; the forecast counts them at the median size")
+    assert _note_text("Target date has passed", 8) == "Target date has passed"
+
+
+def test_plan_page_details_f8_f16_f22():
+    from em.plan.page import BAND_TEXT, CSS, iso_echo
+    assert BAND_TEXT["coin"] == "uncertain" and "coin flip" not in CSS
+    assert iso_echo("2026-12-28") == "ISO 2026-12-28" and iso_echo(None) == "no date"
+    assert ".lede{color:var(--muted);max-width:58ch" in CSS

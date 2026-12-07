@@ -500,11 +500,11 @@ def test_vp_rail_has_an_entry_per_area_with_attention_counts():
     for (href, colour, mark, count, ic, _), a in zip(entries, model["areas"]):
         n = sum(1 for m in a["metrics"] if m["position"] == "Behind most")
         b = sum(1 for m in a["metrics"] if m["position"] == "Better than most")
-        assert (colour, count) == (("red", str(n)) if n else ("green", str(b)) if b else ("grey", "–"))
+        assert (colour, count) == (("red", str(n)) if n else ("grey", "0"))
         assert (mark == "") == (colour == "grey") and f'id="{href}"' in out
         assert ic == icon(vp_page.area_id(a["area"]))
     assert any(e[1] == "red" and int(e[3]) > 0 for e in entries)
-    assert 'class="cap">Behind most (red) or better than most (green), per area' in rail_html and 'class="sr"' in rail_html
+    assert 'class="cap">Metrics behind most teams, per area' in rail_html and 'class="sr"' in rail_html
     assert vp_page.area_id("Developer experience") == "developer_experience"
     assert 'svg class="ic"' in rail_html and icon("estimation") != icon("nope")
 
@@ -579,9 +579,9 @@ def test_calm_rail_boxes_show_better_count_or_a_quiet_dash():  # F26
     boxes = re.findall(r'<span class="sr">([^<]*)</span><span class="score (\w+)"[^>]*>(<svg.*?</svg>|)<b>([^<]*)</b>',
                        rail_html)
     assert [(b[0].rstrip(", "), b[1], b[3]) for b in boxes] == [("1 metric behind most, 1 better than most", "red", "1"),
-                                                   ("none behind most, 3 better than most", "green", "3"),
-                                                   ("none behind most", "grey", "–")]
-    assert boxes[2][2] == "" and boxes[1][2].startswith("<svg")
+                                                   ("none behind most, 3 better than most", "grey", "0"),
+                                                   ("none behind most", "grey", "0")]
+    assert boxes[1][2] == "" and boxes[2][2] == "" and boxes[0][2].startswith("<svg")  # F12: no green dot
 
 
 def test_estimation_area_uses_the_ruler_icon():  # F25
@@ -595,8 +595,8 @@ def test_vp_short_summary_and_rail_sub_lines():
         "6 better · 3 within · 0 behind"
     rail_html = _rail_of(_model_with({"A": ["Behind most", "Better than most"], "B": ["Better than most"] * 3,
                                       "C": ["Within range"]}))
-    assert "A<small>1 behind</small>" in rail_html and "B<small>3 better</small>" in rail_html
-    assert "C<small>within range</small>" in rail_html
+    assert "A<small>1 better</small>" in rail_html and "B<small>3 better</small>" in rail_html
+    assert "C<small>1 within</small>" in rail_html
 
 
 def test_vp_not_compared_row_has_a_position_cell():
@@ -614,3 +614,19 @@ def test_vp_foot_line_counts_areas_without_comparison_and_names_none():
     out = render_html(_model_with({"Delivery": ["Within range"]}) | {"uncompared_areas": 3})
     assert "3 more areas on the team dashboard are not compared with other teams." in out
     assert "more area" not in render_html(_model_with({"Delivery": ["Within range"]}))
+
+
+def test_f12_sub_line_joins_better_and_within():
+    rail_html = _rail_of(_model_with({"A": ["Better than most", "Better than most", "Within range"],
+                                      "B": ["Behind most"]}))
+    assert "A<small>2 better · 1 within</small>" in rail_html and "B<small></small>" not in rail_html
+
+
+def test_f11_f21_key_states_median_window_and_strip_scale():
+    out = render_html({**sample_model(), "window_weeks": 8})
+    key = re.search(r'<p class="meta key">(.*?)</p>', out).group(1)
+    assert "Ours = our median over the last 8 weeks" in key and "each bar is scaled to its own row" in key
+
+
+def test_f23_value_leading_is_1_3():
+    assert "font-weight:800;line-height:1.3}" in vp_page.VP_CSS
