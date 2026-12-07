@@ -160,6 +160,7 @@ function projectWhatIf(inp, ctl) {
     var m = simulateScope(inp.mvp.remaining, inp.done_samples, inp.mvp.add_samples, ratios, inp.trials,
                           inp.seed, inp.horizon, ctl.growth);
     res.mvpChance = chanceFor(m, inp.mvp.remaining, inp.today, target);
+    res.mvpFinish = finishPercentiles(m);
   }
   if (target) {
     res.byDate = simulateByDate(inp.remaining, inp.done_samples, inp.add_samples, ratios, n, inp.trials,
@@ -191,6 +192,7 @@ function sprintWhatIf(inp, outDays) {
 /* ---- page wiring (browser only) ---- */
 
 var BAND_TEXT = { will: "will make it", coin: "coin flip", wont: "won't make it" };
+var FINISH_ALL_BEYOND = "Finish: beyond 2 years in every trial";
 var BEYOND_TARGET = "target beyond the forecast horizon";
 var SPRINT_TEXT = { comfortable: "comfortable", stretch: "stretch", over: "over-committed",
                     no_candidates: "no candidates yet", no_history: "no history yet" };
@@ -244,6 +246,11 @@ function histogram(sim, today, target) {
     mark + "</svg>" + '<span class="axis">' + span +
     (beyond ? " · last bar: beyond 2 years" : "") + (mark ? " · line: target" : "") + "</span>";
 }
+
+/* All three finish percentiles past 2 years: say so once. */
+function finishAllBeyond(finish) { return finish.every(function (w) { return w === null; }); }
+/* The chosen date as yyyy-mm-dd beside the locale-formatted date input. */
+function isoEcho(target) { return target ? "= " + target : "no date"; }
 
 function setText(box, sel, text) { var e = box.querySelector(sel); if (e) e.textContent = text; }
 
@@ -338,7 +345,7 @@ function setupProject(box, p) {
   var inp = p.inputs;
   if (!inp || !inp.done_samples) return;
   var q = function (sel) { return box.querySelector(sel); };
-  var list = q("ol.ranked"), cut = q("li.cut"), targetIn = q("input[type=date]");
+  var list = q("ol.ranked"), cutLi = q("li.cut"), cut = q(".cut-handle"), targetIn = q("input[type=date]");
   var growthSel = q("select"), customIn = q("input[type=number]");
   var items = list ? Array.prototype.slice.call(list.querySelectorAll("li.item")) : [];
   var base = { target: p.target || "", mode: cut ? cut.getAttribute("data-mode") : "top",
@@ -382,7 +389,7 @@ function setupProject(box, p) {
   function renderCut() {
     if (!cut) return;
     var focused = cut.ownerDocument.activeElement === cut;
-    list.insertBefore(cut, items[st.n] || null);
+    list.insertBefore(cutLi, items[st.n] || null);
     if (focused && cut.ownerDocument.activeElement !== cut) cut.focus();
     cut.setAttribute("aria-valuenow", String(st.n));
     items.forEach(function (li, i) {
@@ -395,6 +402,12 @@ function setupProject(box, p) {
     var chance = pct(cutValue());
     setText(box, "[data-o=cut]", chance);
     cut.setAttribute("aria-valuetext", label + ", chance " + chance);
+    var moved = st.mode !== base.mode || st.n !== base.n;
+    var note = q("[data-o=cut-moved]");
+    if (note) {  // the fixed-scope view does not list the items: say where the cut is and offer the reset
+      note.hidden = !moved;
+      setText(note, "[data-o=cut-moved-text]", "Cut line moved: " + label + ", chance " + chance + ".");
+    }
     if (st.res) save();
     q(".wi-cut").hidden = !(st.res && controlsChanged()) && st.mode === base.mode && st.n === base.n;
   }
@@ -405,6 +418,11 @@ function setupProject(box, p) {
     setText(box, "[data-o=chance]", r.beyondHorizon ? BEYOND_TARGET : pct(r.chance));
     setText(box, "[data-o=target]", target || "no target date");
     var names = ["p50", "p85", "p95"];
+    var allBeyond = finishAllBeyond(r.finish);
+    var fa = q("[data-o=finish-all]"), fp = q("[data-o=finish-parts]");
+    if (fa) { fa.textContent = FINISH_ALL_BEYOND; fa.hidden = !allBeyond; }
+    if (fp) fp.hidden = allBeyond;
+    setText(box, "[data-o=target-iso]", isoEcho(target));
     r.finish.forEach(function (w, i) {
       setText(box, "[data-o=" + names[i] + "]", w === null ? "beyond 2 years" : "by " + addWeeks(inp.today, w));
     });
@@ -456,8 +474,9 @@ function setupProject(box, p) {
       st.mode = "drag";
       renderCut();
     };
-    var reset = q("button[data-reset]");
-    if (reset) reset.addEventListener("click", function () { st.mode = base.mode; st.n = base.n; renderCut(); });
+    box.querySelectorAll("button[data-reset]").forEach(function (reset) {
+      reset.addEventListener("click", function () { st.mode = base.mode; st.n = base.n; renderCut(); });
+    });
     cut.addEventListener("pointerdown", function (e) { cut.setPointerCapture(e.pointerId); e.preventDefault(); });
     cut.addEventListener("pointermove", function (e) {
       if (!cut.hasPointerCapture(e.pointerId)) return;
@@ -510,7 +529,8 @@ if (typeof module !== "undefined") module.exports = {
   mulberry32: mulberry32, simulateScope: simulateScope, simulateByDate: simulateByDate,
   chanceWithin: chanceWithin, finishPercentiles: finishPercentiles, itemChances: itemChances,
   cutChance: cutChance, amountPercentiles: amountPercentiles, band: band, weeksUntil: weeksUntil,
-  finalFraction: finalFraction,
+  finalFraction: finalFraction, finishAllBeyond: finishAllBeyond, isoEcho: isoEcho,
+  FINISH_ALL_BEYOND: FINISH_ALL_BEYOND,
   addWeeks: addWeeks, histogram: histogram, roundDisplay: roundDisplay, parseHash: parseHash, formatHash: formatHash,
   hashDays: hashDays, hashDate: hashDate, hashGrowth: hashGrowth, ratiosFor: ratiosFor, projectWhatIf: projectWhatIf, sprintWhatIf: sprintWhatIf
 };

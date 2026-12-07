@@ -119,7 +119,7 @@ def test_page_no_names_or_assignees(tmp_path):
 def test_page_shows_ticket_keys_and_titles(tmp_path):
     model, page = _build(tmp_path)
     for key, title in (("EXA-10", "Ticket o0"), ("EXA-17", "Ticket o7"), ("EXA-30", "Beta work 0")):
-        assert f'<span class="key">{key}</span> {title}' in page
+        assert f'<span class="key">{key}</span> <span class="ttl">{title}</span>' in page
     assert page.count('<span class="mvp">MVP</span>') == 3
 
 
@@ -185,7 +185,7 @@ def test_page_shows_unit_reason_and_backtest(tmp_path):
     store = JsonlStore(data)
     model = build_planning_model(store, CONFIG, data, team, NOW)
     page = render_planning_html(model)
-    assert page.count("Unit: items · not enough backtests") == 1 + len(model.projects)
+    assert page.count("Counted in items: not enough finished projects to compare items and points yet") == 1 + len(model.projects)
     assert "Planning backtest: no completed projects to check yet." in page
 
     part = "snapshots/metrics/2026-11.jsonl"
@@ -276,7 +276,7 @@ def test_whatif_hooks_survive(tmp_path):
                  'data-o="p50"', 'data-o="p85"', 'data-o="p95"', 'data-o="cut"', 'data-o="hist"',
                  'class="wi" hidden', 'class="wi wi-scope" hidden', 'class="wi wi-cut" hidden', "data-reset",
                  '<input type="date"', "<select>", '<input type="number"', '<ol class="ranked">',
-                 '<li class="cut" role="slider"', 'class="cut-label"', 'class="pc"', 'class="band"'):
+                 '<li class="cut" role="presentation"><div class="cut-handle" role="slider"', 'class="cut-label"', 'class="pc"', 'class="band"'):
         assert hook in page, hook
 
 
@@ -305,15 +305,46 @@ def _late_page(model, kind, i=0):
     return html[html.index('<svg class="chart fbar"'):html.index("</svg>", html.index('<svg class="chart fbar"'))], html
 
 
-def test_fixed_date_bar_is_labelled_all_scope_and_never_late(tmp_path):
+def test_fixed_date_bar_draws_the_mvp_range_and_full_scope_lighter(tmp_path):
     model, _ = _build(tmp_path)
     svg, html = _late_page(model, "fixed_scope")
-    assert 'class="finish late"' in svg and "All scope" not in html
+    assert 'class="finish late"' in svg and "MVP" not in svg and "full scope" not in svg
     svg, html = _late_page(model, "fixed_date")
-    assert "finish late" not in svg and 'class="finish"' in svg
-    assert "all scope" in svg
+    p = model.projects[0]
+    assert p["mvp"]["found"] and p["mvp"]["finish"]["p50"]
+    assert "MVP likely" in svg and "full scope: " in svg
+    assert 'class="finish full"' in svg or 'class="finish-tick full"' in svg
+    assert "MVP finish 50% by" in svg and "full scope 50% by" in svg
+    note = re.search(r'<p class="scope-note">(MVP: .*?)</p>', html).group(1)
+    assert note.startswith(f"MVP: {p['tracked_chance']:.0%} by the target · full scope: ")
+    assert "likely" in note or "beyond 2 years" in note
+
+
+def test_fixed_date_without_an_mvp_milestone_says_the_bar_is_all_scope(tmp_path):
+    model, _ = _build(tmp_path)
+    today = date.fromisoformat(model.projects[0]["today"])
+    p = {**model.projects[0], "mvp": {**model.projects[0]["mvp"], "found": False, "finish": None},
+         "target": today.isoformat(),
+         "finish": {"p50": (today + timedelta(days=10)).isoformat(), "p85": (today + timedelta(days=40)).isoformat(),
+                    "p95": None}}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[0],)))
+    svg = html[html.index('<svg class="chart fbar"'):html.index("</svg>", html.index('<svg class="chart fbar"'))]
+    assert "finish late" not in svg and 'class="finish"' in svg and "all scope" in svg
     assert ('<p class="scope-note">Full scope likely lands after the target; the headline chance is for the MVP only</p>'
             in html)
+
+
+def test_mvp_finish_is_the_forecasts_own_simulation(tmp_path):
+    # No new maths: the MVP finish is the same run as the MVP chance, so the chance within the weeks
+    # to the target agrees with the model's MVP chance.
+    from em.plan.sim import chance_within, simulate_scope
+    model, _ = _build(tmp_path)
+    p = model.projects[0]
+    i = p["inputs"]
+    sim = simulate_scope(p["mvp"]["remaining"], i["done_samples"], i["mvp"]["add_samples"], i["ratios"], i["trials"], i["seed"], i["horizon"])
+    assert chance_within(sim, i["weeks_to_target"]) == p["mvp"]["chance"]
+    f = p["mvp"]["finish"]
+    assert f["p50"] <= f["p85"] and (f["p95"] is None or f["p85"] <= f["p95"])
 
 
 def test_sprint_headline_and_whatif_range_round_alike(tmp_path):
@@ -332,7 +363,7 @@ def test_sprint_headline_and_whatif_range_round_alike(tmp_path):
 def test_whatif_results_are_live_and_the_cut_speaks_its_value(tmp_path):
     _, page = _build(tmp_path)
     assert page.count('aria-live="polite"') >= 4 and '<p class="banner" role="alert"' not in page
-    m = re.search(r'<li class="cut"[^>]*aria-valuetext="([^"]+)"', page)
+    m = re.search(r'<div class="cut-handle"[^>]*aria-valuetext="([^"]+)"', page)
     assert m and ", chance " in m.group(1) and 'aria-orientation="vertical"' in page
     assert "min-height:44px" in page and "min-height:36px" in page
 
@@ -389,7 +420,54 @@ def test_flags_name_the_bar_not_the_headline():
 def test_unit_reason_names_both_numbers():
     from em.plan.page import _unit_line
     line = _unit_line({"unit": "items", "unit_reason": "items: points not better calibrated (90% vs 87%)"})
-    assert "(points 90%, items 87%)" in line and "85% goal" in line and " vs " not in line
+    assert ("Counted in items: on past projects story points were less accurate "
+            "(points 90%, items 87%, against an 85% aim)") in line and " vs " not in line
+    assert "story points were no more accurate (points 87%, items 87%, against an 85% aim)" in _unit_line(
+        {"unit": "items", "unit_reason": "items: points not better calibrated (87% vs 87%)"})
+    assert "not clearly more accurate" in _unit_line(
+        {"unit": "items", "unit_reason": "items: points not better calibrated (84% vs 70%)"})
+    assert "Counted in points: on past projects story points came closer to the 85% aim (points 90%, items 70%)" \
+        in _unit_line({"unit": "points", "unit_reason": "points: better calibrated (90% vs 70%)"})
+    assert "Counted in items (set in the team config)" in _unit_line(
+        {"unit": "items", "unit_reason": "items: requested"})
+    assert "Counted in items: the team does not estimate" in _unit_line(
+        {"unit": "items", "unit_reason": "items: the team does not estimate"})
+
+
+def test_trend_sits_under_the_hero_chance_in_the_left_column(tmp_path):
+    _, page = _build(tmp_path)
+    left = page.split('<div class="pj-text">', 1)[1].split('<div class="pj-charts">', 1)[0]
+    assert 'trend-label' in left
+    assert 'trend-label' not in page.split('<div class="pj-charts">', 1)[1].split("</section>", 1)[0]
+
+
+def test_whatif_radios_have_a_light_accent_in_dark_mode(tmp_path):
+    _, page = _build(tmp_path)
+    assert "@media (prefers-color-scheme:dark){details.whatif{accent-color:#c9a3c4}}" in page
+
+
+def test_phone_burnup_labels_and_ranked_rows_and_reset_controls(tmp_path):
+    _, page = _build(tmp_path)
+    assert ".sheet svg.burnup .end-label{font-size:19px}" in page
+    assert 'class="row-main"' in page and 'class="ttl"' in page and "grid-template-columns:minmax(0,1fr) auto" in page
+    assert ".iso{font-size:.875rem;color:var(--muted)}" in page and "monospace;font-size:.875rem;color:var(--muted)" not in page
+    # one reset in the date view and one beside the moved-cut note in the scope view
+    assert page.count(">Reset cut line</button>") >= 2 and 'data-o="cut-moved"' in page
+
+
+def test_burnup_carries_the_unit(tmp_path):
+    model, page = _build(tmp_path)
+    unit = model.projects[0]["unit"]
+    assert re.search(rf">scope [\d.]+ {unit}<", page) and re.search(rf">done [\d.]+ {unit}<", page)
+    assert f"Counted in {unit}. Scope reconstructed" in page
+
+
+def test_sprint_action_line_is_body_text_and_capacity_is_meta(tmp_path):
+    model, _ = _build(tmp_path)
+    model.sprint.update(low=23.0, high=26.0, unit="items", status="no_candidates", candidates=[])
+    card = render_planning_html(model)
+    card = card[card.index('id="sprint"'):]
+    assert '<p>Nothing is in cycle' in card and '<p class="meta">Capacity:' in card
 
 
 def test_whatif_panels_say_the_address_keeps_them(tmp_path):
@@ -406,7 +484,7 @@ def test_rail_has_one_entry_per_project_and_the_sprint(tmp_path):
         assert f'href="#pj-{i}"' in nav and f'id="pj-{i}"' in page
         assert f'{p["tracked_chance"]:.0%}' in nav and p["kind"].replace("_", " ") in nav
     assert 'href="#sprint"' in nav and 'id="sprint"' in page and "Next sprint" in nav
-    assert nav.count("<li>") == len(model.projects) + 1
+    assert len(re.findall(r"<li[ >]", nav)) == len(model.projects) + 1
 
 
 def test_h1_is_the_verdict_sentence():
@@ -424,3 +502,49 @@ def test_page_h1_matches_headline(tmp_path):
     model, page = _build(tmp_path)
     from em.plan.page import _headline
     assert f"<h1>{_headline(model.projects)}</h1>" in page
+
+
+def test_finish_line_says_beyond_2_years_once_server_side(tmp_path):
+    from em.plan.page import FINISH_ALL_BEYOND
+    model, page = _build(tmp_path)
+    p0 = model.projects[0]
+    assert not all(v is None for v in p0["finish"].values())
+    assert re.search(r'<span data-o="finish-all" hidden>', page) and "data-o=\"finish-parts\">" in page
+    p = {**p0, "finish": {"p50": None, "p85": None, "p95": None}}
+    html = render_planning_html(replace(model, projects=[p], burnups=(model.burnups[0],)))
+    assert f'<span data-o="finish-all">{FINISH_ALL_BEYOND}</span>' in html
+    assert '<span data-o="finish-parts" hidden>' in html and 'data-o="p50"' in html
+
+
+def test_whatif_wording_is_plain(tmp_path):
+    model, page = _build(tmp_path)
+    assert '<option value="learned">from past weeks</option>' in page
+    assert '<option value="none">none</option>' in page and '<option value="custom">custom ×</option>' in page
+    assert ">learned<" not in page
+    assert page.count("Each item’s chance includes every item above it. Drag the cut line, or focus it and use the "
+                      "arrow keys.") == len(model.projects)
+    assert page.count('<details class="how"><summary>How this is worked out</summary>') == len(model.projects)
+    key = "Will make it: 85% or more · coin flip: 40% to 85% · won’t make it: under 40%"
+    assert page.count(key) == len(model.projects)  # once per what-if panel, in plain words
+    assert "≥85%" not in page and "Unit:" not in page
+
+
+def test_target_date_is_echoed_in_iso_form(tmp_path):
+    model, page = _build(tmp_path)
+    t = model.projects[0]["target"]
+    assert f'<output class="iso" data-o="target-iso" aria-label="Target date as year-month-day">= {t}</output>' in page
+    assert page.count('data-o="target-iso"') == len(model.projects)
+
+
+def test_rail_sprint_box_is_a_word_not_the_cycle_number(tmp_path):
+    model, page = _build(tmp_path)
+    nav = page[page.index('<nav class="rail"'):page.index("</nav>")]
+    sprint = nav[nav.index('href="#sprint"'):]
+    sprint = sprint[:sprint.index("</li>")]
+    cyc = model.sprint["cycle_number"]
+    assert f"<b>#{cyc}</b>" not in sprint and f"cycle {cyc}" in sprint
+    assert re.search(r"<b>(fits|tight|over|–)</b>", sprint)
+    assert '<p class="cap">Chance by target (MVP for fixed-date projects)</p>' in nav
+    assert nav.count('<li class="sep">') == 1 and nav.index('<li class="sep">') < nav.index("</ol>")
+    assert nav.count('class="sr"') == len(model.projects) + 1
+    assert "chance by the target, </span>" in nav

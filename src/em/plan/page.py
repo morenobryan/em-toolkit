@@ -32,6 +32,7 @@ from em.render import STALE_REMEDY, STALE_SCRIPT, escape, stamp, stamp_html
 from em.plan.config import load_planning
 from em.plan.history import ProjectSeries
 from em.plan.forecasts import BACKTEST_METRIC, ProjectForecast, capacity_weeks, forecast_json, forecast_project
+from em.plan.sim import finish_percentiles, simulate_scope
 from em.plan.sprint import plan_sprint, sprint_json, sprint_label
 from em.plan.timeoff import active_time_off, unreadable_text
 from em.plan.track import (
@@ -52,13 +53,10 @@ STATUS_COLOUR = {"on_track": "green", "at_risk": "yellow", "off_track": "red"}
 STATUS_TEXT = {"on_track": "on track", "at_risk": "at risk", "off_track": "off track",
                "mvp_undefined": "MVP not defined", "unknown": "unknown"}
 KIND_TEXT = {"fixed_scope": "fixed scope", "fixed_date": "fixed date"}
-# What the headline chance measures: the bar below a fixed-date project is the all-scope forecast.
 # Plain words for em.plan.history.choose_unit's reasons (its own text stays terse for the terminal).
-UNIT_WORDS = {
-    "requested": "set in the team config",
-    "points not better calibrated": "story points did not come clearly closer to the 85% goal than item counts on past projects",
-    "better calibrated": "story points came closer to the 85% goal on past projects than item counts",
-}
+UNIT_AIM = 85  # the calibration goal, in percent, as history.CALIBRATION_GOAL
+UNIT_REQUESTED = "set in the team config"
+UNIT_NOT_ENOUGH = "not enough finished projects to compare items and points yet"
 SOURCE_NAMES = {"hr": "HR"}  # calendar sources by display name
 TREND_STEADY = 0.05  # a tracked chance that moved less than 5 points reads as a sentence, not a chart
 CUT_WHAT = {"mvp": "Chance for the MVP items", "will": "Chance for the items above the cut",
@@ -72,6 +70,12 @@ SPRINT_TEXT = {"comfortable": "comfortable", "stretch": "stretch", "over": "over
 BEYOND = "beyond 2 years"
 SCOPE_NOTE = {False: "Full scope, not just the MVP: when everything is likely done",
               True: "Full scope likely lands after the target; the headline chance is for the MVP only"}
+GROWTH_OPTIONS = (("learned", "from past weeks"), ("none", "none"), ("custom", "custom ×"))
+FINISH_ALL_BEYOND = "Finish: beyond 2 years in every trial"
+RESET_CUT = "Reset cut line"
+RULES = ("Each item’s chance includes every item above it. Drag the cut line, or focus it and use the "
+         "arrow keys.")
+SPRINT_WORD = {"comfortable": "fits", "stretch": "tight", "over": "over"}  # the rail box: a word or a dash
 LINK_NOTE = "The page address keeps these settings: copy it to share this what-if."
 BACKTEST_FEW = 3  # fewer finished projects than this: the backtest says it is a rough check
 
@@ -159,6 +163,19 @@ def unified_ranked(fc: ProjectForecast) -> list[dict]:
     return rows
 
 
+def mvp_finish(fc: ProjectForecast) -> dict | None:
+    """P50/P85/P95 finish dates of the MVP items alone: the MVP's own scope-growth samples run through
+    the same simulation, seed and week ratios `forecast_project` used for its MVP chance (no new maths)."""
+    if fc.mvp is None or not fc.mvp.found or not fc.inputs:
+        return None
+    i = fc.inputs
+    sim = simulate_scope(fc.mvp.remaining, i["done_samples"], fc.mvp.add_samples, i["ratios"], i["trials"],
+                         i["seed"], i["horizon"])
+    return dict(zip(("p50", "p85", "p95"),
+                    ((fc.today + timedelta(weeks=w)).isoformat() if w is not None else None
+                     for w in finish_percentiles(sim))))
+
+
 def _page_inputs(fc: ProjectForecast, week_days: list[float], typical: float, band_high: float,
                  band_low: float, holidays: Iterable[date] = ()) -> dict:
     """The forecast's simulation inputs plus what the page needs to redo the target, days-out and
@@ -205,8 +222,11 @@ def build_planning_model(store: JsonlStore, config_dir: Path, data_dir: Path, te
         n_days = max(params.plan_horizon_weeks, fc.inputs.get("weeks_to_target") or 0)
         week_days, typical = capacity_weeks(ctx, today, n_days, holidays, time_off) if fc.inputs else ([], 0.0)
         burnups.append(burnup(series, fc.remaining))
+        fj = forecast_json(fc)
+        if fj["mvp"] is not None:
+            fj["mvp"]["finish"] = mvp_finish(fc)
         projects.append({
-            **forecast_json(fc),
+            **fj,
             "ranked": unified_ranked(fc),
             "issues": [{"key": i.key, "title": i.title, "size": i.size, "mvp": i.mvp} for i in fc.issues],
             "tracked_chance": chance,
@@ -282,6 +302,7 @@ details.whatif>summary::before{content:"";width:8px;height:8px;border-right:2px 
 transform:rotate(-45deg);transition:transform .15s ease-out;flex:none}
 details.whatif[open]>summary::before{transform:rotate(45deg)}
 details.whatif{accent-color:var(--shell)}
+@media (prefers-color-scheme:dark){details.whatif{accent-color:#c9a3c4}}
 @media (prefers-reduced-motion:reduce){details.whatif>summary::before{transition:none}}
 .controls{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;margin:var(--s2) 0;font-size:.9375rem}
 .controls button,button[data-reset],.controls select,.controls input[type=date],.controls input[type=number]{
@@ -293,7 +314,12 @@ padding:0 var(--s2);min-height:36px}
 @media (max-width:600px){.sheet{padding:var(--s4)}.chance .big{font-size:3.5rem}
 .controls button,button[data-reset],.controls label,.controls select,.controls input[type=date],
 .controls input[type=number]{min-height:44px}.controls button,button[data-reset]{min-width:44px}
-.sheet svg.fbar .axis-label,.sheet svg.burnup .axis-label{font-size:17px}}
+.sheet svg.fbar .axis-label,.sheet svg.burnup .axis-label{font-size:17px}
+.sheet svg.burnup .end-label{font-size:19px}
+ol.ranked li.item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s3);align-items:start}
+ol.ranked li.item .row-main{grid-row:1/3}
+ol.ranked li.item .pc{grid-column:2;grid-row:1;text-align:right;margin:0}
+ol.ranked li.item .band{grid-column:2;grid-row:2;text-align:right;margin:0}}
 .err{display:block;color:var(--red);font-size:.8125rem}.err[hidden]{display:none}
 p.what{margin-top:0}
 .wi{font-size:.75rem;font-weight:700;color:var(--muted);border:1px dashed var(--muted);border-radius:4px;
@@ -312,8 +338,20 @@ ol.ranked .mk .green{color:var(--green)}ol.ranked .mk .yellow{color:var(--amber)
 ol.ranked .key{font-family:ui-monospace,monospace;font-size:.8125rem}
 ol.ranked .pc,ol.ranked .band{color:var(--muted);font-size:.8125rem;margin-left:6px}
 .mvp{font-size:.75rem;border:1px solid var(--muted);border-radius:4px;padding:0 4px;margin-left:4px}
-li.cut{border:2px dashed var(--text)!important;cursor:ns-resize;touch-action:none;text-align:center;
-font-size:.8125rem;user-select:none}
+.chart .finish.full{fill:var(--range-1);stroke-dasharray:3 2}
+.chart .finish-tick.full{stroke-width:2}
+.sheet svg.burnup{overflow:visible}
+details.how{background:none;border:0;padding:0;margin:var(--s1) 0}
+details.how>summary{font-size:.8125rem;color:var(--muted);min-height:32px;display:flex;align-items:center}
+.iso{font-size:.875rem;color:var(--muted)}
+ol.ranked li.item .pc{font-variant-numeric:tabular-nums}
+ol.ranked li.cut{padding:0}
+ol.ranked .cut-handle{display:block;padding:6px 8px}
+.rail ol li.sep{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--shell-line)}
+p.cut-moved{margin:var(--s2) 0}p.cut-moved[hidden]{display:none}
+.key{font-weight:600}
+li.cut{border:2px dashed var(--text)!important}
+.cut-handle{cursor:ns-resize;touch-action:none;text-align:center;font-size:.8125rem;user-select:none}
 """.rstrip()
 
 _STALE_JS = STALE_SCRIPT.removeprefix("<script>").removesuffix("</script>")
@@ -422,6 +460,7 @@ def _sprint_card(s: dict) -> str:
     if s.get("calendars_not_read"):
         off += f" · {unreadable_text(s['calendars_not_read'])}"
     unit = s["unit"]
+    action = ""
     if s["low"] is None or s["high"] is None:  # Ruling S10: no history to simulate from
         big = '<p class="big">No history yet</p>'
         rng = "no history yet"
@@ -432,14 +471,14 @@ def _sprint_card(s: dict) -> str:
         meta = f'<p class="meta">85% likely to finish {lo}, 50% likely to finish {hi}</p>'
         if s["status"] == "no_candidates":  # nothing to commit to yet: say what fits and what to do
             big = f'<p class="big">Room for {lo} to {hi} {escape(unit)}</p>'
-            meta += (f'<p class="meta">Nothing is in cycle {escape(s["cycle_number"])} yet: add issues to it '
-                     'to see whether they fit.</p>')
+            action = (f'<p>Nothing is in cycle {escape(s["cycle_number"])} yet: add issues to it '
+                      'to see whether they fit.</p>')
         else:
             big = f'<p class="big">Commit {lo} to {hi} {escape(unit)}</p>'
     n_c = len(s["candidates"])
     issues = f"{n_c} issue{'' if n_c == 1 else 's'}"
     pulled = issues if unit == "items" else f'{_num(s["pulled_in"])} {escape(unit)} ({issues})'
-    cands = "".join(f'<li><span class="key">{escape(c["key"])}</span> {escape(c["title"])} ({_num(c["size"])})</li>'
+    cands = "".join(f'<li><span class="key">{escape(c["key"])}</span> {escape(c["title"])} ({_num(c["size"])}{"" if unit == "items" else " " + escape(unit)})</li>'
                     for c in s["candidates"])
     return (
         '<section class="sprint" id="sprint" aria-labelledby="sprint-h">'
@@ -448,11 +487,11 @@ def _sprint_card(s: dict) -> str:
         f'<p class="meta"><span class="nowrap">{escape(s["start"])}</span> to '
         f'<span class="nowrap">{escape(s["end"])}</span> ({escape(label)})</p>'
         '<div class="sheet">'
-        f'<div>{big}{meta}'
+        f'<div>{big}{action}{meta}'
         f'{_unit_line(s)}'
         + ("" if s["status"] == "no_candidates" and s["low"] is not None else  # said in the line above
            f'<p>Pulled in: {pulled} · <b>{escape(SPRINT_TEXT[s["status"]])}</b></p>') +
-        f'<p>Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p></div>'
+        f'<p class="meta">Capacity: {_num(cap["person_days"])} person-days · {escape(off)}</p></div>'
         '<details class="whatif" id="wi-sprint"><summary>Sprint what-if</summary>'
         f'<div class="controls">{_out_days("Person-days out")}'
         '<button type="button" data-reset-all>Reset what-if</button></div>'
@@ -467,17 +506,28 @@ def sprint_verb(status: str) -> str:
     return "Room for" if status == "no_candidates" else "Commit"
 
 
+def unit_sentence(unit: str, reason: str) -> str:
+    """Why the page counts in items or points, from em.plan.history.choose_unit's terse reason."""
+    reason = (reason or "").removeprefix(f"{unit}: ")  # the reason repeats the unit; say it once
+    head = f"Counted in {unit}"
+    if reason == "requested":
+        return f"{head} ({UNIT_REQUESTED})"
+    if reason.startswith("not enough backtests"):
+        return f"{head}: {UNIT_NOT_ENOUGH}"
+    m = re.fullmatch(r"(points not better calibrated|better calibrated) \((\d+)% vs (\d+)%\)", reason)
+    if m:  # history's terse "(points vs items)"
+        pts, items = int(m.group(2)), int(m.group(3))
+        shown = f"points {pts}%, items {items}%"
+        if m.group(1) == "better calibrated":
+            return f"{head}: on past projects story points came closer to the {UNIT_AIM}% aim ({shown})"
+        gap = abs(pts - UNIT_AIM) - abs(items - UNIT_AIM)
+        how = "less accurate" if gap > 0 else "no more accurate" if gap == 0 else "not clearly more accurate"
+        return f"{head}: on past projects story points were {how} ({shown}, against an {UNIT_AIM}% aim)"
+    return f"{head}: {reason}" if reason else head
+
+
 def _unit_line(d: dict) -> str:
-    reason = d["unit_reason"] or ""
-    reason = reason.removeprefix(f'{d["unit"]}: ')  # the reason repeats the unit; say it once
-    for old, new in UNIT_WORDS.items():
-        if reason.startswith(old):
-            rest = reason[len(old):]
-            m = re.fullmatch(r" \((\d+%) vs (\d+%)\)", rest)  # history's terse "(points vs items)"
-            if m:
-                rest = f" (points {m.group(1)}, items {m.group(2)})"
-            reason = new + rest
-    return f'<p class="meta">Unit: {escape(d["unit"])}{" · " + escape(reason) if reason else ""}</p>'
+    return f'<p class="meta">{escape(unit_sentence(d["unit"], d["unit_reason"]))}</p>'
 
 
 def _backtest_lines(backtests: list[dict]) -> str:
@@ -539,31 +589,46 @@ def _project_section(i: int, p: dict, b: dict) -> str:
         f'<p class="chance"><span class="big">{_pct(p["tracked_chance"])}</span></p>',
         f'<p class="meta what">{escape(CHANCE_TEXT[p["kind"]])}</p>' if p["kind"] in CHANCE_TEXT else "",
     ]
+    text.append(_trend_block(p))
     if p["flags"]:
         text.append('<ul class="flags">' + "".join(f'<li>{escape(flag_text(f))}</li>' for f in p["flags"]) + "</ul>")
     charts = []
     if p["inputs"]:
         fin = p["finish"]
-        # The model carries no MVP finish date, only the MVP chance, which is the headline for a fixed-date
-        # project; so its bar is the all-scope forecast, said so and never drawn "late".
-        all_scope = p["kind"] == "fixed_date"
-        if all_scope:
-            late = fin["p50"] is None or (p["target"] is not None and fin["p50"] > p["target"])
-            charts.append(f'<p class="scope-note">{escape(SCOPE_NOTE[late])}</p>')
-        charts.append(forecast_bar(
-            label=f"{label_name}{': all scope' if all_scope else ''}: finish 50% by {fin['p50'] or BEYOND}, "
-                  f"85% by {fin['p85'] or BEYOND}; target {p['target'] or 'none'}",
-            today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
-            p85=_day(fin["p85"]), mark_late=not all_scope))
+        mvp = p["mvp"] if p["kind"] == "fixed_date" else None
+        mfin = (mvp or {}).get("finish") if mvp and mvp.get("found") else None
+        if mfin:
+            # Fixed date: the headline is the MVP chance, so the MVP finish is the main range and the whole
+            # scope a lighter one under it. The words say the same for anyone not reading the bar.
+            full = BEYOND if fin["p50"] is None else f'likely {fin["p50"]}'
+            charts.append(f'<p class="scope-note">MVP: {_pct(p["tracked_chance"])} by the target · full scope: '
+                          f'{escape(full)}</p>')
+            charts.append(forecast_bar(
+                label=f"{label_name}: MVP finish 50% by {mfin['p50'] or BEYOND}, 85% by {mfin['p85'] or BEYOND}; "
+                      f"full scope 50% by {fin['p50'] or BEYOND}, 85% by {fin['p85'] or BEYOND}; "
+                      f"target {p['target'] or 'none'}",
+                today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(mfin["p50"]),
+                p85=_day(mfin["p85"]), name="MVP", full=(_day(fin["p50"]), _day(fin["p85"]))))
+        else:
+            # No MVP finish to draw (no MVP milestone): the bar is the all-scope forecast, said so and
+            # never drawn "late" for a fixed-date project.
+            all_scope = p["kind"] == "fixed_date"
+            if all_scope:
+                late = fin["p50"] is None or (p["target"] is not None and fin["p50"] > p["target"])
+                charts.append(f'<p class="scope-note">{escape(SCOPE_NOTE[late])}</p>')
+            charts.append(forecast_bar(
+                label=f"{label_name}{': all scope' if all_scope else ''}: finish 50% by {fin['p50'] or BEYOND}, "
+                      f"85% by {fin['p85'] or BEYOND}; target {p['target'] or 'none'}",
+                today=date.fromisoformat(p["today"]), target=_day(p["target"]), p50=_day(fin["p50"]),
+                p85=_day(fin["p85"]), mark_late=not all_scope))
     if b["weeks"]:
         n = len(b["weeks"])
         charts.append(burnup_chart(
             label=f"{label_name}: burn-up over {n} closed weeks since {b['weeks'][0]}, {b['done'][-1]:g} of "
                   f"{b['scope'][-1]:g} {p['unit']} done; scope {b['scope'][0]:g} to {b['scope'][-1]:g}",
-            weeks=b["weeks"], done=b["done"], scope=b["scope"]))
-        charts.append(f'<p class="meta cap">Scope reconstructed from work remaining now and scope added each '
-                      f'week · last {n} closed weeks</p>')
-    charts.append(_trend_block(p))
+            weeks=b["weeks"], done=b["done"], scope=b["scope"], unit=p["unit"]))
+        charts.append(f'<p class="meta cap">Counted in {escape(p["unit"])}. Scope reconstructed from work remaining '
+                      f'now and scope added each week · last {n} closed weeks</p>')
     return (f'<section class="project {colour}" aria-labelledby="pj-{i}">'
             f'<header><h2 id="pj-{i}">{icon("project")}{name}</h2>{_tag(colour, STATUS_TEXT[p["status"]])}</header>'
             f'<p class="meta">{escape(KIND_TEXT.get(p["kind"], p["kind"]))} · Target {escape(p["target"] or "—")}</p>'
@@ -588,6 +653,11 @@ def _default_cut(p: dict) -> tuple[str, int, float | None]:
     return "will", n, (p["ranked"][n - 1]["chance"] if n else (1.0 if p["ranked"] else None))
 
 
+def iso_echo(target: str | None) -> str:
+    """The chosen date as year-month-day beside the locale-formatted date input; whatif.js does the same."""
+    return f"= {target}" if target else "no date"
+
+
 def cut_text(label: str, chance: float | None) -> str:
     """The cut line's spoken value; whatif.js builds the same text when the cut moves."""
     return f"{label}, chance {_pct(chance)}"
@@ -599,6 +669,13 @@ BAND_MARKS = ('<span class="mk" aria-hidden="true">' + status_mark("green").repl
               + status_mark("red").replace('class="mark"', 'class="mark red"') + "</span>")
 
 
+def band_key(p: dict) -> str:
+    """The three band words and their ranges, in plain words, from the thresholds the page uses."""
+    hi, lo = p["inputs"].get("band_high", 0.85), p["inputs"].get("band_low", 0.40)
+    return (f"Will make it: {hi:.0%} or more · coin flip: {lo:.0%} to {hi:.0%} · "
+            f"won’t make it: under {lo:.0%}")
+
+
 def _ranked(p: dict) -> str:
     ranked = p["ranked"]
     mode, n, chance = _default_cut(p)
@@ -608,23 +685,28 @@ def _ranked(p: dict) -> str:
         sel = it["mvp"] if mode == "mvp" else i < n
         mvp = '<span class="mvp">MVP</span>' if it["mvp"] else ""
         lis.append(f'<li class="item {b}{" sel" if sel else ""}"{" data-mvp" if it["mvp"] else ""}>'
-                   f'{BAND_MARKS}<span class="key">{escape(it["key"])}</span> {escape(it["title"])}{mvp}'
+                   f'<span class="row-main">{BAND_MARKS}<span class="key">{escape(it["key"])}</span> '
+                   f'<span class="ttl">{escape(it["title"])}</span>{mvp}</span>'
                    f'<span class="pc">{_pct(c)}</span><span class="band">{escape(BAND_TEXT.get(b, ""))}</span></li>')
     label = "MVP milestone" if mode == "mvp" else f"will make it (top {n})"
-    cut = (f'<li class="cut" role="slider" tabindex="0" aria-label="Cut line" aria-orientation="vertical" aria-valuemin="0" '
+    # The li is a plain list item; the slider is its child, so the list keeps only list items.
+    cut = (f'<li class="cut" role="presentation"><div class="cut-handle" role="slider" tabindex="0" '
+           f'aria-label="Cut line" aria-orientation="vertical" aria-valuemin="0" '
            f'aria-valuemax="{len(lis)}" aria-valuenow="{n}" aria-valuetext="{escape(cut_text(label, chance))}" '
            f'data-mode="{mode}">'
-           f'⇅ <span class="cut-label">{escape(label)}</span></li>')
+           f'⇅ <span class="cut-label">{escape(label)}</span></div></li>')
     lis.insert(n, cut)
     note = "" if ranked else '<p class="meta">Set a target date to see each issue’s chance.</p>'
     return (f'<p><span aria-live="polite" aria-atomic="true"><span data-o="cut-what">{CUT_WHAT[mode]}</span>: <b data-o="cut">{_pct(chance)}</b> '
             f'<span class="wi wi-cut" hidden>what-if</span></span> '
-            f'<button type="button" data-reset>Reset to {escape(label if mode == "mvp" else "will make it")}</button></p>'
-            f'{note}<p class="meta">Will make it ≥85% · coin flip 40–85% · won’t make it &lt;40%. '
-            f'Each item’s chance counts it and every item above it. Items with only MVP items above them use the '
-            f'MVP’s own scope growth, like the MVP chance; items below the first non-MVP item use the whole '
-            f'project’s. '
-            f'Drag the cut line (or focus it and use the arrow, Home and End keys).</p><ol class="ranked">{"".join(lis)}</ol>')
+            f'<button type="button" data-reset>{RESET_CUT}</button></p>'
+            f'{note}<p class="meta key">{escape(band_key(p))}</p>'
+            f'<p class="meta">{RULES}</p>'
+            '<details class="how"><summary>How this is worked out</summary>'
+            '<p class="meta">Items with only MVP items above them use the MVP’s own scope growth, like the MVP '
+            'chance; items below the first non-MVP item use the whole project’s. Home and End move the cut line '
+            f'to the top and the bottom.</p></details>'
+            f'<ol class="ranked">{"".join(lis)}</ol>')
 
 
 def _whatif(i: int, p: dict) -> str:
@@ -640,23 +722,31 @@ def _whatif(i: int, p: dict) -> str:
     controls = (
         f'<div class="controls"><span role="radiogroup" aria-label="View">{radios}</span>'
         f'<label>Target date <input type="date" value="{escape(p["target"] or "")}"></label>'
+        f'<output class="iso" data-o="target-iso" aria-label="Target date as year-month-day">{escape(iso_echo(p["target"]))}</output>'
         f'{_out_days("Person-days out")}'
-        '<label>Scope growth <select><option value="learned">learned</option><option value="none">none</option>'
-        '<option value="custom">custom ×</option></select></label>'
+        '<label>Scope growth <select>'
+        + "".join(f'<option value="{v}">{t}</option>' for v, t in GROWTH_OPTIONS) + '</select></label>'
         '<input type="number" min="0" step="0.1" value="1" aria-label="Growth multiplier" '
         f'aria-describedby="growth-err-{i}" hidden>'
         f'<span class="err" id="growth-err-{i}" role="alert" hidden>{escape(GROWTH_ERROR)}</span>'
         '<button type="button" data-reset-all>Reset what-if</button></div>')
     finish = dict(p["finish"])
+    all_beyond = all(v is None for v in finish.values())
     wi = '<span class="wi wi-scope" hidden>what-if</span>'
     scope = (
         '<div class="out-scope">'
         f'<p aria-live="polite" aria-atomic="true">Chance by <span data-o="target">{escape(p["target"] or "no target date")}</span>: '
         f'<b data-o="chance">{_pct(p["chance"])}</b>{wi}</p>'
-        f'<p aria-live="polite" aria-atomic="true">Finish: 50% <span data-o="p50">{escape(finish_words(finish["p50"]))}</span> · '
+        f'<p aria-live="polite" aria-atomic="true"><span data-o="finish-all"{"" if all_beyond else " hidden"}>'
+        f'{FINISH_ALL_BEYOND}</span><span data-o="finish-parts"{" hidden" if all_beyond else ""}>Finish: '
+        f'50% <span data-o="p50">{escape(finish_words(finish["p50"]))}</span> · '
         f'85% <span data-o="p85">{escape(finish_words(finish["p85"]))}</span> · '
-        f'95% <span data-o="p95">{escape(finish_words(finish["p95"]))}</span>{wi}</p>'
-        '<div data-o="hist"><span class="axis">Drawing the finish weeks…</span></div></div>')
+        f'95% <span data-o="p95">{escape(finish_words(finish["p95"]))}</span></span>{wi}</p>'
+        '<div data-o="hist"><span class="axis">Drawing the finish weeks…</span></div>'
+        + ('<p class="cut-moved" data-o="cut-moved" aria-live="polite" hidden>'
+           '<span data-o="cut-moved-text"></span> '
+           f'<button type="button" data-reset>{RESET_CUT}</button></p>' if p["issues"] else "")
+        + '</div>')
     date_view = f'<div class="out-date">{_ranked(p)}</div>'
     notes = "".join(f'<p class="note">{escape(n)}</p>' for n in p["notes"])
     return head + controls + scope + date_view + _unit_line(p) + notes + f'<p class="meta">{LINK_NOTE}</p></details>'
@@ -670,6 +760,13 @@ def _body(model: PlanningModel) -> str:
     return projects + sprint if urgent else sprint + projects
 
 
+def _spoken(p: dict) -> str:
+    """The rail score box for a screen reader: the status word and the chance it stands for."""
+    word = STATUS_TEXT.get(p["status"], "unknown").capitalize()
+    c = p["tracked_chance"]
+    return f"{word}, {_pct(c)} chance by the target" if c is not None else f"{word}, no chance yet"
+
+
 def _rail(model: PlanningModel, asof: str, page_urls: dict[str, str] | None = None) -> str:
     entries = []
     for i, p in enumerate(model.projects):
@@ -677,20 +774,25 @@ def _rail(model: PlanningModel, asof: str, page_urls: dict[str, str] | None = No
         entries.append(rail_entry(
             href=f"#pj-{i}", colour=colour, mark=status_mark(colour), count=_pct(p["tracked_chance"]),
             icon_name="project", label=p["name"] or p["project_id"],
-            sub=f'{KIND_TEXT.get(p["kind"], p["kind"])} · target {p["target"] or "none"}'))
+            sub=f'{KIND_TEXT.get(p["kind"], p["kind"])} · target {p["target"] or "none"}',
+            spoken=_spoken(p)))
     s = model.sprint
     sc = SPRINT_COLOUR.get(s["status"], "grey")
-    sprint = rail_entry(href="#sprint", colour=sc, mark=status_mark(sc), count=f'#{s["cycle_number"]}',
-                        icon_name="sprint", label="Next sprint", sub=SPRINT_TEXT[s["status"]])
-    entries = entries + [sprint] if any(p["status"] in ("off_track", "at_risk") for p in model.projects) \
-        else [sprint] + entries
+    sprint = rail_entry(href="#sprint", colour=sc, mark=status_mark(sc), count=SPRINT_WORD.get(s["status"], "–"),
+                        icon_name="sprint", label="Next sprint",
+                        sub=f'{SPRINT_TEXT[s["status"]]} · cycle {s["cycle_number"]}',
+                        spoken=f'{SPRINT_TEXT[s["status"]].capitalize()}, cycle {s["cycle_number"]}')
+    if any(p["status"] in ("off_track", "at_risk") for p in model.projects):
+        entries = entries + [sprint.replace("<li>", '<li class="sep">', 1)]
+    else:  # the sprint leads: the rule goes on the first project, so it still divides the two groups
+        entries = [sprint] + ([entries[0].replace("<li>", '<li class="sep">', 1)] + entries[1:] if entries else [])
     worst = _worst(model.projects)
     word = {"red": "off track", "yellow": "at risk", "green": "on track", "grey": "no forecast"}[worst]
     if not model.projects:
         word = "no projects"
     return rail(team=model.team, page="Planning", verdict=_tag(worst, word), summary=_summary(model.projects),
                 pages=page_list("plan", page_urls),
-                entries=entries, label="Projects and sprint",
+                entries=entries, label="Projects and sprint", caption="Chance by target (MVP for fixed-date projects)",
                 foot=f"{asof}<br>Built {stamp_html(model.built_at, model.timezone)}")
 
 

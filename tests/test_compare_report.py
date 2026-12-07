@@ -525,13 +525,13 @@ def test_learning_view_shows_spec_content(tmp_path):
     from test_health_page import FIXED_NOW, cat, cfg, synth_dashboard_store, team
     html = render_html(build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [],
                                    learning=_learning_report()))
-    start = html.index('<section class="learning">')
+    start = html.index('<section class="learning"')
     sec = html[start:html.index("</section>", start)]
     # table: VP labels, catalogue units, fractions as %, 3 s.f. for ours, n_teams column, the window
     assert "middle half of 6 teams" in sec and "Last 12 weeks" in sec
     assert "Say-do ratio" in sec and "45.7%" in sec and "60–80%" in sec
     assert "Cycle time" in sec and "7.89 days" in sec and "3.1–5.2 days" in sec
-    assert "Needs attention" in sec and "Within range" in sec
+    assert "Behind most" in sec and "Within range" in sec
     assert "commitment.say_do" not in sec and "0.4567" not in sec
     # gaps: the numbers are in the table above, so a gap adds only why and practice
     assert "top-quarter teams" not in sec and '<svg class="chart strip"' not in sec.split("Biggest gaps")[1]

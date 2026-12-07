@@ -176,15 +176,15 @@ def test_every_mark_sits_in_a_status_class(tmp_path):
     marks = html.count('<svg class="mark"')
     assert marks > 0
     in_status = len(re.findall(r'<span class="st (?:red|yellow|green|grey)"><svg class="mark"', html))
-    in_scores = len(re.findall(r'<span class="score (?:red|yellow|green|grey)"><svg class="mark"', html))
+    in_scores = len(re.findall(r'<span class="score (?:red|yellow|green|grey)"[^>]*><svg class="mark"', html))
     assert in_status + in_scores == marks  # every mark sits beside its word, or in a rail score with its count
 
 
 def test_metric_rows_have_trend_charts_with_ranges(tmp_path):
     m = model(tmp_path)
     html = render_html(m)
-    assert re.search(r'aria-label="Cycle time, latest [^,"]+ days, normal range 2 days to 8 days, last 12 periods"', html)
-    assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, limit 0 items, last 1 period"', html)
+    assert re.search(r'aria-label="Cycle time, latest [^,"]+ days, normal range 2 days to 8 days, \d+ points? shown"', html)
+    assert re.search(r'aria-label="Overdue follow-ups, latest \d+ items?, limit 0 items, 1 point shown"', html)
     assert html.count('<svg class="chart obs"') == sum(len(a.metrics) for a in m.areas)
 
 
@@ -451,7 +451,7 @@ def test_dashboard_shows_dora_band_steps_when_bands_are_given(tmp_path):
 
 def test_learning_rows_have_range_strips(tmp_path):
     html = _html(tmp_path, LEARNING)
-    sec = html[html.index('<section class="learning">'):]
+    sec = html[html.index('<section class="learning"'):]
     assert sec.count('<svg class="chart strip"') == 1  # the table row; the gap below adds words, not a second strip
     assert 'aria-label="Cycle time: ours 7.5 days; company middle half 3.1–5.6 days"' in sec
     assert 'class="ours red"' in sec and 'columnheader">Teams<' not in sec  # one team count: said in the footer
@@ -469,8 +469,9 @@ def test_build_model_survives_bad_bands_and_skips_non_monotone(tmp_path):
     for raw in (None, {"deploy_frequency": None},
                 {"deploy_frequency": {"elite": {"min": 1}, "high": {"min": 5}, "medium": {"min": 0.23}}}):
         m = build_model(synth_dashboard_store(tmp_path), team(), cfg(), cat(), FIXED_NOW, [], bands=Bands(raw=raw))
-        assert m.band_strips is None and 'class="steps"' not in render_html(m)
-        assert render_json(m) == plain
+        assert m.band_strips is None and render_json(m) == plain
+        # a malformed table names no band; an out-of-order one still names ours in words (no strip)
+        assert ('class="steps"' in render_html(m)) == (raw is not None and raw.get("deploy_frequency") is not None)
 
 
 def test_dora_step_takes_the_metric_colour(tmp_path):
@@ -539,7 +540,7 @@ def test_area_titles_are_h2_so_the_outline_never_skips(tmp_path):
 
 def test_learning_table_stacks_on_phones(tmp_path):
     html = _html(tmp_path, LEARNING)
-    sec = html[html.index('<section class="learning">'):]
+    sec = html[html.index('<section class="learning"'):]
     assert '<table class="stack" role="table">' in sec and 'data-label="Company range"' in sec
     assert "table.stack,.stack caption" in html  # STACK_CSS ships only with the learning section
     assert "table.stack" not in render_html(model(tmp_path))
@@ -548,9 +549,10 @@ def test_learning_table_stacks_on_phones(tmp_path):
 def test_address_first_rows_carry_the_value(tmp_path):
     html = render_html(model(tmp_path))
     af = html[html.index('<ol class="af"'):html.index("</ol>", html.index('<ol class="af"'))]
-    assert re.search(r'<span class="name">Cycle time</span></span><b class="afv">\d+ <small>days</small></b>', af)
+    assert re.search(r'<a class="mt" href="#m-flow-cycle_time"><span class="name">Cycle time</span></a><b class="afv">\d+ <small>days</small></b>', af)
+    assert 'id="m-flow-cycle_time"' in html
     row = af.split("Overdue follow-ups", 1)[-1].split("</li>", 1)[0]
-    assert re.search(r'^</span></span><b class="afv">\d+ <small>items?</small></b><span class="ad">Above the ', row)  # value once
+    assert re.search(r'^</span></a><b class="afv">\d+ <small>items?</small></b><span class="ad">Above the ', row)  # value once
 
 
 def test_all_green_page_says_nothing_needs_addressing(tmp_path):
@@ -563,7 +565,7 @@ def test_all_green_page_says_nothing_needs_addressing(tmp_path):
 
 def test_learning_says_its_window_differs_from_the_tiles(tmp_path):
     sec = _html(tmp_path, LEARNING)
-    sec = sec[sec.index('<section class="learning">'):]
+    sec = sec[sec.index('<section class="learning"'):]
     assert 'data-label="Ours"' in sec and "Ours here is the median" in sec and "the two can differ" in sec
 
 
@@ -590,7 +592,7 @@ def test_stale_banners_say_what_to_check(tmp_path):
 
 def test_learning_strips_say_which_end_is_better(tmp_path):
     sec = _html(tmp_path, LEARNING)
-    assert '<span class="better">← lower is better</span>' in sec[sec.index('<section class="learning">'):]
+    assert '<span class="better">← lower is better</span>' in sec[sec.index('<section class="learning"'):]
 
 
 def test_overall_reads_as_a_sentence():
@@ -682,8 +684,10 @@ def test_rail_lists_every_area_with_its_flagged_count(tmp_path):
     nav = html[html.index('<nav class="rail"'):html.index("</nav>")]
     for a in m.areas:
         n = sum(1 for x in a.metrics if x.colour in ("red", "yellow"))
-        assert re.search(rf'<a href="#area-{a.area_id}"><span class="score {a.colour}"><svg class="mark"[^>]*>.*?</svg>'
+        assert re.search(rf'<a href="#area-{a.area_id}"><span class="sr">\w+, {n} flagged metrics?, </span>'
+                         rf'<span class="score {a.colour}" aria-hidden="true"><svg class="mark"[^>]*>.*?</svg>'
                          rf'<b>{n}</b></span>', nav)
+    assert '<p class="cap">Flagged metrics per area</p>' in nav
     assert '<p class="page">Team health</p>' in nav
 
 
@@ -703,9 +707,82 @@ def test_since_and_columns():
 
 def test_obs_chart_shades_outside_the_normal_range_and_past_the_limit():
     from em.charts import obs_chart
-    svg = obs_chart([1, 2, 3, 9], label="x", status="red", band=(1.0, 5.0), threshold=8.0)
-    assert svg.count('class="z-watch"') == 2 and svg.count('class="z-trig"') == 1 and 'class="thr"' in svg
-    assert svg.count("<circle") == 4 and 'class="pt last red"' in svg
-    rating = obs_chart([2, 1, 0], label="y", status="red", rating=True)
-    assert 'class="z-trig"' in rating and 'class="z-watch"' in rating and 'class="thr"' not in rating
+    # threshold: amber above the yellow limit, red above the red limit, each with its own line
+    svg = obs_chart([0, 1, 3], label="x", status="red", kind="threshold", yellow_above=0, red_above=1, slots=3)
+    assert svg.count('class="z-watch"') == 1 and svg.count('class="z-trig"') == 1
+    assert 'class="lim yellow"' in svg and 'class="lim red"' in svg and 'class="pt last red"' in svg
+    # XmR, lower is better: shading only above, per column from that period's own limits, centre line
+    hist = [(2.0, 0.0, 4.0), (2.0, 0.0, 4.0), (3.0, 1.0, 5.0)]
+    up = obs_chart([2, 3, 6], label="c", status="red", kind="xmr", history=hist, bad="up", slots=3)
+    assert up.count('class="z-trig"') == 3 and up.count('class="z-watch"') == 3 and 'class="ctr"' in up
+    both = obs_chart([2, 3, 6], label="c", status="red", kind="xmr", history=hist, bad=None, slots=3)
+    assert both.count('class="z-watch"') == 6  # the 0 floor leaves no red zone below, amber near it
+    rating = obs_chart([2, 1, 0], label="y", status="red", kind="rating", slots=3)
+    assert 'class="z-trig"' in rating and 'class="z-watch"' in rating and 'class="lim' not in rating
+    band = obs_chart([1, 3.5], label="b", kind="band", bands=((None, 1, 4), (1, 2, 3), (2, 3, 2), (3, None, 1)), slots=2)
+    assert band.count('class="z-trig"') == 1 and band.count('class="z-watch"') == 1
     assert 'aria-label="z: no data"' in obs_chart([None], label="z")
+
+
+def _mc(**kw):
+    from em.health.colour import MetricColour
+    base = dict(metric_id="flow.cycle_time", colour="red", reason="r", value=1.0, unit="days", n=1,
+                period="2026-W48", first_seen="2026-W48", sparkline=[1.0])
+    base.update(kw)
+    return MetricColour(**base)
+
+
+def test_points_sit_under_their_own_period_columns():
+    from em.health.page import _placed, column_keys
+    keys = column_keys("2026-W48")
+    m = _mc(sparkline=[3.0, 5.0], spark_periods=["2026-W40", "2026-W48"], history=[(1, 0, 2), (1, 0, 2)])
+    vals, hist, own = _placed(m, keys)
+    assert not own and vals[3] == 3.0 and vals[11] == 5.0 and vals.count(None) == 10
+    weekly_in_cycles = _placed(m, column_keys("cycle-26"))
+    assert weekly_in_cycles[2] is True and weekly_in_cycles[0] == [3.0, 5.0]
+
+
+def test_area_is_new_only_when_its_colour_is_new():
+    from em.health.colour import AreaColour
+    from em.health.page import _area_is_new
+    old = _mc(colour="yellow", first_seen="2026-W45")
+    fresh = _mc(colour="yellow", first_seen="2026-W48")
+    assert _area_is_new(AreaColour("d", "D", 1, "yellow", [fresh]))
+    assert not _area_is_new(AreaColour("d", "D", 1, "yellow", [old, fresh]))
+    assert not _area_is_new(AreaColour("d", "D", 1, "red", [fresh, _mc(colour="red", first_seen="2026-W44")]))
+
+
+def test_reasons_drop_raw_periods_and_grey_rows_say_when_data_stops():
+    from em.health.page import _clean_reason, _last_seen
+    assert _clean_reason("Beyond the upper limit (cycle-26)") == "Beyond the upper limit"
+    assert _clean_reason("8 weeks in a row on the worse side of its usual level (2026-W48)").endswith("usual level")
+    grey = _mc(colour="grey", sparkline=[1.0, 2.0, None], spark_periods=["2026-W39", "2026-W40", "2026-W48"])
+    assert _last_seen(grey) == "last data week 40" and _last_seen(_mc()) == ""
+
+
+def test_learning_section_is_in_the_rail(tmp_path):
+    html = _html(tmp_path, LEARNING)
+    assert '<a class="more" href="#learning">Learning from other teams</a>' in html
+    assert '<section class="learning" id="learning">' in html
+
+
+def test_band_judged_rows_shade_each_week_by_its_band():
+    from em.charts import obs_chart
+    svg = obs_chart([0.5, 0.1, 0.5], label="cfr", status="red", kind="bandcol",
+                    column_bands=["low", "medium", "low"], slots=3)
+    assert svg.count('class="z-trig"') == 2 and svg.count('class="z-watch"') == 1 and 'class="ctr"' not in svg
+
+
+def test_lines_break_at_missing_periods_and_only_the_latest_is_coloured():
+    from em.charts import obs_chart
+    svg = obs_chart([1, 2, None, 4, 5], label="x", status="red", kind="xmr", slots=5)
+    assert svg.count('<polyline class="ln"') == 2 and 'class="pt last red"' in svg
+    older = obs_chart([1, 2, 3], label="x", status="red", kind="xmr", slots=3, last_is_latest=False)
+    assert "pt last" not in older
+
+
+def test_grey_rows_show_their_last_value_muted():
+    from em.health.page import value_html
+    grey = _mc(colour="grey", value=None, sparkline=[1.5, 2.5, None],
+               spark_periods=["2026-W39", "2026-W40", "2026-W48"], unit="hours", metric_id="dora.recovery_time")
+    assert value_html(grey) == '<span class="old">2.5 <small>hours</small> <small>(week 40)</small></span>'

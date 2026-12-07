@@ -106,6 +106,7 @@ svg.chart{display:block;max-width:100%;height:auto;overflow:visible}
 .chart .empty{stroke:var(--line)}
 .axis-label{font:12px var(--font-sans);fill:var(--muted)}
 .chart .end-label{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.chart.fbar .axis-label{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 svg.ic{width:18px;height:18px;flex:0 0 auto}
 .st{display:inline-flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap}
 .st.green{color:var(--muted)}.st.green svg.mark{color:var(--green)}
@@ -126,7 +127,7 @@ padding:40px 24px 32px;display:flex;flex-direction:column;gap:var(--s5)}
 .rail .verdict .red svg.mark{color:#ff9b8f}.rail .verdict .yellow svg.mark{color:#f2c25c}
 .rail .verdict .green svg.mark{color:#8fd3a9}
 .rail ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.rail ol a{display:grid;grid-template-columns:52px 18px minmax(0,1fr) auto;align-items:center;gap:12px;padding:8px;
+.rail ol a{display:grid;grid-template-columns:auto 18px minmax(0,1fr) auto;align-items:center;gap:12px;padding:8px;
 border-radius:6px;text-decoration:none;color:var(--shell-ink);min-height:48px}
 .rail ol a:hover{background:rgba(255,255,255,.08)}
 .rail ol a[aria-current]{background:rgba(255,255,255,.14)}
@@ -134,16 +135,19 @@ border-radius:6px;text-decoration:none;color:var(--shell-ink);min-height:48px}
 .rail .lbl small{display:block;font-weight:400;color:var(--shell-muted);font-size:.8125rem}
 .rail svg.ic{color:var(--shell-muted)}
 .rail .new{font-size:.75rem;font-weight:700;padding:2px 6px;border-radius:3px;background:rgba(255,255,255,.16)}
-.score{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:52px;height:36px;padding:0 8px;
+.score{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:52px;height:36px;padding:0 8px;white-space:nowrap;
 border-radius:4px;font-weight:800;font-size:1.125rem;font-variant-numeric:tabular-nums;background:var(--surface);color:var(--text)}
 .score svg.mark{width:11px;height:11px}
 .score.red{background:#f6dbd3;color:#8a1c15}.score.yellow{background:#f7ebcc;color:#5e3800}
 .score.green,.score.grey{background:transparent;color:var(--shell-muted);box-shadow:inset 0 0 0 1px var(--shell-line)}
 .score.red svg.mark{color:#a8231b}.score.yellow svg.mark{color:#7d4b00}
+.rail .cap{margin:0 0 -12px;color:var(--shell-muted);font-size:.8125rem}
+.rail a.more{color:var(--shell-muted);font-size:.9375rem;padding:6px 8px;text-decoration:none;border-radius:4px}
+.rail a.more:hover{background:rgba(255,255,255,.08);color:var(--shell-ink)}
 .rail .foot{margin-top:auto;color:var(--shell-muted);font-size:.8125rem}
 .rail a:focus-visible{outline-color:var(--shell-ink)}
 @media (max-width:900px){nav.rail{height:auto;padding:12px 16px;gap:10px;z-index:5}
-.rail .team{font-size:1.375rem}.rail .page,.rail .verdict,.rail .foot{display:none}
+.rail .team{font-size:1.375rem}.rail .page,.rail .verdict,.rail .foot,.rail .cap,.rail a.more{display:none}
 .rail>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .rail ul.pages{flex-direction:row;margin:0;overflow-x:auto}.rail ul.pages a,.rail ul.pages span{display:flex;align-items:center;min-height:40px;padding:0 10px;font-size:.8125rem;white-space:nowrap}
 .rail ol{flex-direction:row;overflow-x:auto;gap:4px;scrollbar-width:none}
@@ -209,6 +213,7 @@ ICONS = {
     "developer_experience": '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1"/><path d="m4.5 6.25 2 1.75-2 1.75M8.25 10h3.25"/>',
     "culture": ('<circle cx="5.75" cy="5.25" r="2"/><circle cx="11.25" cy="6" r="1.5"/>'
                 '<path d="M1.75 13.25c0-2.4 1.8-3.9 4-3.9s4 1.5 4 3.9M10.25 9.6c1.9 0 3.5 1.2 3.5 3.4"/>'),
+    "estimation": '<path d="M2 11.5 11.5 2l2.5 2.5L4.5 14Z"/><path d="m5 8.5 1.5 1.5M7 6.5l1.5 1.5M9 4.5l1.5 1.5"/>',
     "project": '<path d="M2.5 13.5V2.5M2.5 3h8.5l-2 2.75 2 2.75H2.5"/>',
     "sprint": '<path d="M2 8a6 6 0 1 0 1.8-4.3M2 2.5v3.25h3.25"/>',
 }
@@ -223,7 +228,8 @@ def icon(name: str, cls: str = "ic") -> str:
 
 
 def rail(*, team: str, page: str, verdict: str, summary: str, entries: list[str], label: str, foot: str,
-         pages: list[tuple[str, str | None, bool]] | None = None) -> str:
+         pages: list[tuple[str, str | None, bool]] | None = None, caption: str = "",
+         extra: list[tuple[str, str]] | None = None) -> str:
     """The aubergine shell rail every page shares: team, page name (or links to the sibling pages that
     have a published URL), the verdict and the jump list. `entries` are ready-made <li> items
     (rail_entry); verdict/foot are HTML; `pages` is em.pagelinks.page_list."""
@@ -238,16 +244,22 @@ def rail(*, team: str, page: str, verdict: str, summary: str, entries: list[str]
     return (f'<nav class="rail" aria-label="{escape(label)}"><div><p class="team">{escape(team)}</p>'
             f'{where}</div>'
             f'<p class="verdict"><b>{verdict}</b><small>{escape(summary)}</small></p>'
-            f'<ol>{"".join(entries)}</ol><p class="foot">{foot}</p></nav>')
+            + (f'<p class="cap">{escape(caption)}</p>' if caption else "")
+            + f'<ol>{"".join(entries)}</ol>'
+            + ("".join(f'<a class="more" href="{escape(h)}">{escape(t)}</a>' for h, t in (extra or [])))
+            + f'<p class="foot">{foot}</p></nav>')
 
 
 def rail_entry(*, href: str, colour: str, mark: str, count: str, icon_name: str, label: str,
-               sub: str = "", new: bool = False) -> str:
-    """One jump-list row: a score box (status mark and a count), an icon, the label."""
+               sub: str = "", new: bool = False, spoken: str = "") -> str:
+    """One jump-list row: a score box (status mark and a count), an icon, the label. `spoken` is what a
+    screen reader hears for the score box (the mark is hidden), e.g. "Red, 2 flagged metrics"."""
     sub_html = f"<small>{escape(sub)}</small>" if sub else ""
-    return (f'<li><a href="{escape(href)}"><span class="score {escape(colour)}">{mark}<b>{escape(count)}</b></span>'
+    said = f'<span class="sr">{escape(spoken)}, </span>' if spoken else ""
+    return (f'<li><a href="{escape(href)}">{said}<span class="score {escape(colour)}" aria-hidden="{"true" if spoken else "false"}">'
+            f'{mark}<b>{escape(count)}</b></span>'
             f'{icon(icon_name)}<span class="lbl">{escape(label)}{sub_html}</span>'
-            f'{"<span class=new>new</span>" if new else "<span></span>"}</a></li>')
+            f'{"<span class=new>new<span class=sr> this period</span></span>" if new else "<span></span>"}</a></li>')
 
 
 def escape(s: object) -> str:
